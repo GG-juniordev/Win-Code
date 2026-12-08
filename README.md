@@ -8,7 +8,7 @@ Needs [Swift for Windows](https://www.swift.org/install/windows/), Node 24 and p
 
 ```powershell
 pnpm install
-pnpm stubs      # builds the SwiftUI type-checking module
+pnpm stubs      # builds the SwiftUI and StoreKit type-checking modules
 pnpm build
 pnpm start
 ```
@@ -33,6 +33,21 @@ Liquid Glass is an approximation in CSS and SVG (`packages/swift-preview/src/liq
 
 The Library (`Ctrl+Shift+L`) has views, modifiers and glass templates to click or drag into the editor.
 
+## Tools
+
+| Tool | Where | Notes |
+| --- | --- | --- |
+| Extensions | `Ctrl+Shift+X` | Prettier, SwiftLint, SwiftFormat, SF Symbols and more are built in. Themes, snippets and grammars install from Open VSX. Extensions that run code are not supported |
+| Tests | Diamonds beside the code, `Ctrl+U` | Swift Testing and XCTest in Swift packages, with inline failures and code coverage |
+| Time Profiler | `Ctrl+I` | Samples a release build with LLDB, or times view bodies in the preview engine |
+| Accessibility | Canvas toolbar | Shows what VoiceOver would say, and checks labels, touch targets and contrast |
+| Translations | Open an `.xcstrings` file | Preview any language, or right-to-left, from Device Settings in the canvas toolbar |
+| In-app purchases | Open a `.storekit` file | Purchases in previews are simulated. Nothing contacts Apple |
+| Code review | Source Control navigator | Stage, unstage or revert one change at a time |
+| Organizer | `Ctrl+Alt+Shift+O` | Archives, app size and crash reports |
+
+SwiftLint and SwiftFormat download from their GitHub releases when you click Install, and are checked against a fixed SHA-256. `docs/xcode-gaps.md` lists what Xcode has that WinCode does not.
+
 ## Preview on a phone
 
 - **Android:** turn on USB debugging and connect the cable. WinCode forwards the port and opens the preview. Needs `winget install Google.PlatformTools`.
@@ -50,7 +65,7 @@ The preview server listens on every network while WinCode is open (port 5179, or
 | `src/main` | Electron main process: toolchain, builds, debugging, git, devices, preview server, cloud builds |
 | `src/renderer` | The IDE interface |
 | `packages/swift-preview` | Swift parser, interpreter and SwiftUI renderer |
-| `swift/SwiftUIStubs` | Declaration-only SwiftUI module and the `#Preview` compiler plugin |
+| `swift/SwiftUIStubs` | Declaration-only SwiftUI, Combine and StoreKit modules, and the `#Preview` compiler plugin |
 
 ## Tests
 

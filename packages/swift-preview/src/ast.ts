@@ -39,6 +39,8 @@ export type Expr = Span &
     | { k: 'float'; v: number }
     | { k: 'str'; parts: StrPart[] }
     | { k: 'bool'; v: boolean }
+    /** A value the interpreter already has. Never produced by the parser. */
+    | { k: 'done'; v: any }
     | { k: 'nil' }
     | { k: 'id'; name: string }
     | { k: 'typeExpr'; type: TypeRef }

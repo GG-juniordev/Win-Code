@@ -1,5 +1,6 @@
 // Turns evaluated SwiftUI nodes into HTML. Each view becomes a Box that reports which axes
 // it expands along, so parents can reproduce SwiftUI's layout with flexbox and grid.
+import { STOREKIT } from './storekit';
 import { cloneElement, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { describe, iterate, makeRect } from './builtins';
 import { GLASS_TINT, GlassGroup, readGlass, Surface } from './glass';
@@ -76,7 +77,7 @@ const DISTRIBUTE = new Set(['.padding', '.frame', '.font', '.foregroundStyle', '
 const IGNORED = new Set([
   '.transition', '.contentShape', '.accessibilityElement', '.submitLabel', '.autocorrectionDisabled',
   '.textInputAutocapitalization', '.onDelete', '.onMove', '.listRowBackground', '.listRowSeparator', '.listRowInsets', '.tag', '.tabItem', '.badge', '.matchedGeometryEffect', '.sensoryFeedback', '.contentTransition', '.swipeActions',
-  '.scrollContentBackground', '.scrollIndicators', '.textSelection', '.allowsHitTesting', '.symbolRenderingMode', '.previewLayout', '.previewDisplayName', '.toolbarBackground', '.id', '.refreshable', '.renderingMode', '.navigationBarTitle', '.textContentType', '.interactiveDismissDisabled', '.glassEffectID', '.glassEffectTransition', '.drawingGroup', '.compositingGroup', '.layoutPriority',
+  '.scrollContentBackground', '.scrollIndicators', '.textSelection', '.allowsHitTesting', '.symbolRenderingMode', '.previewLayout', '.previewDisplayName', '.toolbarBackground', '.id', '.refreshable', '.renderingMode', '.navigationBarTitle', '.textContentType', '.interactiveDismissDisabled', '.glassEffectID', '.glassEffectTransition', '.drawingGroup', '.compositingGroup', '.layoutPriority', '.storeButton', '.subscriptionStoreControlStyle', '.subscriptionStoreButtonLabel', '.subscriptionStorePickerItemBackground', '.subscriptionStorePolicyDestination', '.productDescription',
 ]);
 /** Views an accessibility label passes into; anything else gets a labelled wrapper. */
 const LABELLED = new Set(['Button', 'NavigationLink', 'Link', 'Toggle', 'Slider', 'Menu', '_User', 'Group', '_Box']);
@@ -110,7 +111,7 @@ export class Renderer {
     this.screen = { overlays: [] };
     const ctx: Ctx = {
       dark: opts.dark, tint: systemColor('blue', opts.dark), assetColors: opts.assets.colors, color: systemColor('primary', opts.dark), scale: opts.scale, font: textStyle('body', opts.scale), fontOver: {}, safe: opts.safe,
-      env: { values: { colorScheme: new Implicit(opts.dark ? 'dark' : 'light'), horizontalSizeClass: new Implicit('compact'), verticalSizeClass: new Implicit('regular'), isEnabled: true, scenePhase: new Implicit('active'), dynamicTypeSize: new Implicit('large'), layoutDirection: new Implicit(opts.rtl ? 'rightToLeft' : 'leftToRight'), locale: new Struct('_Locale', { identifier: this.interp.locale }), openURL: native((u: UrlVal) => this.open(u)), dismiss: native(() => {}) }, objects: {} },
+      env: { values: { colorScheme: new Implicit(opts.dark ? 'dark' : 'light'), horizontalSizeClass: new Implicit('compact'), verticalSizeClass: new Implicit('regular'), isEnabled: true, scenePhase: new Implicit('active'), dynamicTypeSize: new Implicit('large'), layoutDirection: new Implicit(opts.rtl ? 'rightToLeft' : 'leftToRight'), locale: new Struct('_Locale', { identifier: this.interp.locale }), productViewStyle: 'automatic', _purchaseStart: native(() => {}), _purchaseDone: null, purchase: native((p: any) => this.interp.callMethod(p, 'purchase', [])), requestReview: native(() => this.event('Review requested')), openURL: native((u: UrlVal) => this.open(u)), dismiss: native(() => {}) }, objects: {} },
       disabled: false, text: {}, edge: true, styles: {}, imageScale: 1,
     };
     const box = this.group(nodes, ctx, path);
@@ -231,7 +232,7 @@ export class Renderer {
   view(n: Node, ctx: Ctx, path: string): Box {
     if (ctx.a11y && !n.kind.startsWith('.') && !LABELLED.has(n.kind)) ctx = { ...ctx, a11y: undefined };
     const b = n.kind.startsWith('.') ? this.modifier(n, ctx, path) : this.make(n, ctx, path);
-    if (!this.opts.selectable || !n.span || !n.file) return b;
+    if (!this.opts.selectable || !n.span || !n.file || n.file === STOREKIT) return b;
     return { ...b, el: (style, key) => {
       const e = b.el(style, key);
       const mark = { 'data-file': n.file, 'data-s': n.span!.s, 'data-z': n.span!.z, 'data-kind': n.kind };
@@ -1036,6 +1037,9 @@ export class Renderer {
       case '.scrollContentBackground': return style('scrollContentBackground', nameOf(v));
       case '.labelsHidden': return style('labelsHidden', true);
       case '.onSubmit': return { ...ctx, submit: named(a, '{}') ?? v };
+      case '.productViewStyle': return { ...ctx, env: { ...ctx.env, values: { ...ctx.env.values, productViewStyle: nameOf(v) } } };
+      case '.onInAppPurchaseStart': return { ...ctx, env: { ...ctx.env, values: { ...ctx.env.values, _purchaseStart: named(a, '{}') ?? v } } };
+      case '.onInAppPurchaseCompletion': return { ...ctx, env: { ...ctx.env, values: { ...ctx.env.values, _purchaseDone: named(a, '{}') ?? v } } };
       case '.environmentObject': return { ...ctx, env: { ...ctx.env, objects: { ...ctx.env.objects, [v.t]: v } } };
       case '.environment': {
         if (!(v instanceof KeyPath)) return { ...ctx, env: { ...ctx.env, objects: { ...ctx.env.objects, [v.t]: v } } };

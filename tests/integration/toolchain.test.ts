@@ -27,7 +27,7 @@ describe('SwiftUI stubs', () => {
     const file = join(dir, 'Library.swift');
     const items = LIBRARY.map((i, n) => `struct Item${n}: View {\n    var body: some View {\n${i.code.startsWith('.') ? `Text("x")\n${i.code}` : i.code}\n    }\n}`);
     await writeFile(file, `import SwiftUI\n${items.join('\n')}\n`);
-    const r = await toolchain.run('swiftc', ['-typecheck', '-parse-as-library', '-swift-version', '5', ...toolchain.stubFlags(), file, resolve('tests/fixtures/Glass.swift')]);
+    const r = await toolchain.run('swiftc', ['-typecheck', '-parse-as-library', '-swift-version', '5', ...toolchain.stubFlags(), file, resolve('tests/fixtures/Glass.swift'), resolve('tests/fixtures/Shop.swift')]);
     expect(r.stderr).not.toContain('error:');
     expect(r.code).toBe(0);
   });

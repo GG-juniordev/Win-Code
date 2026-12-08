@@ -16,8 +16,8 @@ Based on Apple's Xcode page (developer.apple.com/xcode) plus the areas asked for
 | Instruments | Time Profiler only | Sampled with LLDB, so the program runs slower while profiling. Allocations, Leaks and the rest are missing |
 | Accessibility Inspector and audit | Yes, for previews | Contrast is measured on solid colours only |
 | Source control | Yes | Change bars, blame, side-by-side review, staging by hunk |
-| Organizer | Partly | Archives, size breakdown and crash reports. No App Store metrics, feedback or hang reports |
-| StoreKit testing | Simulated in previews | Nothing contacts Apple. No transaction manager for real devices |
+| Organizer | Partly | Archives, size breakdown and crash reports, including iPhone `.ips` files when their dSYM is available. No App Store metrics, feedback or hang reports |
+| StoreKit testing | Simulated in previews | Visual `.storekit` editor, StoreKit 2 code, `ProductView`, `StoreView` and `SubscriptionStoreView`. Nothing contacts Apple. No offer codes, refunds or renewals over time, and no StoreKit 1 |
 | Building for iPhone, signing | Through GitHub Actions | Needs a GitHub repository, and an Apple Developer account for signing |
 | Xcode Cloud | GitHub Actions instead | |
 | Simulator, Device Hub | No | Apple's simulators only run on a Mac |

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'vite';
 import { PreviewServer } from '../../src/main/services/previewServer';
 import { parseSwift } from '@preview/parser';
+import { readStore } from '@preview/storekit';
 import { LIBRARY } from '../../src/renderer/src/libraryItems';
 import type { PreviewConfig, ServerToIde } from '@shared/previewProtocol';
 
@@ -266,5 +267,64 @@ describe('preview runtime', () => {
     await page.getByRole('switch').click();
     expect(await page.getByRole('switch').getAttribute('aria-checked')).toBe('true');
     await shot('a11y');
+  });
+
+  it('simulates a whole shop', async () => {
+    const group = { id: 'G1', name: 'PRO', subscriptions: [{ productID: 'pro.monthly', displayPrice: '4.99', groupNumber: 1, recurringSubscriptionPeriod: 'P1M', localizations: [{ displayName: 'Monthly', locale: 'en_US' }], introductoryOffer: { paymentMode: 'free', subscriptionPeriod: 'P1W' } }, { productID: 'pro.yearly', displayPrice: '39.99', groupNumber: 2, recurringSubscriptionPeriod: 'P1Y', localizations: [{ displayName: 'Yearly', locale: 'en_US' }] }] };
+    const file = { products: [{ productID: 'coffee', type: 'Consumable', displayPrice: '1.99', localizations: [{ displayName: 'Coffee', description: 'One cup', locale: 'en_US' }] }, { productID: 'theme', type: 'NonConsumable', displayPrice: '0.99', localizations: [{ displayName: 'Dark Theme', description: 'For night owls', locale: 'en_US' }] }], subscriptionGroups: [group], settings: {} };
+    const open = async (selected: number, settings = {}) => {
+      messages.length = 0;
+      server.send({ type: 'resetPurchases' });
+      server.send({ type: 'restart' });
+      server.send({ type: 'reset', files: [parseSwift('Shop.swift', read('Shop.swift'))], config: { ...config, selected }, assets: { colors: {}, images: {}, store: readStore({ ...file, settings }) } });
+      await expect.poll(() => messages.some((m) => m.type === 'rendered')).toBe(true);
+      const last = messages.findLast((m) => m.type === 'rendered') as Extract<ServerToIde, { type: 'rendered' }>;
+      expect([last.error, last.unsupported]).toEqual([undefined, []]);
+    };
+    const sheet = page.getByRole('dialog', { name: 'App Store purchase' });
+    await open(0);
+    await page.getByText('Monthly, every 1 month').waitFor();
+    await page.getByRole('button', { name: '$1.99' }).click();
+    await expect.poll(() => sheet.textContent()).toContain('Nothing is charged');
+    await page.waitForTimeout(400);
+    await shot('shop-sheet');
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await page.getByText('Cancelled', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '$1.99' }).click();
+    await sheet.getByRole('button', { name: 'Purchase' }).click();
+    await page.getByText('Cups: 1').waitFor();
+    // A consumable can be bought again; a theme cannot.
+    await page.getByRole('button', { name: '$1.99' }).waitFor();
+    await page.getByRole('button', { name: '$0.99' }).click();
+    await sheet.getByRole('button', { name: 'Purchase' }).click();
+    await page.getByText('Bought Dark Theme').waitFor();
+    expect(await page.getByRole('button', { name: '$0.99' }).count()).toBe(0);
+    await page.getByRole('button', { name: 'See Plans' }).click();
+    await page.getByRole('button', { name: 'Try It Free' }).waitFor();
+    await page.waitForTimeout(400);
+    await shot('shop-paywall');
+    await page.getByRole('button', { name: 'Try It Free' }).click();
+    await expect.poll(() => sheet.textContent()).toContain('week freeThen $4.99 per month');
+    await sheet.getByRole('button', { name: 'Subscribe' }).click();
+    await expect.poll(() => logs('print')).toEqual(['Subscribed to pro.monthly\n']);
+    await expect.poll(() => page.getByRole('button', { name: 'Subscribed' }).count()).toBe(0);
+    expect(logs('error')).toEqual([]);
+
+    await open(0, { _askToBuyEnabled: true });
+    await page.getByRole('button', { name: '$0.99' }).click();
+    await sheet.getByRole('button', { name: 'Purchase' }).click();
+    await page.getByText('Waiting for approval').waitFor();
+    await open(0, { _failTransactionsEnabled: true });
+    await page.getByRole('button', { name: '$0.99' }).click();
+    await expect.poll(() => logs('print')).toEqual(['Purchase failed\n']);
+
+    await open(1);
+    await page.getByText('One cup').first().waitFor();
+    await shot('shop-views');
+    await open(2);
+    await page.getByRole('button', { name: '$0.99' }).click();
+    await sheet.getByRole('button', { name: 'Purchase' }).click();
+    await page.getByLabel('Purchased').waitFor();
+    await shot('shop-store');
   });
 });

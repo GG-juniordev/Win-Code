@@ -242,7 +242,7 @@ const duration = (v: Implicit) => num(first(v.args ?? [])) * ({ seconds: 1000, m
 
 const MATH1: Record<string, (x: number) => number> = { sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan, floor: Math.floor, ceil: Math.ceil, round: Math.round, exp: Math.exp, log: Math.log, log2: Math.log2, log10: Math.log10, trunc: Math.trunc, asin: Math.asin, acos: Math.acos, atan: Math.atan };
 const MATH2: Record<string, (x: number, y: number) => number> = { pow: Math.pow, atan2: Math.atan2, fmod: (x, y) => x % y, hypot: Math.hypot };
-const FUNCTIONS = new Set(['print', 'debugPrint', 'min', 'max', 'abs', 'zip', 'withAnimation', 'withTransaction', 'fatalError', 'precondition', 'assert', 'stride', 'swap', 'type', 'String.format', 'NSLog', 'dump']);
+const FUNCTIONS = new Set(['print', 'debugPrint', 'min', 'max', 'abs', 'zip', 'withAnimation', 'withTransaction', 'fatalError', 'precondition', 'assert', 'stride', 'swap', 'type', 'String.format', 'NSLog', 'dump', '_storeKit']);
 const OPERATORS = new Set(['+', '-', '*', '/', '<', '>', '==', '%', '<=', '>=']);
 
 /** Calls a global function, or returns it as a value when `args` is null. */
@@ -255,6 +255,7 @@ export function builtinFunction(interp: Interp, name: string, args: CallArg[] | 
   if (name in MATH2) return dbl(MATH2[name](num(a), num(args[1].v)));
   const values = args.filter((x) => !x.label).map((x) => x.v);
   switch (name) {
+    case '_storeKit': interp.shop.locale = interp.locale; return interp.shop.call(values[0], values[1], values[2]);
     case 'print': case 'debugPrint': case 'NSLog': case 'dump':
       interp.host.print(values.map((v) => describe(interp, v, name === 'debugPrint')).join(arg(args, 'separator') ?? ' ') + (arg(args, 'terminator') ?? '\n'));
       return undefined;

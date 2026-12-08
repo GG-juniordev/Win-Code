@@ -18,3 +18,9 @@ $sources = Get-ChildItem "$PSScriptRoot\Sources\*.swift" | ForEach-Object FullNa
     @sources -emit-module-path "$Out\SwiftUI.swiftmodule"
 if ($LASTEXITCODE) { Write-Host 'Stub module build failed'; exit 1 }
 Write-Host "SwiftUI stubs built in $Out"
+
+# StoreKit's views need SwiftUI.
+& swiftc -emit-module -wmo -module-name StoreKit -parse-as-library -swift-version 5 -I $Out `
+    -load-plugin-executable "$plugin#WinCodePreviewMacros" `
+    "$PSScriptRoot\StoreKit\StoreKit.swift" -emit-module-path "$Out\StoreKit.swiftmodule"
+if ($LASTEXITCODE) { Write-Host 'StoreKit stub build failed'; exit 1 }

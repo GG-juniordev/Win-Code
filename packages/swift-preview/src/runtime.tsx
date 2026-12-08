@@ -8,7 +8,9 @@ import { timers } from './builtins';
 import { Interp } from './interp';
 import { isRTL, RTL_PSEUDO } from './localize';
 import { Profiler } from './profiler';
+import { PurchaseSheet, type Asking } from './PurchaseSheet';
 import { Renderer } from './render';
+import { NO_STORE } from './storekit';
 import { takeAnimation, usePaletteFor } from './style';
 import { Node, SwiftError } from './values';
 import './runtime.css';
@@ -44,6 +46,13 @@ const interp = new Interp({
   changed: () => schedule(),
   print: (text) => send({ type: 'log', level: 'print', text }),
   error: (text) => send({ type: 'log', level: 'error', text }),
+});
+let asking: Asking | null = null;
+interp.shop.changed = () => schedule();
+interp.shop.ask = (product, trial) => new Promise((resolve) => {
+  asking?.answer(false);
+  asking = { product, trial, price: (p) => interp.shop.price(p), answer: (yes) => { asking = null; send({ type: 'log', level: 'event', text: `${yes ? 'Simulated purchase of' : 'Cancelled purchase of'} ${product.name}` }); schedule(); resolve(yes); } };
+  schedule();
 });
 const renderer = new Renderer(interp, (text) => send({ type: 'log', level: 'event', text }));
 
@@ -120,7 +129,7 @@ function draw() {
       // From here React runs onAppear and onChange handlers, whose changes must count.
       rendering = false;
       const box = layout === 'fit' ? <div className="sw-fit" style={{ width: size?.[0] ?? '100%', height: size?.[1] ?? '100%' }}>{tree}</div> : tree;
-      flushSync(() => root.render(<div className={`sw-screen ${layout}${config.selectable || config.accessibility ? ' selecting' : ''}`} key={path} style={{ background: renderer.dark ? '#000' : '#fff' }}>{box}</div>));
+      flushSync(() => root.render(<div className={`sw-screen ${layout}${config.selectable || config.accessibility ? ' selecting' : ''}`} key={path} style={{ background: renderer.dark ? '#000' : '#fff' }}>{box}{asking && <PurchaseSheet {...asking} />}</div>));
       html.classList.toggle('dark', renderer.dark);
       html.style.background = renderer.dark ? '#000' : '#fff';
     }
@@ -155,6 +164,7 @@ function receive(m: ServerToRuntime) {
       config = { ...m.config, ...override, selectable: desktop && m.config.selectable, accessibility: desktop && m.config.accessibility };
       assets = m.assets;
       interp.setStrings(assets.strings ?? {});
+      interp.shop.config = assets.store ?? NO_STORE;
       interp.setFiles(m.files);
       loaded = true;
       pendingSentAt = Date.now();
@@ -168,6 +178,11 @@ function receive(m: ServerToRuntime) {
       interp.setStrings(m.strings);
       pendingSentAt = Date.now();
       break;
+    case 'store': assets = { ...assets, store: m.store }; interp.shop.config = m.store; break;
+    case 'resetPurchases':
+      asking = null;
+      interp.shop.reset();
+      return;
     case 'removeFile': interp.removeFile(m.path); break;
     case 'config':
       if (!m.config.syncState) sentState = new Map();

@@ -187,6 +187,9 @@ export class PreviewServer {
       case 'file': this.files.set(m.file.path, m.file); break;
       case 'removeFile': this.files.delete(m.path); break;
       case 'config': this.config = m.config; break;
+      // Phones that connect later need the latest versions too.
+      case 'strings': this.assets = { ...this.assets, strings: m.strings, sourceLanguage: m.sourceLanguage }; break;
+      case 'store': this.assets = { ...this.assets, store: m.store }; break;
     }
     const text = JSON.stringify(m);
     for (const c of this.clients.values()) {

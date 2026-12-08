@@ -158,3 +158,25 @@ describe('bugs found by PulseGlassDemo', () => {
   it('gives nested closures their own $1', () => expect(value('---let g = ["b": [3, 1], "a": [2]].sorted { $0.key < $1.key }.map { ($0.key, $0.value.sorted { $0 < $1 }) }; print(g[1].1)')).toBe('[1, 3]'));
   it('continues implicit members', () => expect(value('struct P { var n: Int; static let all = [P(n: 5), P(n: 6)] }; func show(_ p: P) -> Int { p.n }---print(show(.all[1]))')).toBe('6'));
 });
+
+describe('async code', () => {
+  it('returns implicitly, waits along chains, switches on awaited values and catches errors', async () => {
+    const { interp, out, errors } = load(`
+enum E: Error { case bad }
+struct Box { var n: Int; func next() async -> Box { Box(n: n + 1) } }
+func list() async -> [Box] { [Box(n: 3), Box(n: 4)] }
+func none() async -> Box? { nil }
+func fail() async throws -> [Int] { throw E.bad }
+func main() { Task {
+  print(await list().first!.n, await list()[1].next().next().n, await none()?.n ?? -1)
+  switch await list().count { case 2: print("two"); default: print("other") }
+  print((try? await fail().first) ?? 9)
+  do { _ = try await fail().count } catch { print("caught") }
+  for await x in list() where x.n > 3 { print(x.n) }
+} }`);
+    interp.run(() => interp.invoke(interp.funcs.get('main')![0], [], interp.globals));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(errors).toEqual([]);
+    expect(out.join('')).toBe('3 6 -1\ntwo\n9\ncaught\n4\n');
+  });
+});

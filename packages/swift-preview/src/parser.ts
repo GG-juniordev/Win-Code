@@ -17,6 +17,8 @@ const MODIFIERS = new Set([
 ]);
 const DECL = new Set(['let', 'var', 'func', 'struct', 'class', 'enum', 'protocol', 'extension', 'actor', 'import', 'typealias', 'init', 'deinit', 'subscript', 'case', 'associatedtype', 'operator', 'precedencegroup']);
 
+const MODULES = new Set(['Swift', 'SwiftUI', 'Foundation', 'StoreKit', 'Combine', 'Observation', 'SwiftData', 'UIKit']);
+
 export function parseSwift(path: string, source: string): SourceFile {
   return new Parser(source).file(path);
 }
@@ -683,7 +685,8 @@ class Parser {
       if (this.is('.') && (this.peek().t === 'id' || this.peek().t === 'int')) {
         this.p++;
         const name = this.toks[this.p++].v;
-        x = { k: 'member', base: x, name, opt, s, z: this.end };
+        // `StoreKit.Transaction` names a module, not a value.
+        x = x.k === 'id' && MODULES.has(x.name) && /^[A-Z]/.test(name) ? { k: 'id', name, s, z: this.end } : { k: 'member', base: x, name, opt, s, z: this.end };
         opt = false;
         if (this.is('<')) this.attempt(() => (this.typeArgs(), this.is('(') ? true : null));
         continue;

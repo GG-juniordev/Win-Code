@@ -1,4 +1,5 @@
 // Tree-walking interpreter for the Swift subset used in SwiftUI previews.
+import { Store, STOREKIT, storeKitSource } from './storekit';
 import type { Profiler } from './profiler';
 import { keyOf, LOCALIZED, LOCALIZED_LABELS, translate, type Strings } from './localize';
 import type { Arg, Condition, Expr, FuncDecl, Param, Pattern, SourceFile, Span, Stmt, TypeDecl, TypeRef, VarDecl } from './ast';
@@ -77,7 +78,8 @@ export class Interp {
     this.aliases.clear();
     this.globals = new Scope(null);
     this.previews = [];
-    for (const file of disambiguate([...this.files.values()])) {
+    const files = [...this.files.values()];
+    for (const file of disambiguate(files.some((f) => f.decls.some((d) => d.k === 'import' && d.name === STOREKIT)) ? [storeKit(files), ...files] : files)) {
       for (const d of file.decls) {
         if (d.k === 'type') this.addType(d, file.path);
         else if (d.k === 'alias') this.aliases.set(d.name, d.type);
@@ -474,6 +476,8 @@ export class Interp {
     });
   }
 
+  /** Products and purchases for StoreKit code. */
+  readonly shop = new Store();
   /** Set while the Time Profiler records. */
   profile: Profiler | null = null;
   invoke(fn: FuncDecl, args: CallArg[], self: Scope): any {
@@ -486,6 +490,7 @@ export class Interp {
       const scope = new Scope(self, this.funcFile.get(fn) ?? self.file);
       this.params(fn.params, args, scope, self);
       const body = fn.body ?? [];
+      if (fn.isAsync && body.length === 1 && body[0].k === 'expr') return this.evAsync(body[0].e, scope).then((v) => copy(this.coerce(v, fn.ret)));
       if (fn.isAsync) return this.execAsync(body, scope).then((r) => (isRet(r) ? this.coerce(r.ret, fn.ret) : undefined));
       return this.runGetter(body, scope, fn.ret, fn.attrs.some((a) => a.name === 'ViewBuilder') || (fn.name === 'body' && this.isModifierBody(self)));
     } finally {
@@ -777,6 +782,7 @@ export class Interp {
       case 'int': return e.v;
       case 'float': return new Dbl(e.v);
       case 'bool': return e.v;
+      case 'done': return e.v;
       case 'nil': return null;
       case 'str': return e.parts.length === 1 && typeof e.parts[0] === 'string' ? e.parts[0] : e.parts.map((p) => {
         if (typeof p === 'string') return p;
@@ -1101,7 +1107,7 @@ export class Interp {
           if (p.args.length === 1 && v.args.length > 1) return this.match(p.args[0].p, new Tuple(v.args.map((a) => a.v), v.args.map((a) => a.label)), scope);
           return p.args.every((a, i) => this.match(a.p, v.args[i]?.v ?? null, scope));
         }
-        if (v instanceof Implicit) return v.name === p.name;
+        if (v instanceof Implicit) return v.name === p.name && (!p.args || p.args.every((a, i) => this.match(a.p, v.args?.[i]?.v ?? null, scope)));
         return eq(this.coerceLike(new Implicit(p.name), v), v);
       }
     }
@@ -1283,7 +1289,14 @@ export class Interp {
       }
       case 'guard': return (await this.condsAsync(st.conds, scope)) ? undefined : this.execAsync(st.else, new Scope(scope));
       case 'switch': {
-        const b = this.chooseCase(st, scope);
+        let choice = st;
+        if (hasAwait(st.e)) {
+          // `switch await …` waits for the value, then matches it.
+          scope = new Scope(scope);
+          scope.def('#switch', await this.evAsync(st.e, scope));
+          choice = { ...st, e: { k: 'id', name: '#switch', s: st.e.s, z: st.e.z } };
+        }
+        const b = this.chooseCase(choice, scope);
         const r = b ? await this.execAsync(b.body, b.scope) : undefined;
         return r === 'break' ? undefined : r;
       }
@@ -1295,15 +1308,19 @@ export class Interp {
           if (r === 'break') return undefined;
           if (isRet(r)) return r;
         }
-      case 'for':
-        for (const v of iterate(this, await this.evAsync(st.seq, scope))) {
+      case 'for': {
+        const seq = await this.evAsync(st.seq, scope);
+        // Sequences that never end, such as Transaction.updates, deliver values as they happen.
+        for await (const v of seq?.[Symbol.asyncIterator] ? (seq as AsyncIterable<any>) : iterate(this, seq)) {
+          this.resetBudget();
           const inner = new Scope(scope);
-          if (!this.match(st.p, v, inner)) continue;
+          if (!this.match(st.p, v, inner) || (st.where && !this.ev(st.where, inner))) continue;
           const r = await this.execAsync(st.body, inner);
           if (r === 'break') break;
           if (isRet(r)) return r;
         }
         return undefined;
+      }
       case 'do':
         try {
           return await this.execAsync(st.body, new Scope(scope));
@@ -1315,11 +1332,33 @@ export class Interp {
     }
   }
 
+  /** Evaluates an awaited expression step by step, so `await load().first` waits before reading `first`. */
+  private async chain(e: Expr, scope: Scope): Promise<any> {
+    if (e.k === 'force') return this.ev({ ...e, x: await this.settled(e.x, scope) } as Expr, scope);
+    if (e.k === 'try') return e.mode === '?' ? this.chain(e.x, scope).catch((err) => { if (err instanceof Thrown) return null; throw err; }) : this.chain(e.x, scope);
+    if ((e.k === 'member' || e.k === 'index') && e.base) return this.ev({ ...e, base: await this.settled(e.base, scope) } as Expr, scope);
+    if (e.k === 'bin' && e.op === '??') return (await this.chain(e.l, scope)) ?? this.chain(e.r, scope);
+    if (e.k === 'bin' && e.op !== '&&' && e.op !== '||') return this.ev({ ...e, l: await this.settled(e.l, scope), r: await this.settled(e.r, scope) }, scope);
+    if (e.k === 'call') {
+      const args: Arg[] = [];
+      for (const a of e.args) args.push({ ...a, value: await this.settled(a.value, scope) });
+      return this.ev({ ...e, args, fn: e.fn.k === 'member' && e.fn.base ? { ...e.fn, base: await this.settled(e.fn.base, scope) } : e.fn }, scope);
+    }
+    return this.ev(e, scope);
+  }
+  /** The same expression, with any call inside it already run and its result waited for. */
+  private async settled(e: Expr, scope: Scope): Promise<Expr> {
+    for (let x: Expr | null = e; ; x = x.k === 'member' || x.k === 'index' ? x.base : x.k === 'force' ? x.x : null) {
+      if (!x) return e;
+      if (x.k === 'call') break;
+    }
+    return { k: 'done', v: await this.chain(e, scope), s: e.s, z: e.z };
+  }
   private async evAsync(e: Expr, scope: Scope): Promise<any> {
     if (!hasAwait(e)) return this.ev(e, scope);
     switch (e.k) {
       case 'await': {
-        const v = await (hasAwait(e.x) ? this.evAsync(e.x, scope) : this.ev(e.x, scope));
+        const v = await (hasAwait(e.x) ? this.evAsync(e.x, scope) : this.chain(e.x, scope));
         this.steps = 0;
         this.depth = 0;
         return v;
@@ -1334,7 +1373,11 @@ export class Interp {
         return undefined;
       }
       case 'cond': return (await this.evAsync(e.c, scope)) ? this.evAsync(e.a, scope) : this.evAsync(e.b, scope);
-      case 'bin': return this.arith(e.op, await this.evAsync(e.l, scope), await this.evAsync(e.r, scope), e, scope);
+      case 'bin':
+        if (e.op === '??') return (await this.evAsync(e.l, scope)) ?? this.evAsync(e.r, scope);
+        if (e.op === '&&') return (await this.evAsync(e.l, scope)) && this.evAsync(e.r, scope);
+        if (e.op === '||') return (await this.evAsync(e.l, scope)) || this.evAsync(e.r, scope);
+        return this.arith(e.op, await this.evAsync(e.l, scope), await this.evAsync(e.r, scope), e, scope);
       case 'tuple': return new Tuple(await Promise.all(e.items.map((x) => this.evAsync(x.value, scope))), e.items.map((x) => x.label));
       case 'array': return Promise.all(e.items.map((x) => this.evAsync(x, scope)));
       case 'member': return e.base ? this.getMember(await this.evAsync(e.base, scope), e.name) : this.ev(e, scope);
@@ -1378,6 +1421,13 @@ function push<K, V>(m: Map<K, V[]>, k: K, v: V) {
 
 const awaitCache = new WeakMap<object, boolean>();
 /** True when the node contains an `await` outside nested closures and functions. */
+/** The simulated StoreKit, without types the app declares itself. */
+function storeKit(files: SourceFile[]): SourceFile {
+  const own = new Set(files.flatMap((f) => f.decls.flatMap((d) => (d.k === 'type' && d.kind !== 'extension' ? [d.name] : []))));
+  const source = storeKitSource();
+  return own.size && source.decls.some((d) => d.k === 'type' && own.has(d.name)) ? { ...source, decls: source.decls.filter((d) => d.k !== 'type' || !own.has(d.name)) } : source;
+}
+
 function hasAwait(n: any): boolean {
   if (!n || typeof n !== 'object') return false;
   let r = awaitCache.get(n);

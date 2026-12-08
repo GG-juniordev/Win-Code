@@ -3,6 +3,7 @@ import type { SourceFile } from '@preview/ast';
 import type { A11yInfo, A11yIssue, Place } from '@preview/a11y';
 import type { Strings } from '@preview/localize';
 import type { Timing } from '@preview/profiler';
+import type { StoreConfig } from '@preview/storekit';
 
 /** iOS releases the preview can imitate, newest first. */
 export const IOS_VERSIONS = [26, 18, 17] as const;
@@ -29,6 +30,7 @@ export interface PreviewAssets {
   images: Record<string, string>;
   strings?: Strings;
   sourceLanguage?: string;
+  store?: StoreConfig;
 }
 
 export type IdeToServer =
@@ -37,6 +39,8 @@ export type IdeToServer =
   | { type: 'removeFile'; path: string }
   | { type: 'config'; config: PreviewConfig }
   | { type: 'strings'; strings: Strings; sourceLanguage: string }
+  | { type: 'store'; store: StoreConfig }
+  | { type: 'resetPurchases' }
   | { type: 'audit' }
   | { type: 'monitor'; on: boolean }
   | { type: 'profile'; on: boolean }

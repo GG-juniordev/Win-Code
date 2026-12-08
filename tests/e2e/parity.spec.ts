@@ -109,6 +109,36 @@ test('inspects and audits accessibility', async () => {
   await page.getByRole('button', { name: 'Accessibility Inspector' }).click();
 });
 
+test('edits a StoreKit file and buys in the preview', async () => {
+  await page.keyboard.press('Control+N');
+  const dialog = page.getByRole('dialog', { name: 'New File' });
+  await dialog.getByLabel('Template').selectOption({ label: 'StoreKit Configuration' });
+  await dialog.getByLabel('File name').fill('Store');
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  const add = async (kind: string) => { await page.getByRole('button', { name: 'Add product' }).click(); await page.getByRole('menuitem', { name: kind, exact: true }).click(); };
+  const fill = async (label: string, text: string) => { await page.getByLabel(label, { exact: true }).fill(text); await page.keyboard.press('Enter'); };
+  await add('Non-Consumable');
+  await fill('Product ID', 'com.demo.theme');
+  await fill('Display name', 'Dark Theme');
+  await fill('Price', '2,49');
+  await add('New Subscription Group');
+  await page.getByLabel('Introductory offer').selectOption('free');
+  writeFileSync(at('Demo/ContentView.swift'), 'import StoreKit\nimport SwiftUI\n\nstruct ContentView: View {\n    var body: some View {\n        ProductView(id: "com.demo.theme").padding()\n    }\n}\n\n#Preview {\n    ContentView()\n}\n');
+  await tap(canvas().getByRole('button', { name: '$2.49' }));
+  await expect(canvas().getByRole('button', { name: 'Purchase', exact: true })).toBeVisible();
+  await page.waitForTimeout(500);
+  await shot('parity-storekit');
+  await tap(canvas().getByRole('button', { name: 'Purchase' }));
+  await expect(canvas().getByLabel('Purchased')).toBeVisible();
+  await page.getByRole('button', { name: 'Reset Purchases' }).click();
+  await expect(canvas().getByRole('button', { name: '$2.49' })).toBeVisible();
+  await page.keyboard.press('Control+S');
+  await expect.poll(() => JSON.parse(readFileSync(at('Demo/Store.storekit'), 'utf8')).subscriptionGroups[0]?.subscriptions[0]?.introductoryOffer?.paymentMode).toBe('free');
+  // The language server and compiler accept StoreKit too.
+  await page.keyboard.press('Control+B');
+  await expect(page.getByRole('status', { name: 'Activity' })).toContainText('Build Succeeded', { timeout: 60_000 });
+});
+
 test('reviews changes hunk by hunk', async () => {
   const git = (...args: string[]) => execFileSync('git', args, { cwd: join(dir, 'Demo'), encoding: 'utf8' });
   const lines = Array.from({ length: 24 }, (_, i) => `// line ${i + 1}`);

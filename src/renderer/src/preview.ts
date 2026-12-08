@@ -3,6 +3,7 @@ import type { SourceFile } from '@preview/ast';
 import { unguarded } from '@preview/availability';
 import { canonical, type Strings } from '@preview/localize';
 import type { Timing } from '@preview/profiler';
+import { NO_STORE, readStore, type StoreConfig } from '@preview/storekit';
 import { parseSwift } from '@preview/parser';
 import { IOS_VERSIONS, type IOSVersion, type PreviewAssets, type PreviewConfig, type ServerToIde } from '@shared/previewProtocol';
 import type { FileNode, Issue, ProfileNode, ProfileResult } from '@shared/types';
@@ -95,13 +96,13 @@ export async function resetPreview() {
   await api.invoke('preview:send', { type: 'reset', files: paths.map((p) => parsed.get(p)).filter((f): f is SourceFile => Boolean(f)), config: get().preview, assets });
 }
 
-const stringCatalogs = (n: FileNode | null): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? stringCatalogs(c) : c.name.endsWith('.xcstrings') ? [c.path] : []));
+const filesOf = (n: FileNode | null, ext: string): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? filesOf(c, ext) : c.name.endsWith(ext) ? [c.path] : []));
 /** Translations from every String Catalog, preferring unsaved edits. */
 async function loadStrings(): Promise<{ strings: Strings; sourceLanguage: string }> {
   const strings: Strings = {};
   const languages = new Set<string>();
   let sourceLanguage = 'en';
-  for (const p of stringCatalogs(get().tree)) {
+  for (const p of filesOf(get().tree, '.xcstrings')) {
     let c: Catalog;
     try { c = JSON.parse(docFor(p)?.model.getValue() ?? (await api.invoke('fs:read', p))); } catch { continue; }
     sourceLanguage = c.sourceLanguage ?? sourceLanguage;
@@ -117,6 +118,14 @@ async function loadStrings(): Promise<{ strings: Strings; sourceLanguage: string
   return { strings, sourceLanguage };
 }
 
+/** Products from every StoreKit configuration file, preferring unsaved edits. */
+async function loadStore(): Promise<StoreConfig> {
+  const all: StoreConfig[] = [];
+  for (const p of filesOf(get().tree, '.storekit')) try { all.push(readStore(JSON.parse(docFor(p)?.model.getValue() ?? (await api.invoke('fs:read', p))))); } catch { /* Being edited. */ }
+  return { ...(all[0] ?? NO_STORE), products: all.flatMap((s) => s.products) };
+}
+export const resetPurchases = async () => { await api.invoke('preview:send', { type: 'resetPurchases' }); restartPreview(); toast('Simulated purchases removed'); };
+
 async function loadAssets(tree: FileNode | null): Promise<PreviewAssets> {
   const out: PreviewAssets = { colors: {}, images: {} };
   const catalogs = (n: FileNode | null): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? catalogs(c) : c.name.endsWith('.xcassets') ? [c.path] : []));
@@ -127,7 +136,7 @@ async function loadAssets(tree: FileNode | null): Promise<PreviewAssets> {
       if (file) out.images[item.name] = await api.invoke('fs:readDataUrl', `${item.path}\\${file}`).catch(() => '');
     }
   }
-  return { ...out, ...(await loadStrings()) };
+  return { ...out, ...(await loadStrings()), store: await loadStore() };
 }
 
 export interface CatalogItem { name: string; path: string; kind: 'color' | 'image' | 'icon' | 'other'; contents: any }
@@ -207,9 +216,11 @@ function followEditor() {
 export function setupPreview() {
   let timer = 0;
   let strings = 0;
+  let store = 0;
   listeners.changed.add((path, model) => {
     // Edits move lines, so older accessibility results for this file no longer point anywhere useful.
     if (get().lintIssues[AUDIT]?.some((i) => i.file === path)) set((s) => ({ lintIssues: { ...s.lintIssues, [AUDIT]: s.lintIssues[AUDIT].filter((i) => i.file !== path) } }));
+    if (path.endsWith('.storekit')) { clearTimeout(store); store = window.setTimeout(() => void loadStore().then((s) => api.invoke('preview:send', { type: 'store', store: s })), 150); }
     if (path.endsWith('.xcstrings')) { clearTimeout(strings); strings = window.setTimeout(() => void loadStrings().then((s) => api.invoke('preview:send', { type: 'strings', ...s })), 150); }
     if (!path.endsWith('.swift') || !get().project?.usesSwiftUI || /\\[^\\]*Tests\\/.test(path)) return;
     const sentAt = Date.now();

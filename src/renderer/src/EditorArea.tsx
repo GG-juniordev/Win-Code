@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { lineDiff, type LineChange } from './lineDiff';
 import { StringsEditor } from './StringsEditor';
+import { StoreKitEditor } from './StoreKitEditor';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Columns2, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { FileNode, Issue } from '@shared/types';
@@ -51,7 +52,7 @@ export function EditorGroup({ index }: { index: number }) {
 }
 
 /** Files with a visual editor next to their source. */
-const VISUAL: [RegExp, string, (p: { path: string }) => React.ReactNode][] = [[/\.(plist|entitlements)$/i, 'Property List', PlistEditor], [/\.xcstrings$/i, 'String Catalog', StringsEditor]];
+const VISUAL: [RegExp, string, (p: { path: string }) => React.ReactNode][] = [[/\.(plist|entitlements)$/i, 'Property List', PlistEditor], [/\.xcstrings$/i, 'String Catalog', StringsEditor], [/\.storekit$/i, 'Store', StoreKitEditor]];
 const visual = (tab: string) => VISUAL.find(([r]) => r.test(tab));
 function VisualPane({ path }: { path: string }) {
   const [mode, setMode] = useState<'visual' | 'source'>('visual');
