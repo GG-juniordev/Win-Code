@@ -163,7 +163,13 @@ iframe { border: 0; display: block; }
 .paused-line { background: rgba(48, 209, 88, 0.16); }
 .error-line { background: var(--error-tint); }
 .warning-line { background: var(--warning-tint); }
-.change-bar { border-left: 3px solid #0a84ff; margin-left: 3px; }
+.change-bar { border-left: 3px solid #0a84ff; margin-left: 3px; cursor: pointer; }
+.change-bar.added { border-color: var(--success); }
+.change-bar.deleted { border-color: transparent; }
+.change-bar.deleted::after { content: ''; position: absolute; left: -3px; bottom: -4px; border: 4px solid transparent; border-left: 6px solid var(--error); }
+.hunk { position: absolute; right: 18px; z-index: 5; display: flex; gap: 1px; border-radius: 5px; overflow: hidden; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
+.hunk button { height: 18px; padding: 0 8px; font-size: 11px; background: var(--popover); }
+.hunk button:hover { background: var(--accent); color: #fff; }
 .pill { position: absolute; display: flex; align-items: center; gap: 5px; max-width: 420px; height: 17px; padding: 0 7px 0 5px; border-radius: 4px; font: 11px/17px var(--ui-font); white-space: nowrap; pointer-events: auto; cursor: default; z-index: 4; }
 .pill span { overflow: hidden; text-overflow: ellipsis; }
 .pill svg { flex: none; }

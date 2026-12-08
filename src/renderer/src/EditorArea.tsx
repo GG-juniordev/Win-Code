@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { lineDiff, type LineChange } from './lineDiff';
 import { StringsEditor } from './StringsEditor';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Columns2, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
@@ -99,6 +100,21 @@ interface Pill { issue: Issue; top: number; right: number; width: number; compac
 /** Below this width the code needs the minimap's space more. */
 const MINIMAP_FROM = 640;
 
+/** Puts the committed lines back as one undoable edit. */
+function restore(editor: monaco.editor.ICodeEditor, c: LineChange) {
+  const model = editor.getModel()!;
+  const count = model.getLineCount();
+  const text = c.old.join('\n');
+  // Whole lines go in and out with their line break, taken from the line before at the end of the file.
+  const edit = c.kind === 'deleted'
+    ? c.from > count ? { range: new monaco.Range(count, model.getLineMaxColumn(count), count, model.getLineMaxColumn(count)), text: `\n${text}` } : { range: new monaco.Range(c.from, 1, c.from, 1), text: `${text}\n` }
+    : c.kind === 'changed' ? { range: new monaco.Range(c.from, 1, c.to, model.getLineMaxColumn(c.to)), text }
+      : c.to < count ? { range: new monaco.Range(c.from, 1, c.to + 1, 1), text: '' } : c.from > 1 ? { range: new monaco.Range(c.from - 1, model.getLineMaxColumn(c.from - 1), c.to, model.getLineMaxColumn(c.to)), text: '' } : { range: model.getFullModelRange(), text: '' };
+  editor.pushUndoStop();
+  editor.executeEdits('restore', [edit]);
+  editor.pushUndoStop();
+}
+
 function CodeEditor({ path }: { path: string }) {
   const host = useRef<HTMLDivElement>(null);
   const ref = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -108,6 +124,10 @@ function CodeEditor({ path }: { path: string }) {
   const diamonds = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const found = useRef<FoundTest[]>([]);
   const [edits, setEdits] = useState(0);
+  const authors = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const edited = useRef<LineChange[]>([]);
+  const [head, setHead] = useState<{ path: string; lines: string[] | null } | null>(null);
+  const [asked, setAsked] = useState('');
   const shown = useRef('');
   const [ready, setReady] = useState('');
   const [layout, setLayout] = useState(0);
@@ -143,6 +163,8 @@ function CodeEditor({ path }: { path: string }) {
     marks.current = editor.createDecorationsCollection();
     changes.current = editor.createDecorationsCollection();
     diamonds.current = editor.createDecorationsCollection();
+    authors.current = editor.createDecorationsCollection();
+    editor.onMouseMove((e) => { if (e.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS) setAsked(shown.current); });
     roomy.current = editor.getLayoutInfo().width >= MINIMAP_FROM;
     minimap.current = null;
     fitMinimap();
@@ -156,6 +178,17 @@ function CodeEditor({ path }: { path: string }) {
     editor.onDidChangeCursorPosition((e) => { if (shown.current) set({ cursor: { file: shown.current, line: e.position.lineNumber, column: e.position.column } }); });
     editor.onMouseDown((e) => {
       const T = monaco.editor.MouseTargetType;
+      const at = e.target.position?.lineNumber ?? 0;
+      const change = e.target.type === T.GUTTER_LINE_DECORATIONS && e.event.leftButton && (e.target.element?.className ?? '').includes('change-bar') ? edited.current.find((c) => (c.kind === 'deleted' ? at === Math.max(1, c.from - 1) : at >= c.from && at <= c.to)) : undefined;
+      if (change) {
+        e.event.preventDefault();
+        const file = shown.current;
+        contextMenu({ clientX: e.event.posx, clientY: e.event.posy, preventDefault() {}, stopPropagation() {} } as unknown as React.MouseEvent, [
+          { label: 'Show Changes', run: () => openTab(`diff:${file}`) }, {},
+          { label: change.kind === 'added' ? 'Remove Added Lines' : change.kind === 'deleted' ? 'Restore Deleted Lines' : 'Restore Original Lines', run: () => restore(editor, change) },
+        ]);
+        return;
+      }
       if ((e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.GUTTER_GLYPH_MARGIN) && e.event.leftButton && e.target.position) {
         const line = e.target.position.lineNumber;
         const test = found.current.find((t) => t.line === line);
@@ -226,25 +259,38 @@ function CodeEditor({ path }: { path: string }) {
     ]);
   }, [ready, path, edits, tests, coverage]);
 
-  // Blue change bars against the last commit, and optional per-line authors.
+  // Bars for lines that differ from the last commit, including unsaved edits.
   useEffect(() => {
-    if (ready !== path || !git?.isRepo) { changes.current?.clear(); return; }
+    if (ready !== path || !git?.isRepo) { setHead(null); return; }
     let live = true;
-    void Promise.all([api.invoke('git:show', path, 'HEAD').catch(() => ''), blame ? api.invoke('git:blame', path).catch(() => []) : []]).then(([old, authors]) => {
+    void api.invoke('git:show', path, 'HEAD').catch(() => '').then((text) => { if (live) setHead({ path, lines: text ? text.split(/\r?\n/) : null }); });
+    return () => { live = false; };
+  }, [ready, path, git]);
+  useEffect(() => {
+    const model = docFor(path)?.model;
+    edited.current = ready === path && model && head?.path === path && head.lines ? lineDiff(head.lines, model.getLinesContent()) : [];
+    changes.current?.set(edited.current.map((c) => ({ range: new monaco.Range(Math.max(1, c.kind === 'deleted' ? c.from - 1 : c.from), 1, Math.max(1, c.to), 1), options: { linesDecorationsClassName: `change-bar ${c.kind}` } })));
+  }, [ready, path, head, edits]);
+
+  // Who last changed each line: beside the code when Authors is on, otherwise when pointing at a line number.
+  useEffect(() => { setAsked(''); }, [path, git]);
+  useEffect(() => {
+    if (ready !== path || !git?.isRepo || !(blame || asked === path)) { authors.current?.clear(); return; }
+    let live = true;
+    void api.invoke('git:blame', path).catch(() => []).then((list) => {
       const model = docFor(path)?.model;
       if (!live || !model) return;
-      const before = new Set(old.split(/\r?\n/));
-      const out: monaco.editor.IModelDeltaDecoration[] = [];
-      if (old) model.getLinesContent().forEach((l, i) => { if (!before.has(l)) out.push({ range: new monaco.Range(i + 1, 1, i + 1, 1), options: { linesDecorationsClassName: 'change-bar' } }); });
       let last = '';
-      for (const a of authors) {
-        if (a.hash !== last && a.line <= model.getLineCount()) out.push({ range: new monaco.Range(a.line, model.getLineMaxColumn(a.line), a.line, model.getLineMaxColumn(a.line)), options: { after: { content: `    ${/^0+$/.test(a.hash) ? 'Uncommitted' : `${a.author}, ${ago(a.date)}`}`, inlineClassName: 'text-tertiary' } } });
+      authors.current?.set(list.filter((a) => a.line <= model.getLineCount()).map((a) => {
+        const pending = /^0+$/.test(a.hash);
+        const end = model.getLineMaxColumn(a.line);
+        const first = a.hash !== last;
         last = a.hash;
-      }
-      changes.current?.set(out);
+        return { range: new monaco.Range(a.line, end, a.line, end), options: { lineNumberHoverMessage: { value: pending ? 'Not committed yet' : `**${a.summary.replace(/[*_`[\]<>\\]/g, '\\$&')}**\n\n${a.author.replace(/[*_`[\]<>\\]/g, '\\$&')}, ${ago(a.date)} (${a.hash.slice(0, 7)})` }, ...(blame && first ? { after: { content: `    ${pending ? 'Uncommitted' : `${a.author}, ${ago(a.date)}`}`, inlineClassName: 'text-tertiary' } } : {}) } };
+      }));
     });
     return () => { live = false; };
-  }, [ready, path, git, blame]);
+  }, [ready, path, git, blame, asked]);
 
   const editor = ref.current;
   const formatter = formatterFor(path);

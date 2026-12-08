@@ -169,6 +169,33 @@ describe('git', () => {
   });
 });
 
+describe('reviewing changes', () => {
+  it.each(['false', 'true'])('stages, unstages and reverts single hunks with core.autocrlf %s', async (crlf) => {
+    const root = await mkdtemp(join(dir, 'hunks-'));
+    const git = new Git(() => root);
+    const file = join(root, 'a b.swift');
+    const eol = crlf === 'true' ? '\r\n' : '\n';
+    const text = (patch: Record<number, string> = {}) => Array.from({ length: 30 }, (_, i) => patch[i] ?? `línea ${i}`).join(eol);
+    await git.init();
+    for (const [k, v] of [['user.email', 'test@example.com'], ['user.name', 'Test'], ['core.autocrlf', crlf], ['diff.noprefix', 'true']]) await run('git', ['config', k, v], { cwd: root });
+    await writeFile(file, text());
+    await git.stage(['a b.swift']);
+    await git.commit('First');
+    await writeFile(file, text({ 3: 'changed', 15: `same${eol}added`, 29: 'end' }));
+    const hunks = await git.hunks(file, false);
+    expect(hunks.map((h) => [h.line, h.added, h.removed])).toEqual([[4, 1, 1], [16, 2, 1], [31, 1, 1]]);
+    await git.applyHunk(file, hunks[1].patch, 'stage');
+    expect((await git.hunks(file, true)).map((h) => h.added)).toEqual([2]);
+    expect((await git.show(file, '')).split('\n')[15].trim()).toBe('same');
+    await git.applyHunk(file, (await git.hunks(file, false))[0].patch, 'revert');
+    expect(await readFile(file, 'utf8')).toBe(text({ 15: `same${eol}added`, 29: 'end' }));
+    await git.applyHunk(file, (await git.hunks(file, true))[0].patch, 'unstage');
+    expect(await git.hunks(file, true)).toEqual([]);
+    expect(await git.hunks(file, false)).toHaveLength(2);
+    await expect(git.applyHunk(file, '@@ -1 +1 @@\n-a\n+b\n', 'revert')).rejects.toThrow('has changed');
+  });
+});
+
 describe('parsers', () => {
   it('parses diagnostics and test output', () => {
     expect(parseIssues('C:\\a b\\x.swift:3:5: error: bad\n  |  `- error: bad\nC:\\a b\\x.swift:3:5: error: bad\n')).toHaveLength(1);

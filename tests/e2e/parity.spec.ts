@@ -1,5 +1,6 @@
 // Xcode features added for parity, used in the real app.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
@@ -106,6 +107,39 @@ test('inspects and audits accessibility', async () => {
   await expect(page.locator('.pill.warning').first()).toBeVisible();
   await shot('parity-a11y');
   await page.getByRole('button', { name: 'Accessibility Inspector' }).click();
+});
+
+test('reviews changes hunk by hunk', async () => {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: join(dir, 'Demo'), encoding: 'utf8' });
+  const lines = Array.from({ length: 24 }, (_, i) => `// line ${i + 1}`);
+  const write = (l: string[]) => writeFileSync(at('Demo/Notes.swift'), `${l.join('\n')}\n`);
+  write(lines);
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Sam Reviewer');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'core.autocrlf', 'false');
+  git('add', '-A');
+  git('commit', '-qm', 'Add notes');
+  write([...lines.slice(0, 2), '// changed', ...lines.slice(3, 10), '// new', ...lines.slice(10, 20), ...lines.slice(22)]);
+  await page.keyboard.press('Control+2');
+  await page.getByLabel('Changes', { exact: true }).getByRole('button', { name: /Notes\.swift/ }).click({ timeout: 15_000 });
+  await expect(page.locator('.hunk')).toHaveCount(3);
+  await shot('parity-review');
+  await page.locator('.hunk').first().getByRole('button', { name: 'Stage' }).click();
+  await expect(page.locator('.hunk')).toHaveCount(2);
+  expect(git('diff', '--cached', '--numstat').trim()).toMatch(/^1\t1\t/);
+  await page.getByRole('button', { name: 'Open File' }).click();
+  await expect(page.locator('.change-bar.changed')).toHaveCount(1);
+  await expect(page.locator('.change-bar.added')).toHaveCount(1);
+  await expect(page.locator('.change-bar.deleted')).toHaveCount(1);
+  await page.locator('.line-numbers', { hasText: /^5$/ }).hover();
+  await expect(page.locator('.monaco-hover:visible')).toContainText('Sam Reviewer', { timeout: 10_000 });
+  await shot('parity-bars');
+  await page.locator('.change-bar.deleted').click();
+  await page.getByRole('menuitem', { name: 'Restore Deleted Lines' }).click();
+  await expect(page.locator('.change-bar.deleted')).toHaveCount(0);
+  await page.keyboard.press('Control+S');
+  await expect.poll(() => git('diff', '--numstat').trim()).toMatch(/^1\t0\t/);
 });
 
 test('runs tests from gutter diamonds with inline failures and coverage', async () => {

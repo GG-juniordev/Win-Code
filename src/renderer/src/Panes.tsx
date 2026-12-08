@@ -1,12 +1,14 @@
 // Editors for things that are not plain text: project settings, assets, diffs and reports.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Plus } from 'lucide-react';
-import { editorOptions, monaco } from './editor';
+import { editorOptions, languageFor, monaco } from './editor';
 import { openFile } from './navigate';
 import { IOSPicker } from './Canvas';
 import { TimeProfiler } from './TimeProfiler';
 import { loadMinimumIOS, colorCss, readCatalog, resetPreview, type CatalogItem } from './preview';
-import { api, attempt, baseName, useStore } from './store';
+import type { GitHunk } from '@shared/types';
+import { refreshGit } from './actions';
+import { api, attempt, baseName, confirmed, get, toast, useStore } from './store';
 import { Check, Commit, Empty, FilterField, IssueIcon, MenuButton, Row, Section, Segmented } from './ui';
 
 export function Pane({ tab }: { tab: string }) {
@@ -125,22 +127,64 @@ function ImageView({ path }: { path: string }) {
 
 // MARK: Diffs and reports
 
+type Review = 'unstaged' | 'staged' | 'all';
+const SIDES: Record<Review, [string, string, string]> = { unstaged: ['Unstaged', 'Staged version', 'Working copy'], staged: ['Staged', 'Last commit', 'Staged version'], all: ['All Changes', 'Last commit', 'Working copy'] };
 function FileDiff({ path }: { path: string }) {
   const host = useRef<HTMLDivElement>(null);
+  const ref = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
   const git = useStore((s) => s.git);
+  const dirty = useStore((s) => Boolean(s.dirty[path]));
+  const [mode, setMode] = useState<Review>(() => { const f = get().git?.files.find((x) => path.replace(/\\/g, '/').toLowerCase().endsWith(`/${x.path.toLowerCase()}`)); return f && f.worktree === '.' ? 'staged' : 'unstaged'; });
+  const [hunks, setHunks] = useState<GitHunk[]>([]);
+  const [, moved] = useState(0);
+  const file = git?.files.find((x) => path.replace(/\\/g, '/').toLowerCase().endsWith(`/${x.path.toLowerCase()}`));
   useEffect(() => {
-    const editor = monaco.editor.createDiffEditor(host.current!, { ...editorOptions(), readOnly: true, renderSideBySide: true, renderOverviewRuler: false, minimap: { enabled: false } } as monaco.editor.IStandaloneDiffEditorConstructionOptions);
-    let models: monaco.editor.ITextModel[] = [];
+    const editor = monaco.editor.createDiffEditor(host.current!, { ...editorOptions(), readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, renderOverviewRuler: false, minimap: { enabled: false } } as monaco.editor.IStandaloneDiffEditorConstructionOptions);
+    ref.current = editor;
+    const m = editor.getModifiedEditor();
+    const tick = () => requestAnimationFrame(() => moved((n) => n + 1));
+    const off = [m.onDidScrollChange(tick), m.onDidLayoutChange(tick), editor.onDidUpdateDiff(tick)];
+    return () => { off.forEach((d) => d.dispose()); const x = editor.getModel(); ref.current = null; editor.dispose(); x?.original.dispose(); x?.modified.dispose(); };
+  }, []);
+  useEffect(() => {
     let live = true;
-    void Promise.all([api.invoke('git:show', path, 'HEAD').catch(() => ''), api.invoke('fs:read', path).catch(() => '')]).then(([a, b]) => {
-      if (!live) return;
-      const lang = path.endsWith('.swift') ? 'swift' : 'plaintext';
-      models = [monaco.editor.createModel(a, lang), monaco.editor.createModel(b, lang)];
-      editor.setModel({ original: models[0], modified: models[1] });
+    const index = () => api.invoke('git:show', path, '').catch(() => '');
+    const head = () => api.invoke('git:show', path, 'HEAD').catch(() => '');
+    const disk = () => api.invoke('fs:read', path).catch(() => '');
+    void Promise.all([mode === 'unstaged' ? index() : head(), mode === 'staged' ? index() : disk(), mode === 'all' ? [] : api.invoke('git:hunks', path, mode === 'staged').catch(() => [])]).then(([a, b, h]) => {
+      const editor = ref.current;
+      if (!live || !editor) return;
+      const lang = languageFor(path);
+      const old = editor.getModel();
+      const view = editor.saveViewState();
+      editor.setModel({ original: monaco.editor.createModel(a, lang), modified: monaco.editor.createModel(b, lang) });
+      old?.original.dispose();
+      old?.modified.dispose();
+      if (old && view) editor.restoreViewState(view);
+      setHunks(h);
     });
-    return () => { live = false; editor.dispose(); models.forEach((m) => m.dispose()); };
-  }, [path, git]);
-  return <><div className="flex items-center gap-2 border-b border-divider px-3 py-1 text-[11px] text-secondary"><span className="flex-1">Last commit</span><span className="flex-1">Local changes</span><button type="button" className="text-accent" onClick={() => void openFile(path)}>Open File</button></div><div ref={host} className="min-h-0 flex-1" /></>;
+    return () => { live = false; };
+  }, [path, git, mode]);
+  const act = async (h: GitHunk, action: 'stage' | 'unstage' | 'revert') => {
+    if (action === 'revert') {
+      if (dirty) { toast('Save this file before reverting part of it', true); return; }
+      if (!(await confirmed({ title: 'Revert this change?', message: `${h.added} added and ${h.removed} removed ${h.added + h.removed === 1 ? 'line goes' : 'lines go'} back to the staged version. You can’t undo this.`, action: 'Revert', danger: true }))) return;
+    }
+    await attempt(api.invoke('git:applyHunk', path, h.patch, action));
+    void refreshGit();
+  };
+  const editor = ref.current?.getModifiedEditor();
+  const bottom = editor?.getLayoutInfo().height ?? 0;
+  const lines = editor?.getModel()?.getLineCount() ?? 1;
+  return (
+    <>
+      <div className="flex items-center gap-3 border-b border-divider px-3 py-1"><Segmented value={mode} onChange={setMode} options={(Object.keys(SIDES) as Review[]).map((m) => [m, SIDES[m][0]])} /><span className="flex-1 truncate text-[11px] text-secondary">{dirty && mode !== 'staged' ? 'Unsaved edits aren’t shown' : file?.worktree === '?' ? 'New file' : !hunks.length && mode !== 'all' ? `No ${mode} changes` : ''}</span>{file?.worktree === '?' && <button type="button" className="button" onClick={() => void attempt(api.invoke('git:stage', [file.path])).then(refreshGit)}>Stage File</button>}<button type="button" className="button" onClick={() => void openFile(path)}>Open File</button></div>
+      <div className="flex px-3 py-1 text-[11px] text-tertiary"><span className="flex-1">{SIDES[mode][1]}</span><span className="flex-1">{SIDES[mode][2]}</span></div>
+      <div className="relative min-h-0 flex-1 overflow-hidden"><div ref={host} className="absolute inset-0" />
+        {editor && hunks.map((h, i) => { const top = editor.getTopForLineNumber(Math.min(h.line, lines)) - editor.getScrollTop(); return top > -20 && top < bottom && <div key={i} className="hunk" style={{ top }}>{mode === 'staged' ? <button type="button" onClick={() => void act(h, 'unstage')}>Unstage</button> : <><button type="button" onClick={() => void act(h, 'stage')}>Stage</button><button type="button" onClick={() => void act(h, 'revert')}>Revert</button></>}</div>; })}
+      </div>
+    </>
+  );
 }
 
 function CommitView({ hash }: { hash: string }) {

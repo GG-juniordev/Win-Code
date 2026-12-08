@@ -126,6 +126,7 @@ export const listeners = {
 };
 
 const LANGUAGES: Record<string, string> = { swift: 'swift', json: 'json', md: 'markdown', yml: 'yaml', yaml: 'yaml', xml: 'xml', plist: 'xml', storyboard: 'xml', xib: 'xml', entitlements: 'xml', html: 'html', css: 'css', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', scss: 'scss', less: 'less', htm: 'html', markdown: 'markdown', jsonc: 'json', storekit: 'json', xcstrings: 'json', c: 'c', h: 'cpp', cpp: 'cpp', m: 'objective-c', sh: 'shell', ps1: 'powershell' };
+export const languageFor = (path: string) => LANGUAGES[path.split('.').at(-1)!.toLowerCase()] ?? 'plaintext';
 
 export const pathOf = (model: monaco.editor.ITextModel): string | null => [...docs.values()].find((d) => d.model === model)?.path ?? null;
 export const docFor = (path: string) => docs.get(key(path));
@@ -138,7 +139,7 @@ export function ensureDoc(path: string): Promise<Doc> {
   let p = opening.get(k);
   if (!p) {
     p = api.invoke('fs:read', path).then((text) => {
-      const model = monaco.editor.createModel(text, LANGUAGES[path.split('.').at(-1)!.toLowerCase()] ?? 'plaintext', monaco.Uri.file(path));
+      const model = monaco.editor.createModel(text, languageFor(path), monaco.Uri.file(path));
       model.updateOptions({ tabSize: get().settings.tabWidth, insertSpaces: true, bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } });
       // Monaco defaults to CRLF on Windows; Swift projects use LF unless the file already differs.
       if (!text.includes('\r\n')) model.setEOL(monaco.editor.EndOfLineSequence.LF);

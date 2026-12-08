@@ -1,6 +1,6 @@
 // Source control through the git command line.
 import { relative } from 'node:path';
-import type { BlameLine, GitCommit, GitStatus } from '@shared/types';
+import type { BlameLine, GitCommit, GitHunk, GitStatus } from '@shared/types';
 import { run } from './toolchain';
 
 export function parseStatus(out: string): GitStatus {
@@ -35,6 +35,17 @@ export function parseBlame(out: string): BlameLine[] {
   return lines;
 }
 
+/** Splits a one-file diff into its header and hunks. */
+export function parseHunks(diff: string): { header: string; hunks: GitHunk[] } {
+  const [header, ...rest] = diff.split(/^(?=@@ -)/m);
+  return { header, hunks: rest.map((patch) => {
+    const lines = patch.split('\n').slice(1);
+    const start = Number(/\+(\d+)/.exec(patch)?.[1] ?? 1);
+    const first = lines.findIndex((l) => /^[+-]/.test(l));
+    return { patch, line: Math.max(1, start + Math.max(0, first)), added: lines.filter((l) => l.startsWith('+')).length, removed: lines.filter((l) => l.startsWith('-')).length };
+  }) };
+}
+
 export class Git {
   constructor(private root: () => string) {}
 
@@ -62,6 +73,16 @@ export class Git {
     await this.git(hasHead ? ['restore', '--staged', '--', ...paths] : ['rm', '--cached', '-r', '-q', '--', ...paths]);
   }
   async discard(paths: string[]) { await this.git(['restore', '--worktree', '--', ...paths]); }
+  private diff(path: string, staged: boolean) { return this.git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', ...(staged ? ['--cached'] : []), '--', this.rel(path)]).then(parseHunks); }
+  async hunks(path: string, staged: boolean) { return (await this.diff(path, staged)).hunks; }
+  async applyHunk(path: string, patch: string, action: 'stage' | 'unstage' | 'revert') {
+    const { header, hunks } = await this.diff(path, action === 'unstage');
+    // Only a hunk git itself just produced is applied, never text from the window.
+    const hunk = hunks.find((h) => h.patch === patch);
+    if (!hunk) throw new Error('This file has changed. Review the changes again.');
+    // New and deleted files have no second version to patch, so file modes stay out of it.
+    await this.git(['apply', '--whitespace=nowarn', ...(action === 'revert' ? ['-R'] : action === 'unstage' ? ['--cached', '-R'] : ['--cached']), '-'], header + hunk.patch);
+  }
   async commit(message: string) {
     if (!message.trim()) throw new Error('Enter a commit message');
     await this.git(['commit', '-F', '-'], message);

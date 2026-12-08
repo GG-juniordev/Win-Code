@@ -100,6 +100,9 @@ export interface GitStatus {
   files: GitFile[];
 }
 
+/** One block of changes in a file, as `git diff` prints it. */
+export interface GitHunk { patch: string; /** First changed line in the newer version. */ line: number; added: number; removed: number }
+
 export interface GitCommit {
   hash: string;
   author: string;

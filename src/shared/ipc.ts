@@ -1,5 +1,5 @@
 import type {
-  BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, Device, DriverHealth, ExtensionDetail, ExtensionSummary, FileCoverage, FileNode, GitCommit, GitStatus,
+  BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, Device, DriverHealth, ExtensionDetail, ExtensionSummary, FileCoverage, FileNode, GitCommit, GitHunk, GitStatus,
   InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, ProfileResult, Project, RecentProject, SearchHit, SearchOptions, Settings, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState,
 } from './types';
 import type { ServerToIde, IdeToServer } from './previewProtocol';
@@ -82,6 +82,9 @@ export interface Api {
   'git:stage': (paths: string[]) => void;
   'git:unstage': (paths: string[]) => void;
   'git:discard': (paths: string[]) => void;
+  'git:hunks': (path: string, staged: boolean) => GitHunk[];
+  /** Fails when the file changed since the hunk was read. */
+  'git:applyHunk': (path: string, patch: string, action: 'stage' | 'unstage' | 'revert') => void;
   'git:commit': (message: string) => void;
   'git:show': (path: string, ref: string) => string;
   'git:log': (path?: string) => GitCommit[];
