@@ -3,7 +3,7 @@
 import { STOREKIT } from './storekit';
 import { cloneElement, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { describe, iterate, makeRect } from './builtins';
-import { GLASS_TINT, GlassGroup, readGlass, Surface } from './glass';
+import { GlassGroup, readGlass, Surface } from './glass';
 import type { Interp } from './interp';
 import { ContextMenu, Field, Gestures, LARGE_SHEET, Lifecycle, Measured, Popup, Pressable, Sheet, SwipeRow, Switch, Watch, type DragInfo } from './parts';
 import { alignment, angle, color, design, edges, fill, font, isMaterial, named, nameOf, positional, side, sizeOf, systemColor, textStyle, transition, unitPoint, weight, type Align, type FontSpec, type StyleContext } from './style';
@@ -214,8 +214,8 @@ export class Renderer {
   // MARK: Liquid Glass
 
   private lg(ctx: Ctx, more = '') { return `lg${ctx.dark ? ' lg-dark' : ''}${more}`; }
-  private glass(b: Box, ctx: Ctx, o: { shape?: any; tint?: string; clear?: boolean; interactive?: boolean; strength?: number }, css: CSSProperties = {}): Box {
-    return this.wrap(b, css, {}, ['center', 'center'], <Surface key="glass" shape={o.shape} tint={o.tint} strength={o.strength ?? GLASS_TINT} clear={o.clear} merge={ctx.merge} />, this.lg(ctx, o.interactive && !ctx.disabled ? ' lg-interactive' : ''));
+  private glass(b: Box, ctx: Ctx, o: { shape?: any; tint?: string; clear?: boolean; interactive?: boolean }, css: CSSProperties = {}): Box {
+    return this.wrap(b, css, {}, ['center', 'center'], <Surface key="glass" shape={o.shape} tint={o.tint} clear={o.clear} merge={ctx.merge} />, this.lg(ctx, o.interactive && !ctx.disabled ? ' lg-interactive' : ''));
   }
   /** Lets a full-screen scroll view run under the bars and, inside a navigation stack, carry its large title. */
   private scrollHost(ctx: Ctx) {
@@ -610,12 +610,12 @@ export class Renderer {
     const f = size === 'small' || size === 'mini' ? textStyle('subheadline', ctx.scale) : ctx.font;
     let b = this.labelBox(n, { ...ctx, color: fg, font: f }, path, builder);
     if (prominent || kind === 'bordered' || kind === 'glass') {
-      const pad = { mini: '4px 10px', small: '4px 10px', large: '14px 20px', extraLarge: '17px 24px' }[size] ?? '7px 12px';
+      const pad = { mini: '4px 10px', small: '4px 10px', large: '14px 20px', extraLarge: '17px 24px' }[size] ?? (this.ios26 ? '6px 12px' : '7px 12px');
       const shape = nameOf(ctx.styles.buttonBorderShape);
       // Buttons became capsules in iOS 26 unless a shape is chosen.
       const radius = shape === 'capsule' || shape === 'circle' || (this.ios26 && shape !== 'roundedRectangle') ? 999 : size === 'large' ? 12 : 8;
-      if (glass) b = this.glass(b, ctx, { shape: shape === 'circle' ? new Implicit('circle') : new Implicit('rect', [{ label: 'cornerRadius', v: radius }]), tint: prominent ? tint : undefined, strength: 88, interactive: true }, shape === 'circle' ? { padding: size === 'large' ? 14 : 9, minWidth: size === 'large' ? 50 : 36, aspectRatio: '1' } : { padding: pad });
-      else b = this.wrap(b, { padding: pad, borderRadius: radius, background: prominent ? tint : `color-mix(in srgb, ${tint} 15%, transparent)` }, {}, ['center', 'center'], undefined, this.ios26 ? 'lg-edge' : undefined);
+      if (glass) b = this.glass(b, ctx, { shape: shape === 'circle' ? new Implicit('circle') : new Implicit('rect', [{ label: 'cornerRadius', v: radius }]), tint: prominent ? tint : undefined, interactive: true }, shape === 'circle' ? { padding: size === 'large' ? 14 : 9, minWidth: size === 'large' ? 50 : 36, aspectRatio: '1' } : { padding: pad });
+      else b = this.wrap(b, { padding: pad, borderRadius: radius, background: prominent ? tint : this.ios26 ? `rgba(120, 120, 128, ${ctx.dark ? 0.32 : 0.16})` : `color-mix(in srgb, ${tint} 15%, transparent)` });
     }
     if (ctx.inList && !kind) b = this.row(b, ctx, false);
     return this.pressable(b, ctx, run, fg, title, glass ? 1 : undefined);
@@ -958,7 +958,7 @@ export class Renderer {
         <nav className="sw-tabs" role="tablist" style={{ paddingBottom: bottom, background: ctx.dark ? 'rgba(22,22,22,.8)' : 'rgba(249,249,249,.8)', borderTop: `0.5px solid ${systemColor('separator', ctx.dark)}` }}>
           {items.map((t, i) => {
             const c = i === at ? ctx.tint : systemColor('gray', ctx.dark);
-            const label = t.label.flatMap((l) => (l.kind === 'Label' ? [new Node('Image', [{ label: 'systemName', v: named(l.args, 'systemImage') }]), new Node('Text', [{ v: positional(l.args)[0] }])] : l.kind === 'Group' ? this.content(l) : [l]));
+            const label = t.label.flatMap((l) => (l.kind === 'Label' ? [tabIcon(named(l.args, 'systemImage')), new Node('Text', [{ v: positional(l.args)[0] }])] : l.kind === 'Group' ? this.content(l) : [l]));
             return (
               <button key={t.it.path} type="button" role="tab" aria-selected={i === at} style={{ color: c }} onClick={() => pick(i)}>
                 {label.map((l, k) => this.view(l, { ...ctx, color: c, inList: false, font: { size: l.kind === 'Image' ? 21 : 10, weight: 500, line: 1.2 } }, `${t.it.path}/tab${k}`).el({}, String(k)))}
@@ -984,7 +984,7 @@ export class Renderer {
     const button = (i: number, solo: boolean) => {
       const t = items[i];
       const c = i === at ? ctx.tint : systemColor('primary', ctx.dark);
-      const label = t.label.flatMap((l) => (l.kind === 'Label' ? [new Node('Image', [{ label: 'systemName', v: named(l.args, 'systemImage') }]), new Node('Text', [{ v: positional(l.args)[0] }])] : l.kind === 'Group' ? this.content(l) : [l])).filter((l) => !solo || l.kind === 'Image');
+      const label = t.label.flatMap((l) => (l.kind === 'Label' ? [tabIcon(named(l.args, 'systemImage')), new Node('Text', [{ v: positional(l.args)[0] }])] : l.kind === 'Group' ? this.content(l) : [l])).filter((l) => !solo || l.kind === 'Image');
       return (
         <button key={t.it.path} type="button" role="tab" aria-selected={i === at} aria-label={solo ? 'Search' : undefined} className={solo ? 'lg-tabsearch' : undefined} style={{ color: c }} onClick={() => pick(i)}>
           {label.map((l, k) => this.view(l, { ...ctx, color: c, inList: false, lines: 1, font: { size: l.kind === 'Image' ? 21 : 10, weight: 600, line: 1.2 } }, `${t.it.path}/tab${k}`).el({ maxWidth: '100%' }, String(k)))}
@@ -1375,6 +1375,8 @@ const fontCss = (f: FontSpec): CSSProperties => ({ fontSize: f.size, fontWeight:
 const isSpacer = (n: Node, axis: 'h' | 'v', dir: 'h' | 'v') => n.kind === 'Spacer' && axis !== dir;
 const point = (x: number, y: number) => new Struct('CGPoint', { x: new Dbl(x), y: new Dbl(y) });
 const origin = (v: any) => (v ? unitPoint(v).map((n) => `${n * 100}%`).join(' ') : undefined);
+/** Tab bars use the filled version of a symbol when it has one. Symbols made of lines have none. */
+const tabIcon = (name: any) => new Node('Image', [{ label: 'systemName', v: typeof name === 'string' && !/fill|^(magnifyingglass|list|chart|plus|minus|arrow|line|xmark|checkmark|ellipsis|chevron|waveform|text|number|infinity|wifi|slider|square\.and|scribble|figure)/.test(name) ? `${name}.fill` : name }]);
 /** Top, trailing, bottom and leading lengths that swap sides in right-to-left layouts. */
 const logical = (kind: 'padding' | 'margin', [t, r, b, l]: number[]): CSSProperties => ({ [`${kind}Block`]: `${t}px ${b}px`, [`${kind}Inline`]: `${l}px ${r}px` });
 const insetCss = (n: Node) => logical('padding', ['top', 'trailing', 'bottom', 'leading'].map((l) => num(named(n.args, l) ?? 0)));

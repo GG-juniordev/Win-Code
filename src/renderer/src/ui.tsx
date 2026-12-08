@@ -140,8 +140,16 @@ export function AskHost() {
   const q = useStore((s) => s.question);
   const main = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  // Return must never confirm something destructive by accident.
-  useEffect(() => { if (q) (q.danger ? cancel : main).current?.focus(); }, [q]);
+  const before = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const now = document.activeElement as HTMLElement | null;
+    if (q) {
+      // A second question can follow at once, so only remember places outside the alert.
+      if (now && now !== document.body && !now.closest('.ask')) before.current = now;
+      // Return must never confirm something destructive by accident.
+      (q.danger ? cancel : main).current?.focus();
+    } else if (!now || now === document.body) { if (before.current?.isConnected) before.current.focus(); }
+  }, [q]);
   if (!q) return null;
   return (
     <div className="modal-scrim ask">

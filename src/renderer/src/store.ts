@@ -122,9 +122,7 @@ let last: Promise<unknown> = Promise.resolve();
 /** Questions queue up, so closing several files asks about one at a time. */
 export function ask(q: Question): Promise<Answer> {
   const next = last.then(() => new Promise<Answer>((resolve) => {
-    // Typing continues where it was once the question is gone.
-    const before = document.activeElement as HTMLElement | null;
-    set({ question: { ...q, answer: (a) => { set({ question: null }); setTimeout(() => { if (before?.isConnected && document.activeElement === document.body) before.focus(); }); resolve(a); } } });
+    set({ question: { ...q, answer: (a) => { set({ question: null }); resolve(a); } } });
   }));
   last = next;
   return next;

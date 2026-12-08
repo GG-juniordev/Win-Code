@@ -29,7 +29,7 @@ SwiftUI does not exist on Windows. The preview engine is an interpreter for a su
 
 Pick iOS 17, 18 or 26 in the canvas toolbar, the scheme editor or the project settings. The canvas and connected phones switch together and keep their state, and `#available(iOS …)` follows the choice. iOS 17 and 18 look the same, because their standard controls do.
 
-Liquid Glass is an approximation in CSS and SVG (`packages/swift-preview/src/liquid-glass.css`): it blurs, tints and lights what is behind it, but does not bend it like the real material. Real builds of glass code need Xcode 26, which the cloud workflow uses. WinCode warns when code uses an iOS 26 API that the project's minimum iOS does not allow.
+Liquid Glass (`packages/swift-preview/src/glass.tsx` and `liquid-glass.css`) is matched to photographs of the iOS 26.5 simulator, taken with the reference sheet in `tests/fixtures/glass`: colours, blur, tints, corners, how shapes join, and how edges bend what is behind them. The bending needs a Chromium browser, so it shows in the canvas and on Android but not on an iPhone. Small glass does not yet switch between light and dark to suit what is behind it. Real builds of glass code need Xcode 26, which the cloud workflow uses. WinCode warns when code uses an iOS 26 API that the project's minimum iOS does not allow.
 
 The Library (`Ctrl+Shift+L`) has views, modifiers and glass templates to click or drag into the editor.
 

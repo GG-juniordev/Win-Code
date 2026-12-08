@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { unguarded } from '@preview/availability';
-import { mergeBlobs, type Blob } from '@preview/glass';
+import { mergeBlobs, outline, type Blob } from '@preview/glass';
 import { Interp } from '@preview/interp';
 import { parseSwift } from '@preview/parser';
 import { findChain, formatGlass, parseGlass, setMaterial, setModifier } from '../../src/renderer/src/attributes';
@@ -54,6 +54,13 @@ describe('glass attributes', () => {
 
 describe('merged glass', () => {
   const blob = (x: number, y = 0): Blob => ({ x, y, w: 40, h: 40, r: 20, tint: '' });
+  it('touches at half the spacing, as iOS does', () => {
+    const parts = (gap: number) => (mergeBlobs([blob(0), blob(40 + gap)], 20)[0].d.match(/M/g) ?? []).length;
+    expect([2, 8, 9.500, 10.500, 14].map(parts)).toEqual([1, 1, 1, 2, 2]);
+    // The outline stays on the shape where nothing is near.
+    const xs = [...outline([blob(0)], 20).matchAll(/[ML](-?[\d.]+)/g)].map((m) => Number(m[1]));
+    expect([Math.min(...xs), Math.max(...xs)].map((x) => Math.round(x))).toEqual([0, 40]);
+  });
   it('joins shapes only when they are closer than the spacing', () => {
     expect(mergeBlobs([blob(0), blob(50), blob(200)], 20).map((u) => u.members)).toEqual([[0, 1]]);
     expect(mergeBlobs([blob(0), blob(50)], 10)).toEqual([]);
