@@ -96,7 +96,7 @@ iframe { border: 0; display: block; }
 .list:focus-within .row.selected :is(svg, .meta) { color: #fff; }
 .row.drop { box-shadow: inset 0 0 0 1px var(--accent); }
 .row.wrap { height: auto; min-height: var(--row-height); white-space: normal; padding-top: 3px; padding-bottom: 3px; align-items: flex-start; }
-.row input { flex: 1; min-width: 0; height: 18px; padding: 0 3px; background: var(--editor); border: 1px solid var(--accent); border-radius: 3px; font-size: 12px; user-select: text; }
+.row input:not(.checkbox, .field) { flex: 1; min-width: 0; height: 18px; padding: 0 3px; background: var(--editor); border: 1px solid var(--accent); border-radius: 3px; font-size: 12px; user-select: text; }
 .twisty { width: 12px; display: grid; place-items: center; color: var(--text-tertiary); transition: transform var(--ease); flex: none; }
 .twisty.open { transform: rotate(90deg); }
 .row:focus-visible { outline: none; }
@@ -127,8 +127,8 @@ iframe { border: 0; display: block; }
 .monaco-editor .line-numbers { font-size: 11px !important; }
 .statusline { display: flex; justify-content: flex-end; gap: 14px; height: 20px; align-items: center; padding: 0 10px; font-size: 11px; color: var(--text-tertiary); border-top: 1px solid var(--divider-inner); flex: none; }
 
-.breakpoint { margin-left: 2px; }
-.breakpoint::before { content: ''; position: absolute; inset: 2px -22px 2px 0; background: var(--accent); clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%); border-radius: 3px 0 0 3px; opacity: 0.85; }
+.breakpoint { color: #fff !important; isolation: isolate; }
+.breakpoint::before { content: ''; position: absolute; inset: 2px -22px 2px 0; background: var(--accent); clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%); border-radius: 3px 0 0 3px; opacity: 0.9; z-index: -1; }
 .breakpoint.off::before { opacity: 0.3; }
 .bookmark-glyph::after { content: ''; position: absolute; left: 4px; top: 4px; width: 7px; height: 10px; background: var(--warning); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 70%, 0 100%); }
 .paused-line { background: rgba(48, 209, 88, 0.16); }
@@ -221,4 +221,5 @@ textarea.field { height: auto; padding: 5px 7px; resize: none; line-height: 1.4;
 .console-input { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-top: 1px solid var(--divider-inner); font: 12px var(--code-font); flex: none; }
 .console-input input { flex: 1; background: none; border: 0; user-select: text; }
 .xterm { height: 100%; padding: 6px 4px 0 10px; }
+.monaco-scrollable-element > .scrollbar > .slider { border-radius: 3px; }
 .xterm-viewport { background: transparent !important; }

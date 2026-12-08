@@ -1,6 +1,6 @@
 // Every menu command and its keyboard shortcut. Ctrl stands in for Xcode's Command key.
 import { build, clean, closeProject, debugStep, refreshGit, runApp, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, updateSettings } from './actions';
-import { active, docFor, saveAll, saveDoc, trigger } from './editor';
+import { docFor, saveAll, saveDoc, trigger } from './editor';
 import { closeTab, go, openTab, splitEditor } from './navigate';
 import { restartPreview } from './preview';
 import { activeTab, api, attempt, get, isFile, NAVIGATORS, set, toast } from './store';
@@ -127,5 +127,4 @@ export function setupKeys() {
     e.stopPropagation();
     if (!c.enabled || c.enabled()) c.run();
   }, true);
-  void active;
 }

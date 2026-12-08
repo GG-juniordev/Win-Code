@@ -7,8 +7,9 @@ import { active, docFor, editorOptions, ensureDoc, monaco } from './editor';
 import { symbols, type SymbolNode } from './lsp';
 import { closeTab, go, openFile, openTab, reveal, splitEditor } from './navigate';
 import { Pane } from './Panes';
+import { PlistEditor } from './PlistEditor';
 import { allIssues, api, baseName, set, useStore } from './store';
-import { ago, contextMenu, Empty, FileIcon, Icon, IssueIcon, MenuButton, Popover, Tool, type MenuItem } from './ui';
+import { ago, contextMenu, Empty, FileIcon, IssueIcon, MenuButton, Popover, Segmented, Tool, type MenuItem } from './ui';
 
 export const tabTitle = (tab: string) => (tab === 'settings:' ? 'Project' : tab.startsWith('diff:') ? `${baseName(tab)} (Changes)` : tab.startsWith('commit:') ? tab.slice(7, 14) : tab.startsWith('report:') ? 'Report' : baseName(tab));
 const isPane = (tab: string) => /^(settings|diff|commit|report):/.test(tab) || /\.(xcassets|png|jpe?g|gif|webp|svg)$/i.test(tab);
@@ -25,10 +26,10 @@ export function EditorGroup({ index }: { index: number }) {
     <section className={`group ${isActive ? 'active' : ''}`} aria-label={`Editor ${index + 1}`} onMouseDownCapture={() => set({ activeGroup: index })} onFocusCapture={() => set({ activeGroup: index })}>
       <div className="tabs" role="tablist" aria-label="Open files">
         {group.tabs.map((t) => (
-          <div key={t} role="tab" tabIndex={0} aria-selected={t === tab} className={`tab ${dirty[t] ? 'dirty' : ''}`} title={t} onClick={() => openTab(t, index)} onKeyDown={(e) => e.key === 'Enter' && openTab(t, index)} onAuxClick={(e) => e.button === 1 && closeTab(t, index)}
+          <div key={t} role="tab" tabIndex={0} aria-label={tabTitle(t)} aria-selected={t === tab} className={`tab ${dirty[t] ? 'dirty' : ''}`} title={t} onClick={() => openTab(t, index)} onKeyDown={(e) => e.key === 'Enter' && openTab(t, index)} onAuxClick={(e) => e.button === 1 && closeTab(t, index)}
             onContextMenu={(e) => contextMenu(e, [{ label: 'Close Tab', run: () => closeTab(t, index) }, { label: 'Close Other Tabs', run: () => group.tabs.filter((x) => x !== t).forEach((x) => closeTab(x, index)) }])}>
             <button type="button" className="close" aria-label={`Close ${tabTitle(t)}`} onClick={(e) => { e.stopPropagation(); closeTab(t, index); }}>{dirty[t] ? <span>●</span> : <X size={10} />}</button>
-            <FileIcon name={tabTitle(t)} size={13} /><span>{tabTitle(t)}</span>
+            <FileIcon name={t.startsWith('diff:') ? baseName(t) : tabTitle(t)} size={13} /><span>{tabTitle(t)}</span>
           </div>
         ))}
       </div>
@@ -40,9 +41,15 @@ export function EditorGroup({ index }: { index: number }) {
         {index === count - 1 && ui && <Tool icon={canvas ? PanelRightClose : PanelRightOpen} size={13} label="Show or hide the canvas" onClick={() => set({ canvasOpen: !canvas })} />}
         <Tool icon={Columns2} size={13} label="Add editor on right" disabled={!tab || count > 2} onClick={splitEditor} />
       </div>
-      {!tab ? <Empty><b className="text-lg font-medium">No Editor</b>Press Ctrl+Shift+O to open a file</Empty> : isPane(tab) ? <Pane tab={tab} /> : <CodeEditor key={index} path={tab} />}
+      {!tab ? <Empty><b className="text-lg font-medium">No Editor</b>Press Ctrl+Shift+O to open a file</Empty> : isPane(tab) ? <Pane tab={tab} /> : isPlist(tab) ? <PlistPane key={tab} path={tab} /> : <CodeEditor key={index} path={tab} />}
     </section>
   );
+}
+
+const isPlist = (tab: string) => /\.(plist|entitlements)$/i.test(tab);
+function PlistPane({ path }: { path: string }) {
+  const [mode, setMode] = useState<'outline' | 'source'>('outline');
+  return <><div className="grid place-items-center border-b border-divider p-1"><Segmented value={mode} onChange={setMode} options={[['outline', 'Property List'], ['source', 'Source']]} /></div>{mode === 'outline' ? <PlistEditor path={path} /> : <CodeEditor path={path} />}</>;
 }
 
 // MARK: Jump bar
@@ -82,7 +89,7 @@ const SymbolBadge = ({ kind }: { kind: number }) => { const [t, c] = BADGES[kind
 
 // MARK: Code editor
 
-interface Pill { issue: Issue; top: number; right: number; more: number }
+interface Pill { issue: Issue; top: number; right: number; width: number; more: number }
 
 function CodeEditor({ path }: { path: string }) {
   const host = useRef<HTMLDivElement>(null);
@@ -198,7 +205,7 @@ function CodeEditor({ path }: { path: string }) {
     for (const n of new Set(issues.map((i) => i.line!))) {
       const here = issues.filter((i) => i.line === n);
       const at = editor.getScrolledVisiblePosition({ lineNumber: n, column: 1 });
-      if (at && at.top > -at.height && at.top < info.height) pills.push({ issue: here.find((i) => i.severity === 'error') ?? here[0], top: at.top + (at.height - 17) / 2, right, more: here.length - 1 });
+      if (at && at.top > -at.height && at.top < info.height) pills.push({ issue: here.find((i) => i.severity === 'error') ?? here[0], top: at.top + (at.height - 17) / 2, right, width: Math.max(90, info.contentWidth * 0.5), more: here.length - 1 });
     }
   }
   return (
@@ -206,7 +213,7 @@ function CodeEditor({ path }: { path: string }) {
       <div className="editor-body">
         <div className="monaco">
           <div ref={host} style={{ position: 'absolute', inset: 0 }} />
-          {pills.map((p) => <button key={p.issue.line} type="button" className={`pill ${p.issue.severity}`} style={{ top: p.top, right: p.right }} aria-label={`${p.issue.severity}: ${p.issue.message}`} onClick={(e) => setDetail({ rect: e.currentTarget.getBoundingClientRect(), issues: issues.filter((i) => i.line === p.issue.line) })}><IssueIcon severity={p.issue.severity} size={11} /><span>{p.issue.message}</span>{p.more > 0 && <b>+{p.more}</b>}</button>)}
+          {pills.map((p) => <button key={p.issue.line} type="button" className={`pill ${p.issue.severity}`} style={{ top: p.top, right: p.right, maxWidth: Math.min(420, p.width) }} aria-label={`${p.issue.severity}: ${p.issue.message}`} onClick={(e) => setDetail({ rect: e.currentTarget.getBoundingClientRect(), issues: issues.filter((i) => i.line === p.issue.line) })}><IssueIcon severity={p.issue.severity} size={11} /><span>{p.issue.message}</span>{p.more > 0 && <b>+{p.more}</b>}</button>)}
         </div>
       </div>
       <div className="statusline">{cursor?.file === path && <span>Line: {cursor.line}  Col: {cursor.column}</span>}</div>
@@ -217,4 +224,3 @@ function CodeEditor({ path }: { path: string }) {
     </>
   );
 }
-export { Icon };

@@ -11,6 +11,12 @@ extension ShapeStyle where Self == HierarchicalShapeStyle {
     public static var tertiary: HierarchicalShapeStyle { _stub() }
     public static var quaternary: HierarchicalShapeStyle { _stub() }
 }
+public struct BackgroundStyle: ShapeStyle { public init() {} }
+public struct ForegroundStyle: ShapeStyle { public init() {} }
+public struct SeparatorShapeStyle: ShapeStyle { public init() {} }
+extension ShapeStyle where Self == BackgroundStyle { public static var background: BackgroundStyle { _stub() } }
+extension ShapeStyle where Self == ForegroundStyle { public static var foreground: ForegroundStyle { _stub() } }
+extension ShapeStyle where Self == SeparatorShapeStyle { public static var separator: SeparatorShapeStyle { _stub() } }
 extension ShapeStyle where Self == TintShapeStyle { public static var tint: TintShapeStyle { _stub() } }
 extension ShapeStyle where Self == Material {
     public static var ultraThinMaterial: Material { _stub() }

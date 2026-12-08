@@ -50,8 +50,9 @@ function Variables() {
     let live = true;
     setList([]);
     if (frame !== undefined) void (api.invoke('debug:request', 'scopes', { frameId: frame }) as Promise<{ scopes: { name: string; variablesReference: number }[] }>).then(async (r) => {
-      // Locals first; registers are noise here.
-      const all = (await Promise.all(r.scopes.filter((s) => !/register/i.test(s.name)).slice(0, 1).map((s) => fetchVariables(s.variablesReference)))).flat();
+      // Show locals, or globals for top-level code, where variables have no function to belong to.
+      let all: Variable[] = [];
+      for (const s of r.scopes.filter((x) => !/register/i.test(x.name))) if (!all.length) all = await fetchVariables(s.variablesReference);
       if (live) setList(all);
     }).catch(() => {});
     return () => { live = false; };

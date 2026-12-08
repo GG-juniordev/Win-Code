@@ -126,7 +126,7 @@ function FileDiff({ path }: { path: string }) {
   const host = useRef<HTMLDivElement>(null);
   const git = useStore((s) => s.git);
   useEffect(() => {
-    const editor = monaco.editor.createDiffEditor(host.current!, { ...editorOptions(), readOnly: true, renderSideBySide: true, minimap: { enabled: false } } as monaco.editor.IStandaloneDiffEditorConstructionOptions);
+    const editor = monaco.editor.createDiffEditor(host.current!, { ...editorOptions(), readOnly: true, renderSideBySide: true, renderOverviewRuler: false, minimap: { enabled: false } } as monaco.editor.IStandaloneDiffEditorConstructionOptions);
     let models: monaco.editor.ITextModel[] = [];
     let live = true;
     void Promise.all([api.invoke('git:show', path, 'HEAD').catch(() => ''), api.invoke('fs:read', path).catch(() => '')]).then(([a, b]) => {

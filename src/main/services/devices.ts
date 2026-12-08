@@ -1,6 +1,7 @@
 // Finds phones over USB, connects them to the preview server and streams their logs.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { Device, DriverHealth } from '@shared/types';
 import { lanAddresses, type PreviewServer } from './previewServer';
@@ -26,6 +27,12 @@ export function parseAdbDevices(out: string): Device[] {
   });
 }
 
+const portOpen = (port: number) => new Promise<boolean>((resolve) => {
+  const s = connect(port, '127.0.0.1');
+  s.once('connect', () => { s.destroy(); resolve(true); });
+  s.once('error', () => resolve(false));
+});
+
 export class DeviceManager {
   devices: Device[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -34,11 +41,19 @@ export class DeviceManager {
   private details = new Map<string, { name: string; osVersion: string }>();
   private tunnels = new Map<string, Pick<Device, 'tunnel' | 'tunnelDetail'>>();
   private log: ChildProcess | null = null;
+  /** True when no adb server was running, so the one we start is ours to stop. */
+  private ownsAdb: boolean | null = null;
 
   constructor(private server: PreviewServer, private tools: string, private onChange: (d: Device[]) => void, private onLog: (text: string) => void, private mux = new Usbmux()) {}
 
   start() { void this.poll(); this.timer = setInterval(() => void this.poll(), 2500); }
-  stop() { this.stopped = true; if (this.timer) clearInterval(this.timer); this.stopLog(); }
+  stop() {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    this.stopLog();
+    const adb = this.ownsAdb && findAdb();
+    if (adb) spawn(adb, ['kill-server'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  }
 
   private async poll() {
     if (this.busy) return;
@@ -56,6 +71,7 @@ export class DeviceManager {
   private async android(): Promise<Device[]> {
     const adb = findAdb();
     if (!adb) return [];
+    this.ownsAdb ??= !(await portOpen(5037));
     const list = parseAdbDevices((await run(adb, ['devices', '-l'], { timeout: 8000 })).stdout);
     for (const d of list) {
       if (d.state !== 'ready') continue;

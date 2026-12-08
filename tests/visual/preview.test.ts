@@ -98,6 +98,46 @@ describe('preview runtime', () => {
     await shot('profile');
   });
 
+  it('runs everyday patterns: models, environment, navigation, alerts and search', async () => {
+    const r = await show(['Patterns.swift']);
+    expect(r.unsupported).toEqual([]);
+    await shot('recipes');
+    await page.getByPlaceholder('Find a recipe').fill('cur');
+    await expect.poll(() => page.getByText('Pancakes').count()).toBe(0);
+    await page.getByText('Curry').click();
+    await page.getByText('Ready in 67.5 minutes').waitFor();
+    await page.getByRole('button', { name: 'Increment' }).click();
+    await page.getByText('3 people').waitFor();
+    await page.getByRole('button', { name: 'Add Favorite' }).click();
+    await page.getByRole('button', { name: 'Remove Favorite' }).waitFor();
+    await page.waitForTimeout(350);
+    await shot('recipe-detail');
+    await page.getByRole('button', { name: 'Delete' }).click();
+    await page.getByText('This cannot be undone.').waitFor();
+    await page.waitForTimeout(250);
+    await shot('recipe-alert');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('heading', { name: 'Recipes (1)' }).waitFor();
+    expect(await page.getByText('Curry').count()).toBe(0);
+    expect(logs('error')).toEqual([]);
+  });
+
+  it('runs async work, geometry, drag gestures and change handlers', async () => {
+    const r = await show(['Patterns.swift'], { selected: 1 });
+    expect(r.unsupported).toEqual([]);
+    await page.getByText('Loading').waitFor({ state: 'detached' });
+    const box = (await page.getByText('Drag').boundingBox())!;
+    await page.mouse.move(box.x + 10, box.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 60, box.y + 48, { steps: 5 });
+    await shot('loader');
+    expect((await page.getByText('Drag').boundingBox())!.x).toBeGreaterThan(box.x + 30);
+    await page.mouse.up();
+    await page.getByText('dropped').waitFor();
+    await expect.poll(() => logs('print')).toEqual(['log 0 -> 1\n']);
+    expect(logs('error')).toEqual([]);
+  });
+
   it('rejects sockets without the token', async () => {
     const ok = await page.evaluate((port) => new Promise((r) => { const s = new WebSocket(`ws://127.0.0.1:${port}/socket?token=nope`); s.onopen = () => r(true); s.onerror = () => r(false); }), server.port);
     expect(ok).toBe(false);

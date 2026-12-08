@@ -1,10 +1,26 @@
 // MARK: - Text and images
 
+/// Accepts the interpolation options that plain strings do not, such as `specifier:`.
+public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation {
+    public init(_ value: String) {}
+    public init(stringLiteral value: String) {}
+    public init(stringInterpolation: StringInterpolation) {}
+    public struct StringInterpolation: StringInterpolationProtocol {
+        public init(literalCapacity: Int, interpolationCount: Int) {}
+        public mutating func appendLiteral(_ literal: String) {}
+        public mutating func appendInterpolation<T>(_ value: T) {}
+        public mutating func appendInterpolation<T>(_ value: T, specifier: String) {}
+        public mutating func appendInterpolation<F: FormatStyle>(_ input: F.FormatInput, format: F) where F.FormatInput: Equatable, F.FormatOutput == String {}
+        public mutating func appendInterpolation(_ date: Date, style: Text.DateStyle) {}
+    }
+}
 public struct Text: View, Equatable {
     public typealias Body = Never
     public enum DateStyle: Sendable { case time, date, relative, offset, timer }
     public enum TruncationMode: Sendable { case head, middle, tail }
-    public init(_ content: String) {}
+    public init(_ key: LocalizedStringKey) {}
+    @_disfavoredOverload
+    public init<S: StringProtocol>(_ content: S) {}
     public init(verbatim content: String) {}
     public init(_ date: Date, style: DateStyle) {}
     public init<F: FormatStyle>(_ input: F.FormatInput, format: F) where F.FormatInput: Equatable, F.FormatOutput == String {}

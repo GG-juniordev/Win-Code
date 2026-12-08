@@ -91,8 +91,8 @@ export function editorOptions(): monaco.editor.IStandaloneEditorConstructionOpti
   return {
     fontSize: size, lineHeight: Math.round(size * 1.45), fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--code-font'), fontLigatures: false, minimap: { enabled: s.minimap, renderCharacters: false, maxColumn: 90 },
     wordWrap: s.wordWrap ? 'on' : 'off', lineNumbers: s.lineNumbers ? 'on' : 'off', automaticLayout: true, scrollBeyondLastLine: true, smoothScrolling: true, glyphMargin: true, lineDecorationsWidth: 10, lineNumbersMinChars: 4,
-    renderLineHighlight: 'all', roundedSelection: false, cursorBlinking: 'blink', 'semanticHighlighting.enabled': true, occurrencesHighlight: 'singleFile', stickyScroll: { enabled: false }, guides: { indentation: false, bracketPairs: false },
-    bracketPairColorization: { enabled: false }, overviewRulerBorder: false, hideCursorInOverviewRuler: true, scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false }, padding: { top: 4 }, fixedOverflowWidgets: true, folding: true, showFoldingControls: 'mouseover',
+    renderLineHighlight: 'all', roundedSelection: false, renderWhitespace: 'none', cursorBlinking: 'blink', 'semanticHighlighting.enabled': true, occurrencesHighlight: 'singleFile', stickyScroll: { enabled: false }, guides: { indentation: false, bracketPairs: false },
+    bracketPairColorization: { enabled: false }, overviewRulerBorder: false, hideCursorInOverviewRuler: true, scrollbar: { verticalScrollbarSize: 6, horizontalScrollbarSize: 6, useShadows: false }, padding: { top: 4 }, fixedOverflowWidgets: true, folding: true, showFoldingControls: 'mouseover',
     suggest: { showStatusBar: false, preview: false }, unicodeHighlight: { ambiguousCharacters: false }, contextmenu: true, tabSize: s.tabWidth,
   };
 }
@@ -126,6 +126,8 @@ export function ensureDoc(path: string): Promise<Doc> {
     p = api.invoke('fs:read', path).then((text) => {
       const model = monaco.editor.createModel(text, LANGUAGES[path.split('.').at(-1)!.toLowerCase()] ?? 'plaintext', monaco.Uri.file(path));
       model.updateOptions({ tabSize: get().settings.tabWidth, insertSpaces: true, bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } });
+      // Monaco defaults to CRLF on Windows; Swift projects use LF unless the file already differs.
+      if (!text.includes('\r\n')) model.setEOL(monaco.editor.EndOfLineSequence.LF);
       const doc: Doc = { path, model, savedVersion: model.getAlternativeVersionId() };
       docs.set(k, doc);
       model.onDidChangeContent(() => { markDirty(doc); listeners.changed.forEach((f) => f(path, model)); });

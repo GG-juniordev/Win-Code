@@ -1,0 +1,26 @@
+appId: dev.wincode.app
+productName: WinCode
+directories:
+  output: release
+files:
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
+  - package.json
+  - '!**/node_modules/node-pty/prebuilds/{darwin,win32-arm64}*/**'
+  - '!**/node_modules/node-pty/{deps,third_party,src}/**'
+asarUnpack:
+  - '**/node_modules/node-pty/**'
+extraResources:
+  - from: resources/swiftui
+    to: swiftui
+npmRebuild: false
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true

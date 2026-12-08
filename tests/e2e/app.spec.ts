@@ -25,7 +25,7 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
   mkdirSync('out/shots', { recursive: true });
   dir = mkdtempSync(join(tmpdir(), 'wincode-e2e-'));
-  app = await _electron.launch({ args: ['.'], env: { ...process.env, WINCODE_USER_DATA: join(dir, 'data') } as Record<string, string> });
+  app = await _electron.launch({ ...(process.env.WINCODE_EXE ? { executablePath: process.env.WINCODE_EXE, args: [] } : { args: ['.'] }), env: { ...process.env, WINCODE_USER_DATA: join(dir, 'data') } as Record<string, string> });
   page = await app.firstWindow();
   page.on('pageerror', (e) => problems.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
