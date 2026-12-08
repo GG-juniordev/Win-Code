@@ -1,0 +1,220 @@
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronLeft, ChevronRight, Columns2, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
+import type { FileNode, Issue } from '@shared/types';
+import { toggleBreakpoint } from './actions';
+import { active, docFor, editorOptions, ensureDoc, monaco } from './editor';
+import { symbols, type SymbolNode } from './lsp';
+import { closeTab, go, openFile, openTab, reveal, splitEditor } from './navigate';
+import { Pane } from './Panes';
+import { allIssues, api, baseName, set, useStore } from './store';
+import { ago, contextMenu, Empty, FileIcon, Icon, IssueIcon, MenuButton, Popover, Tool, type MenuItem } from './ui';
+
+export const tabTitle = (tab: string) => (tab === 'settings:' ? 'Project' : tab.startsWith('diff:') ? `${baseName(tab)} (Changes)` : tab.startsWith('commit:') ? tab.slice(7, 14) : tab.startsWith('report:') ? 'Report' : baseName(tab));
+const isPane = (tab: string) => /^(settings|diff|commit|report):/.test(tab) || /\.(xcassets|png|jpe?g|gif|webp|svg)$/i.test(tab);
+
+export function EditorGroup({ index }: { index: number }) {
+  const group = useStore((s) => s.groups[index]);
+  const isActive = useStore((s) => s.activeGroup === index);
+  const dirty = useStore((s) => s.dirty);
+  const count = useStore((s) => s.groups.length);
+  const canvas = useStore((s) => s.canvasOpen);
+  const ui = useStore((s) => s.project?.usesSwiftUI);
+  const tab = group.active;
+  return (
+    <section className={`group ${isActive ? 'active' : ''}`} aria-label={`Editor ${index + 1}`} onMouseDownCapture={() => set({ activeGroup: index })} onFocusCapture={() => set({ activeGroup: index })}>
+      <div className="tabs" role="tablist" aria-label="Open files">
+        {group.tabs.map((t) => (
+          <div key={t} role="tab" tabIndex={0} aria-selected={t === tab} className={`tab ${dirty[t] ? 'dirty' : ''}`} title={t} onClick={() => openTab(t, index)} onKeyDown={(e) => e.key === 'Enter' && openTab(t, index)} onAuxClick={(e) => e.button === 1 && closeTab(t, index)}
+            onContextMenu={(e) => contextMenu(e, [{ label: 'Close Tab', run: () => closeTab(t, index) }, { label: 'Close Other Tabs', run: () => group.tabs.filter((x) => x !== t).forEach((x) => closeTab(x, index)) }])}>
+            <button type="button" className="close" aria-label={`Close ${tabTitle(t)}`} onClick={(e) => { e.stopPropagation(); closeTab(t, index); }}>{dirty[t] ? <span>●</span> : <X size={10} />}</button>
+            <FileIcon name={tabTitle(t)} size={13} /><span>{tabTitle(t)}</span>
+          </div>
+        ))}
+      </div>
+      <div className="jumpbar">
+        <button type="button" aria-label="Go back" title="Go back" onClick={() => go('back')}><ChevronLeft size={13} /></button>
+        <button type="button" aria-label="Go forward" title="Go forward" onClick={() => go('forward')}><ChevronRight size={13} /></button>
+        {tab && <Crumbs tab={tab} />}
+        <span className="flex-1" />
+        {index === count - 1 && ui && <Tool icon={canvas ? PanelRightClose : PanelRightOpen} size={13} label="Show or hide the canvas" onClick={() => set({ canvasOpen: !canvas })} />}
+        <Tool icon={Columns2} size={13} label="Add editor on right" disabled={!tab || count > 2} onClick={splitEditor} />
+      </div>
+      {!tab ? <Empty><b className="text-lg font-medium">No Editor</b>Press Ctrl+Shift+O to open a file</Empty> : isPane(tab) ? <Pane tab={tab} /> : <CodeEditor key={index} path={tab} />}
+    </section>
+  );
+}
+
+// MARK: Jump bar
+
+function Crumbs({ tab }: { tab: string }) {
+  const project = useStore((s) => s.project)!;
+  const tree = useStore((s) => s.tree);
+  const cursor = useStore((s) => (s.cursor?.file === tab ? s.cursor.line : 0));
+  const version = useStore((s) => s.lspIssues[tab]);
+  const [outline, setOutline] = useState<SymbolNode[]>([]);
+  useEffect(() => {
+    let live = true;
+    void symbols(tab).then((s) => { if (live) setOutline(s); });
+    return () => { live = false; };
+  }, [tab, version]);
+  if (!tab.startsWith(project.root)) return <span className="crumb">{tabTitle(tab)}</span>;
+  const parts = tab.slice(project.root.length + 1).split('\\');
+  const menu = (n: FileNode): MenuItem[] => (n.children ?? []).map((c) => ({ label: c.name, icon: <FileIcon name={c.name} dir={c.dir} />, ...(c.dir ? { items: menu(c) } : { run: () => void openFile(c.path) }) }));
+  let node = tree;
+  const inside: SymbolNode[] = [];
+  for (let list = outline; ;) { const hit = list.find((s) => cursor >= s.line && cursor <= s.endLine); if (!hit) break; inside.push(hit); list = hit.children; }
+  const flat = (list: SymbolNode[], depth = 0): MenuItem[] => list.flatMap((s) => [{ label: `${'    '.repeat(depth)}${s.name}`, icon: <SymbolBadge kind={s.kind} />, run: () => void openFile(tab, s.line) }, ...flat(s.children, depth + 1)]);
+  return (
+    <nav className="flex min-w-0 items-center gap-1" aria-label="Jump bar">
+      <MenuButton className="crumb" items={() => (tree ? menu(tree) : [])}><FileIcon name="" dir size={12} />{project.name}</MenuButton>
+      {parts.map((p, i) => {
+        const parent = node;
+        node = node?.children?.find((c) => c.name === p) ?? null;
+        return <Fragment key={i}><span className="sep">›</span><MenuButton className="crumb" items={() => (parent ? menu(parent) : [])}><FileIcon name={p} dir={i < parts.length - 1} size={12} />{p}</MenuButton></Fragment>;
+      })}
+      {outline.length > 0 && <><span className="sep">›</span><MenuButton className="crumb" title="Symbols" items={() => flat(outline)}>{inside.length ? <><SymbolBadge kind={inside.at(-1)!.kind} />{inside.at(-1)!.name}</> : 'No Selection'}</MenuButton></>}
+    </nav>
+  );
+}
+const BADGES: Record<number, [string, string]> = { 5: ['C', '#BF5AF2'], 23: ['S', '#BF5AF2'], 10: ['E', '#FF9F0A'], 11: ['Pr', '#BF5AF2'], 6: ['M', '#0A84FF'], 12: ['ƒ', '#0A84FF'], 9: ['M', '#0A84FF'], 7: ['P', '#30B0C7'], 8: ['P', '#30B0C7'], 13: ['V', '#30B0C7'], 22: ['K', '#30D158'], 3: ['Ex', '#FF9F0A'] };
+const SymbolBadge = ({ kind }: { kind: number }) => { const [t, c] = BADGES[kind] ?? ['•', '#8E8E93']; return <b className="grid place-items-center rounded-[3px] text-[8px] text-white" style={{ width: 13, height: 13, background: c, flex: 'none' }}>{t}</b>; };
+
+// MARK: Code editor
+
+interface Pill { issue: Issue; top: number; right: number; more: number }
+
+function CodeEditor({ path }: { path: string }) {
+  const host = useRef<HTMLDivElement>(null);
+  const ref = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const views = useRef(new Map<string, monaco.editor.ICodeEditorViewState | null>());
+  const marks = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const changes = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const shown = useRef('');
+  const [ready, setReady] = useState('');
+  const [layout, setLayout] = useState(0);
+  const [detail, setDetail] = useState<{ rect: DOMRect; issues: Issue[] } | null>(null);
+  const settings = useStore((s) => s.settings);
+  const breakpoints = useStore((s) => s.breakpoints);
+  const on = useStore((s) => s.breakpointsOn);
+  const bookmarks = useStore((s) => s.bookmarks);
+  const paused = useStore((s) => s.paused);
+  const lsp = useStore((s) => s.lspIssues);
+  const build = useStore((s) => s.buildIssues);
+  const preview = useStore((s) => s.previewIssues);
+  const cursor = useStore((s) => s.cursor);
+  const blame = useStore((s) => s.blame);
+  const git = useStore((s) => s.git);
+
+  useEffect(() => {
+    const editor = monaco.editor.create(host.current!, { ...editorOptions(), model: null });
+    ref.current = editor;
+    active.editor = editor;
+    marks.current = editor.createDecorationsCollection();
+    changes.current = editor.createDecorationsCollection();
+    let frame = 0;
+    const moved = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => setLayout((x) => x + 1)); };
+    editor.onDidFocusEditorText(() => { active.editor = editor; });
+    editor.onDidScrollChange(moved);
+    editor.onDidLayoutChange(moved);
+    editor.onDidChangeModelContent(moved);
+    editor.onDidChangeCursorPosition((e) => { if (shown.current) set({ cursor: { file: shown.current, line: e.position.lineNumber, column: e.position.column } }); });
+    editor.onMouseDown((e) => {
+      const T = monaco.editor.MouseTargetType;
+      if ((e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.GUTTER_GLYPH_MARGIN) && e.event.leftButton && e.target.position) toggleBreakpoint(shown.current, e.target.position.lineNumber);
+    });
+    return () => { cancelAnimationFrame(frame); if (active.editor === editor) active.editor = null; editor.dispose(); };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    void ensureDoc(path).then((doc) => {
+      const editor = ref.current;
+      if (!live || !editor) return;
+      if (shown.current && shown.current !== path) views.current.set(shown.current, editor.saveViewState());
+      editor.setModel(doc.model);
+      shown.current = path;
+      const view = views.current.get(path);
+      if (view) editor.restoreViewState(view);
+      setReady(path);
+      const apply = () => {
+        const t = reveal.target;
+        if (!t || t.path !== shown.current) return;
+        reveal.target = null;
+        editor.setSelection(t.end ? new monaco.Range(t.line, t.column, t.end.lineNumber, t.end.column) : new monaco.Range(t.line, t.column, t.line, t.column));
+        editor.revealLineInCenterIfOutsideViewport(t.line);
+        editor.focus();
+      };
+      reveal.apply = apply;
+      apply();
+      const p = editor.getPosition();
+      if (p) set({ cursor: { file: path, line: p.lineNumber, column: p.column } });
+    }, () => {});
+    return () => { live = false; };
+  }, [path]);
+
+  useEffect(() => ref.current?.updateOptions(editorOptions()), [settings]);
+
+  const issues = allIssues({ lspIssues: lsp, buildIssues: build, previewIssues: preview }).filter((i) => i.file?.toLowerCase() === path.toLowerCase() && i.line);
+  const current = paused?.frames[paused.frame];
+
+  useEffect(() => {
+    if (ready !== path) return;
+    const line = (n: number) => new monaco.Range(n, 1, n, 1);
+    const errors = new Set(issues.filter((i) => i.severity === 'error').map((i) => i.line!));
+    marks.current?.set([
+      ...breakpoints.filter((b) => b.file === path).map((b) => ({ range: line(b.line), options: { lineNumberClassName: `breakpoint ${b.enabled && on ? '' : 'off'}`, stickiness: 1 } })),
+      ...bookmarks.filter((b) => b.file === path).map((b) => ({ range: line(b.line), options: { glyphMarginClassName: 'bookmark-glyph' } })),
+      ...[...new Set(issues.map((i) => i.line!))].map((n) => ({ range: line(n), options: { isWholeLine: true, className: errors.has(n) ? 'error-line' : 'warning-line' } })),
+      ...(current?.file?.toLowerCase() === path.toLowerCase() ? [{ range: line(current.line), options: { isWholeLine: true, className: 'paused-line' } }] : []),
+    ]);
+  }, [ready, path, breakpoints, on, bookmarks, lsp, build, preview, paused]);
+
+  // Blue change bars against the last commit, and optional per-line authors.
+  useEffect(() => {
+    if (ready !== path || !git?.isRepo) { changes.current?.clear(); return; }
+    let live = true;
+    void Promise.all([api.invoke('git:show', path, 'HEAD').catch(() => ''), blame ? api.invoke('git:blame', path).catch(() => []) : []]).then(([old, authors]) => {
+      const model = docFor(path)?.model;
+      if (!live || !model) return;
+      const before = new Set(old.split(/\r?\n/));
+      const out: monaco.editor.IModelDeltaDecoration[] = [];
+      if (old) model.getLinesContent().forEach((l, i) => { if (!before.has(l)) out.push({ range: new monaco.Range(i + 1, 1, i + 1, 1), options: { linesDecorationsClassName: 'change-bar' } }); });
+      let last = '';
+      for (const a of authors) {
+        if (a.hash !== last && a.line <= model.getLineCount()) out.push({ range: new monaco.Range(a.line, model.getLineMaxColumn(a.line), a.line, model.getLineMaxColumn(a.line)), options: { after: { content: `    ${/^0+$/.test(a.hash) ? 'Uncommitted' : `${a.author}, ${ago(a.date)}`}`, inlineClassName: 'text-tertiary' } } });
+        last = a.hash;
+      }
+      changes.current?.set(out);
+    });
+    return () => { live = false; };
+  }, [ready, path, git, blame]);
+
+  const editor = ref.current;
+  const pills: Pill[] = [];
+  if (editor && ready === path && layout >= 0) {
+    const info = editor.getLayoutInfo();
+    const right = info.width - info.contentLeft - info.contentWidth + 14;
+    for (const n of new Set(issues.map((i) => i.line!))) {
+      const here = issues.filter((i) => i.line === n);
+      const at = editor.getScrolledVisiblePosition({ lineNumber: n, column: 1 });
+      if (at && at.top > -at.height && at.top < info.height) pills.push({ issue: here.find((i) => i.severity === 'error') ?? here[0], top: at.top + (at.height - 17) / 2, right, more: here.length - 1 });
+    }
+  }
+  return (
+    <>
+      <div className="editor-body">
+        <div className="monaco">
+          <div ref={host} style={{ position: 'absolute', inset: 0 }} />
+          {pills.map((p) => <button key={p.issue.line} type="button" className={`pill ${p.issue.severity}`} style={{ top: p.top, right: p.right }} aria-label={`${p.issue.severity}: ${p.issue.message}`} onClick={(e) => setDetail({ rect: e.currentTarget.getBoundingClientRect(), issues: issues.filter((i) => i.line === p.issue.line) })}><IssueIcon severity={p.issue.severity} size={11} /><span>{p.issue.message}</span>{p.more > 0 && <b>+{p.more}</b>}</button>)}
+        </div>
+      </div>
+      <div className="statusline">{cursor?.file === path && <span>Line: {cursor.line}  Col: {cursor.column}</span>}</div>
+      {detail && createPortal(<Popover anchor={detail.rect} align="end" onClose={() => setDetail(null)}>
+        <div className="grid gap-2 p-2" style={{ maxWidth: 420, userSelect: 'text' }}>{detail.issues.map((i, n) => <div key={n} className="flex gap-2"><IssueIcon severity={i.severity} size={14} /><span style={{ overflowWrap: 'anywhere' }}>{i.message}</span></div>)}
+          <div className="flex justify-end gap-2"><button type="button" className="button" onClick={() => void navigator.clipboard.writeText(detail.issues.map((i) => i.message).join('\n'))}>Copy</button><button type="button" className="button" onClick={() => { const i = detail.issues[0]; setDetail(null); editor?.setPosition({ lineNumber: i.line!, column: i.column ?? 1 }); editor?.focus(); editor?.trigger('pill', 'editor.action.quickFix', null); }}>Fix…</button></div></div>
+      </Popover>, document.body)}
+    </>
+  );
+}
+export { Icon };

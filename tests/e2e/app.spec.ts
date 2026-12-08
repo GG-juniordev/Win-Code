@@ -1,0 +1,190 @@
+// Drives the built Electron app like a user would.
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { _electron, chromium, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+
+let app: ElectronApplication;
+let page: Page;
+let dir = '';
+const problems: string[] = [];
+const shot = (name: string) => page.screenshot({ path: `out/shots/${name}.png` });
+const phone = () => page.frameLocator('.bezel-screen iframe').first();
+
+/** Clicks inside the scaled preview with the real mouse. */
+async function tap(target: Locator) {
+  await expect(target).toBeVisible();
+  const inner = await target.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: innerWidth }; });
+  const frame = await page.locator('.bezel-screen iframe').first().evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width }; });
+  const k = frame.width / inner.w;
+  await page.mouse.click(frame.x + inner.x * k, frame.y + inner.y * k);
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async () => {
+  mkdirSync('out/shots', { recursive: true });
+  dir = mkdtempSync(join(tmpdir(), 'wincode-e2e-'));
+  app = await _electron.launch({ args: ['.'], env: { ...process.env, WINCODE_USER_DATA: join(dir, 'data') } as Record<string, string> });
+  page = await app.firstWindow();
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+  page.on('dialog', (d) => void d.accept());
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1440, height: 900 }));
+});
+test.afterAll(async () => { await app?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
+
+async function create(template: string, name: string) {
+  await page.keyboard.press('Control+Shift+N');
+  const dialog = page.getByRole('dialog', { name: 'New Project' });
+  await dialog.getByRole('button', { name: template }).click();
+  await dialog.getByLabel('Product name').fill(name);
+  await dialog.getByLabel('Location').fill(dir);
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await expect(dialog).toBeHidden();
+}
+
+test('creates an iOS app and previews it', async () => {
+  await expect(page.getByRole('heading', { name: 'WinCode' })).toBeVisible();
+  await shot('welcome');
+  await create('iOS App', 'Demo');
+  await expect(phone().getByText('Hello, world!')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'ContentView.swift' })).toBeVisible();
+  await page.waitForTimeout(4000);
+  await shot('ide-dark');
+});
+
+test('hot reloads edits, keeps state and logs prints', async () => {
+  const code = `import SwiftUI
+
+struct ContentView: View {
+    @State private var count = 0
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("Count \\(count)").font(.largeTitle)
+            Button("Tap me") { count += 1; print("tapped", count) }
+                .buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+#Preview { ContentView() }
+`;
+  await page.locator('.monaco-editor .view-lines').first().click();
+  await page.keyboard.press('Control+A');
+  const before = await app.evaluate(({ clipboard }, text) => { const old = clipboard.readText(); clipboard.writeText(text); return old; }, code);
+  await page.keyboard.press('Control+V');
+  await expect(phone().getByRole('button', { name: 'Tap me' })).toBeVisible();
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), before);
+  await tap(phone().getByRole('button', { name: 'Tap me' }));
+  await expect(phone().getByText('Count 1')).toBeVisible();
+  await expect(page.getByRole('log')).toContainText('tapped 1');
+  await page.getByText('"Count', { exact: false }).first().dblclick();
+  await page.keyboard.type('Total');
+  await expect(phone().getByText('Total 1')).toBeVisible();
+  const ms = Number((await page.getByTitle(/Time from the last edit/).textContent())!.replace(' ms', ''));
+  console.log('edit to preview:', ms, 'ms');
+  expect(ms).toBeLessThan(150);
+});
+
+test('shows live compiler errors as pills', async () => {
+  await page.getByText('largeTitle').first().dblclick();
+  await page.keyboard.type('hugeTitle');
+  await expect(page.locator('.pill.error')).toContainText('hugeTitle');
+  await page.waitForTimeout(300);
+  await shot('ide-error');
+  await page.keyboard.press('Control+Z');
+  await expect(page.locator('.pill.error')).toHaveCount(0);
+});
+
+test('edits a selected view from the inspector', async () => {
+  await page.getByRole('button', { name: 'Selectable' }).click();
+  await tap(phone().getByText('Total 1'));
+  await page.getByLabel('Color', { exact: true }).selectOption('purple');
+  await expect(page.locator('.view-lines').first()).toContainText('.foregroundStyle(.purple)');
+  await page.waitForTimeout(300);
+  await shot('ide-attributes');
+  await page.getByRole('button', { name: 'Live' }).click();
+});
+
+test('runs the app and mirrors it to a phone browser', async () => {
+  await page.keyboard.press('Control+R');
+  await expect(page.getByRole('status', { name: 'Activity' })).toContainText('Running Demo on iPhone 16 Pro');
+  await page.getByRole('button', { name: 'Sync Device State' }).click();
+  const url = (await page.locator('.bezel-screen iframe').first().getAttribute('src'))!.replace(/&canvas.*/, '');
+  const browser = await chromium.launch();
+  const mobile = await browser.newPage({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true });
+  await mobile.goto(url);
+  await mobile.getByRole('button', { name: 'Tap me' }).tap();
+  await expect(phone().getByText('Total 1')).toBeVisible();
+  await expect(page.getByRole('log')).toContainText('[Browser]');
+  await browser.close();
+  await page.keyboard.press('Control+.');
+});
+
+test('matches the specified sizes and colours', async () => {
+  const size = async (sel: string) => Math.round((await page.locator(sel).first().boundingBox())!.height);
+  expect(await size('.toolbar')).toBe(38);
+  expect(await size('.jumpbar')).toBe(26);
+  expect(await size('button.row')).toBe(22);
+  expect(await size('.inspector-row .field')).toBe(20);
+  const bg = (sel: string) => page.locator(sel).first().evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(await bg('.group')).toBe('rgb(31, 31, 36)');
+  expect(['rgb(44, 44, 49)', 'rgb(36, 36, 40)']).toContain(await bg('.toolbar'));
+  expect(await bg('.capsule')).toBe('rgb(58, 58, 64)');
+  const keyword = await page.locator('.view-line span span', { hasText: /^struct$/ }).first().evaluate((e) => getComputedStyle(e).color);
+  expect(keyword).toBe('rgb(252, 95, 163)');
+});
+
+test('visits every navigator, inspector and dialog', async () => {
+  for (const n of ['Source Control', 'Bookmarks', 'Find', 'Issues', 'Tests', 'Debug', 'Breakpoints', 'Reports', 'Project']) {
+    await page.getByRole('tab', { name: `${n} navigator` }).click();
+    await page.waitForTimeout(80);
+  }
+  for (const i of ['History', 'Quick Help', 'Attributes', 'File']) await page.getByRole('tab', { name: `${i} inspector` }).click();
+  for (const [key, name] of [['Control+Shift+2', 'Devices and Simulators'], ['Control+,', 'Settings'], ['Control+Shift+O', 'Open Quickly']]) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole('dialog', { name })).toBeVisible();
+    if (name.startsWith('Devices')) { await page.waitForTimeout(800); await shot('devices'); }
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name })).toBeHidden();
+  }
+  await page.getByLabel('Project files').getByRole('button', { name: 'Demo' }).first().click();
+  await page.waitForTimeout(300);
+  await shot('settings');
+});
+
+test('uses a real terminal and light mode', async () => {
+  await page.keyboard.press('Control+`');
+  await page.locator('.xterm').click();
+  await page.waitForTimeout(1500);
+  await page.keyboard.type('echo "term-$(6*7)"\n');
+  await expect(page.locator('.xterm-rows')).toContainText('term-42');
+  await page.keyboard.press('Control+Shift+O');
+  await page.getByLabel('Open Quickly').last().fill('ContentView');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'View' }).hover();
+  await page.getByRole('menuitem', { name: 'Appearance' }).hover();
+  await page.getByRole('menuitem', { name: 'Light' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light');
+  await page.waitForTimeout(400);
+  await shot('ide-light');
+});
+
+test('debugs a command line tool', async () => {
+  await page.evaluate(() => (window as any).wincode.invoke('settings:set', { appearance: 'dark' }));
+  await create('Command Line Tool', 'Tool');
+  await page.getByText('"Hello, world!"').first().click();
+  await page.keyboard.press('Control+\\');
+  await expect(page.locator('.breakpoint')).toHaveCount(1);
+  await page.keyboard.press('Control+R');
+  await expect(page.getByRole('status', { name: 'Activity' })).toContainText('Paused Tool', { timeout: 120_000 });
+  await page.waitForTimeout(500);
+  await shot('ide-debug');
+  await page.keyboard.press('F5');
+  await expect(page.getByRole('log')).toContainText('Hello, world!');
+  await expect(page.getByRole('log')).toContainText('exit code: 0');
+});
+
+test('logged no unexpected errors', () => { expect(problems).toEqual([]); });

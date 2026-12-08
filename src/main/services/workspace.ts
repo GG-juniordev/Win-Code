@@ -138,6 +138,24 @@ export class Workspace {
     return node;
   }
 
+  /** Lists the colour, image and icon sets in an asset catalog. */
+  async catalog(path: string): Promise<{ name: string; path: string; contents: any }[]> {
+    const out: { name: string; path: string; contents: any }[] = [];
+    const walk = async (dir: string, depth: number) => {
+      for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        if (!e.isDirectory() || depth > 6) continue;
+        const full = join(dir, e.name);
+        if (!/set$/.test(extname(e.name))) { await walk(full, depth + 1); continue; }
+        const text = await readFile(join(full, 'Contents.json'), 'utf8').catch(() => '{}');
+        let contents = {};
+        try { contents = JSON.parse(text); } catch { /* Show the set even when its metadata is damaged. */ }
+        out.push({ name: basename(e.name, extname(e.name)), path: full, contents });
+      }
+    };
+    await walk(this.inside(path), 0);
+    return out;
+  }
+
   async read(path: string): Promise<string> {
     const full = this.inside(path);
     if ((await stat(full)).size > TEXT_LIMIT) throw new Error('This file is too large to edit (over 4 MB)');

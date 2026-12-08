@@ -21,6 +21,7 @@ export interface Api {
   'project:pickFolder': () => string | null;
   'project:open': (path: string) => Project;
   'project:trust': () => Project;
+  'project:refresh': () => Project;
   'project:close': () => void;
   'project:create': (template: TemplateId, name: string, parent: string, bundlePrefix: string) => string;
   'project:settings': () => Record<string, Record<string, string>>;
@@ -34,6 +35,7 @@ export interface Api {
   'fs:rename': (from: string, to: string) => void;
   'fs:trash': (path: string) => void;
   'fs:stat': (path: string) => { size: number; mtime: number; ctime: number };
+  'fs:catalog': (catalog: string) => { name: string; path: string; contents: any }[];
   'fs:importImage': (imageset: string, scale: string) => boolean;
   'search:find': (options: SearchOptions) => SearchHit[];
   'search:replace': (options: SearchOptions, replacement: string, files: string[]) => number;

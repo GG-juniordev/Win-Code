@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { basename, dirname, join, normalize, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron';
 import * as pty from 'node-pty';
 import QRCode from 'qrcode';
 import type { Api, Channel, Events } from '@shared/ipc';
@@ -15,6 +16,9 @@ import { XcodeProject } from './services/pbxproj';
 import { PreviewServer } from './services/previewServer';
 import { killTree, Toolchain } from './services/toolchain';
 import { createProject, Workspace } from './services/workspace';
+
+// The UI is served from its own origin so module workers, WASM and CSP behave as on the web.
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
 
 if (process.env.WINCODE_USER_DATA) app.setPath('userData', process.env.WINCODE_USER_DATA);
 
@@ -96,6 +100,7 @@ const handlers: Handlers = {
     save();
     return workspace.refresh();
   },
+  'project:refresh': () => workspace.refresh(),
   'project:close': closeProject,
   'project:create': async (template, name, parent, prefix) => {
     const path = await createProject(template, name, parent, prefix);
@@ -128,6 +133,7 @@ const handlers: Handlers = {
     await workspace.refresh();
   },
   'fs:stat': async (path) => { const s = await stat(workspace.inside(path)); return { size: s.size, mtime: s.mtimeMs, ctime: s.birthtimeMs }; },
+  'fs:catalog': (catalog) => workspace.catalog(catalog),
   'fs:importImage': async (imageset, scale) => {
     const dir = workspace.inside(imageset);
     const source = (await dialog.showOpenDialog(window!, { title: 'Choose an Image', filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'svg', 'pdf'] }], properties: ['openFile'] })).filePaths[0];
@@ -231,13 +237,18 @@ function createWindow() {
   window.webContents.on('will-navigate', (e) => e.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_, permission, done) => done(permission === 'clipboard-sanitized-write'));
   if (process.env.ELECTRON_RENDERER_URL) void window.loadURL(process.env.ELECTRON_RENDERER_URL);
-  else void window.loadFile(join(__dirname, '../renderer/index.html'));
+  else void window.loadURL('app://wincode/index.html');
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (window?.isMinimized()) window.restore(); window?.focus(); });
   void app.whenReady().then(async () => {
+    const ui = join(__dirname, '../renderer');
+    protocol.handle('app', (req) => {
+      const file = normalize(join(ui, decodeURIComponent(new URL(req.url).pathname)));
+      return file.startsWith(ui + sep) ? net.fetch(pathToFileURL(file).href) : new Response(null, { status: 404 });
+    });
     await preview.start();
     devices.start();
     createWindow();

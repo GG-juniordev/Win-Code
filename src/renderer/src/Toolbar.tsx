@@ -1,0 +1,158 @@
+import { useEffect, useState } from 'react';
+import { ChevronDown, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, TabletSmartphone, X } from 'lucide-react';
+import { issueCounts, qr, refreshGit, simulator } from './actions';
+import { commands, mainMenu } from './commands';
+import { api, attempt, FRAMES, get, set, THIS_PC, useStore, type Destination } from './store';
+import { ErrorIcon, Icon, MenuButton, Popover, Tool, WarningIcon, type MenuItem } from './ui';
+
+const run = (id: string) => () => { const c = commands[id]; if (!c.enabled || c.enabled()) c.run(); };
+
+function destinations(): MenuItem[] {
+  const s = get();
+  const pick = (d: Destination): MenuItem => ({ label: d.name, checked: s.destination.kind === d.kind && s.destination.id === d.id, run: () => set({ destination: d }) });
+  const ui = s.project?.usesSwiftUI;
+  return [
+    { title: 'Physical Devices' },
+    ...(s.devices.length
+      ? s.devices.map((d) => ({
+          ...pick({ kind: 'device', id: d.id, name: d.name }), icon: <Icon as={Smartphone} />, disabled: !ui,
+          note: <span className="flex items-center gap-1.5" style={{ flex: 'none' }}>{d.state !== 'ready' && <em className="not-italic text-tertiary">{d.state === 'untrusted' ? 'Not trusted' : d.state}</em>}<i className={`dot ${d.state === 'ready' ? 'ok' : 'warn'}`} /><b className="usb">{d.connection === 'usb' ? 'USB-C' : 'Wi-Fi'}</b></span>,
+        }))
+      : [{ label: 'No devices connected', disabled: true }]),
+    ...(ui ? [{}, { title: 'Preview Simulators' }, ...FRAMES.map((f) => ({ ...pick(simulator(f.id)), icon: <Icon as={f.id.startsWith('ipad') ? TabletSmartphone : Smartphone} /> }))] : [{}, { title: 'This Computer' }, { ...pick(THIS_PC), icon: <Icon as={Laptop} /> }]),
+    ...(s.project?.projectFile ? [{}, { title: 'Remote' }, { ...pick({ kind: 'cloud', id: 'github', name: 'GitHub Actions (macOS)' }), icon: <Icon as={Cloud} /> }] : []),
+    {}, { label: 'Manage Devices…', key: 'Ctrl+Shift+2', run: () => set({ dialog: 'devices' }) },
+  ];
+}
+
+function branchMenu(close: () => void) { return <Branches close={close} />; }
+function Branches({ close }: { close: () => void }) {
+  const [list, setList] = useState<string[]>([]);
+  const [name, setName] = useState('');
+  const current = useStore((s) => s.git?.branch);
+  useEffect(() => { void api.invoke('git:branches').then((b) => setList(b.local)); }, []);
+  const go = async (b: string, create: boolean) => { close(); await attempt(api.invoke('git:checkout', b, create)); void refreshGit(); };
+  return (
+    <div style={{ width: 220 }}>
+      <div className="menu-title">Branches</div>
+      <div className="scroll" style={{ maxHeight: 260 }}>{list.map((b) => <button key={b} type="button" className="menu-item" onClick={() => void go(b, false)}><i style={{ width: 12, fontStyle: 'normal' }}>{b === current ? '✓' : ''}</i><Icon as={GitBranch} size={12} /><span>{b}</span></button>)}</div>
+      <div className="menu-sep" />
+      <form className="flex gap-1 p-1" onSubmit={(e) => { e.preventDefault(); if (name) void go(name, true); }}><input className="field flex-1" placeholder="New branch" aria-label="New branch" value={name} onChange={(e) => setName(e.target.value)} /><button className="button" disabled={!name}>Create</button></form>
+    </div>
+  );
+}
+
+/** QR code for opening the preview on a phone. */
+function QrContent({ url, message }: { url?: string; message?: string }) {
+  const server = useStore((s) => s.server);
+  const [pick, setPick] = useState(0);
+  const [image, setImage] = useState('');
+  const options = url ? [{ label: 'iPhone USB', url, usb: true }] : server?.urls ?? [];
+  const shown = options[pick] ?? options[0];
+  useEffect(() => { setImage(''); if (shown) void api.invoke('preview:qr', shown.url).then(setImage); }, [shown?.url]);
+  const phones = server?.clients.filter((c) => !c.desktop) ?? [];
+  return (
+    <div className="grid gap-2 p-2 text-center" style={{ width: 236 }}>
+      <b>Preview on Device</b>
+      {shown ? (
+        <>
+          <div className="grid place-items-center rounded-md bg-white" style={{ height: 220 }}>{image && <img src={image} width={208} height={208} alt="QR code for the preview address" />}</div>
+          {options.length > 1 && <select className="field" aria-label="Network" value={pick} onChange={(e) => setPick(Number(e.target.value))}>{options.map((o, i) => <option key={o.url} value={i}>{o.label}</option>)}</select>}
+          <p className="text-[11px] text-secondary">{message ?? 'Scan with your phone’s camera. It must be on the same network as this PC.'}</p>
+          {shown.usb && <p className="text-[11px] text-warning">While the hotspot is on, Windows may use the phone’s mobile data.</p>}
+          {phones.length > 0 && <p className="flex items-center justify-center gap-1.5 text-[11px]"><i className="dot ok" />{phones.map((p) => p.name).join(', ')} connected</p>}
+          <button type="button" className="button" onClick={() => void api.invoke('preview:enableLan', false)}>Stop Sharing</button>
+        </>
+      ) : (
+        <>
+          <p className="text-[11px] text-secondary">{message ?? 'Sharing lets phones on your network open this preview using a private link. Windows may ask to allow access.'}</p>
+          {server?.lanEnabled ? <p className="text-[11px] text-warning">No network connection was found.</p> : <button type="button" className="button primary" onClick={() => void attempt(api.invoke('preview:enableLan', true))}>Share on Network</button>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function QrButton() {
+  const [state, setState] = useState<{ rect: DOMRect; url?: string; message?: string } | null>(null);
+  const phones = useStore((s) => s.server?.clients.filter((c) => !c.desktop).length ?? 0);
+  useEffect(() => {
+    qr.show = (url, message) => setState({ rect: document.getElementById('qr-button')!.getBoundingClientRect(), url: url || undefined, message });
+    return () => { qr.show = null; };
+  }, []);
+  return (
+    <>
+      <button id="qr-button" type="button" className={`tool ${phones ? 'on' : ''}`} title="Preview on Device" aria-label="Preview on Device" onClick={(e) => setState({ rect: e.currentTarget.getBoundingClientRect() })}><Icon as={QrCode} size={15} /></button>
+      {state && <Popover anchor={state.rect} align="end" onClose={() => setState(null)}><QrContent url={state.url} message={state.message} /></Popover>}
+    </>
+  );
+}
+
+function Activity() {
+  const activity = useStore((s) => s.activity);
+  const busy = useStore((s) => s.busy);
+  const build = useStore((s) => s.buildIssues);
+  const lsp = useStore((s) => s.lspIssues);
+  const preview = useStore((s) => s.previewIssues);
+  const toast = useStore((s) => s.toast);
+  const { errors, warnings } = issueCounts({ buildIssues: build, lspIssues: lsp, previewIssues: preview });
+  const show = () => set({ navigator: 'issues', navigatorOpen: true });
+  return (
+    <div className="capsule activity" role="status" aria-label="Activity">
+      <span className={toast?.error ? 'text-error' : ''} title={toast?.text ?? activity}>{toast?.text ?? activity}</span>
+      {errors > 0 && <button type="button" className="count error" aria-label={`${errors} errors`} onClick={show}><ErrorIcon size={11} />{errors}</button>}
+      {warnings > 0 && <button type="button" className="count warning" aria-label={`${warnings} warnings`} onClick={show}><WarningIcon size={11} />{warnings}</button>}
+      {busy && <i className="progress" />}
+    </div>
+  );
+}
+
+export function Toolbar() {
+  const project = useStore((s) => s.project);
+  const branch = useStore((s) => (s.git?.isRepo ? s.git.branch : ''));
+  const destination = useStore((s) => s.destination);
+  const running = useStore((s) => s.running);
+  const busy = useStore((s) => s.busy);
+  const maximized = useStore((s) => s.window.maximized);
+  const nav = useStore((s) => s.navigatorOpen);
+  const insp = useStore((s) => s.inspectorOpen);
+  const debug = useStore((s) => s.debugOpen);
+  return (
+    <header className="toolbar" onDoubleClick={(e) => e.target === e.currentTarget && void api.invoke('window:toggleMaximize')}>
+      <MenuButton title="Menu" items={mainMenu}><Icon as={MenuIcon} size={15} /></MenuButton>
+      {project && (
+        <>
+          <Tool icon={PanelLeft} label="Hide or Show the Navigator" on={nav} onClick={run('navigator')} />
+          <button type="button" className="tool" title="Stop (Ctrl+.)" aria-label="Stop" disabled={!running && !busy} onClick={run('stop')}><Square size={12} fill="currentColor" /></button>
+          <button type="button" className="tool" title="Run (Ctrl+R)" aria-label="Run" disabled={busy} onClick={run('run')}><Play size={15} fill="currentColor" strokeWidth={1.5} /></button>
+          <div className="toolbar-title"><b>{project.name}</b>{branch && <MenuButton className="" title="Branch" content={branchMenu}><Icon as={GitBranch} size={10} />{branch}</MenuButton>}</div>
+        </>
+      )}
+      <div className="flex-1" />
+      {project && (
+        <>
+          <div className="capsule scheme">
+            <button type="button" title="Edit Scheme" onClick={run('scheme')}><b className="font-medium">{project.name}</b></button>
+            <span className="text-tertiary">›</span>
+            <MenuButton className="" title="Destination" items={destinations}>{destination.kind === 'device' && <i className="dot ok" />}<Icon as={destination.kind === 'mac' ? Laptop : destination.kind === 'cloud' ? Cloud : Smartphone} size={12} />{destination.name}<ChevronDown size={10} /></MenuButton>
+          </div>
+          <Activity />
+        </>
+      )}
+      <div className="flex-1" />
+      {project && (
+        <>
+          {project.usesSwiftUI && <QrButton />}
+          <Tool icon={Plus} label="New File" onClick={run('newFile')} />
+          <Tool icon={PanelBottom} label="Hide or Show the Debug Area" on={debug} onClick={run('debugArea')} />
+          <Tool icon={PanelRight} label="Hide or Show the Inspectors" on={insp} onClick={run('inspector')} />
+        </>
+      )}
+      <div className="window-buttons">
+        <button type="button" aria-label="Minimize" onClick={() => void api.invoke('window:minimize')}><Minus size={14} strokeWidth={1.2} /></button>
+        <button type="button" aria-label={maximized ? 'Restore' : 'Maximize'} onClick={() => void api.invoke('window:toggleMaximize')}>{maximized ? <Maximize2 size={12} strokeWidth={1.3} /> : <Square size={11} strokeWidth={1.4} />}</button>
+        <button type="button" aria-label="Close" onClick={() => void api.invoke('window:close')}><X size={15} strokeWidth={1.2} /></button>
+      </div>
+    </header>
+  );
+}

@@ -1,0 +1,181 @@
+// Monaco setup: Swift grammar, themes and the set of open documents.
+import * as monaco from 'monaco-editor';
+import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
+import CssWorker from 'monaco-editor/language/css/css.worker?worker';
+import HtmlWorker from 'monaco-editor/language/html/html.worker?worker';
+import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
+import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
+import { createOnigScanner, createOnigString, loadWASM } from 'vscode-oniguruma';
+import onigUrl from 'vscode-oniguruma/release/onig.wasm?url';
+import { INITIAL, Registry, type IGrammar, type StateStack } from 'vscode-textmate';
+import swiftGrammar from 'tm-grammars/grammars/swift.json';
+import { api, get, set } from './store';
+import { monacoTheme, palette, THEMES } from './themes';
+
+const workers: Record<string, new () => Worker> = { css: CssWorker, html: HtmlWorker, json: JsonWorker, javascript: TsWorker, typescript: TsWorker };
+self.MonacoEnvironment = { getWorker: (_, label) => new (workers[label] ?? EditorWorker)() };
+
+export { monaco };
+
+// MARK: Grammar
+
+const SCOPES: [RegExp, string][] = [
+  [/^(comment|punctuation\.definition\.comment)/, 'comment'],
+  [/^(punctuation\.section\.embedded|meta\.embedded|source\.swift$)/, ''],
+  [/^string\.regexp/, 'regexp'],
+  [/^(string|punctuation\.definition\.string|constant\.character\.escape)/, 'string'],
+  [/^constant\.numeric/, 'number'],
+  [/^(storage\.modifier\.attribute|punctuation\.definition\.attribute|meta\.attribute|entity\.name\.function\.macro|support\.function\.macro)/, 'attribute'],
+  [/^(meta\.preprocessor|keyword\.control\.import\.preprocessor|punctuation\.definition\.preprocessor)/, 'preprocessor'],
+  [/^(keyword\.operator|punctuation)/, ''],
+  [/^(keyword|storage|constant\.language|variable\.language)/, 'keyword'],
+  [/^entity\.name\.(function)/, 'declaration'],
+  [/^(support\.type|support\.class)/, 'type.defaultLibrary'],
+  [/^(entity\.name\.type|entity\.other\.inherited-class)/, 'type'],
+  [/^support\.function/, 'function.defaultLibrary'],
+];
+/** Reduces a TextMate scope stack to one of the theme's token names. */
+export function tokenName(scopes: string[]): string {
+  for (let i = scopes.length - 1; i >= 0; i--) for (const [re, name] of SCOPES) if (re.test(scopes[i])) return name;
+  return '';
+}
+
+class LineState implements monaco.languages.IState {
+  constructor(readonly stack: StateStack) {}
+  clone() { return new LineState(this.stack); }
+  equals(o: monaco.languages.IState) { return o instanceof LineState && o.stack.equals(this.stack); }
+}
+
+async function loadGrammar(): Promise<IGrammar> {
+  await loadWASM(await (await fetch(onigUrl)).arrayBuffer());
+  const registry = new Registry({ onigLib: Promise.resolve({ createOnigScanner, createOnigString }), loadGrammar: async (scope) => (scope === 'source.swift' ? (swiftGrammar as any) : null) });
+  return (await registry.loadGrammar('source.swift'))!;
+}
+
+export function setupEditor() {
+  monaco.languages.register({ id: 'swift', extensions: ['.swift'] });
+  monaco.languages.setLanguageConfiguration('swift', {
+    comments: { lineComment: '//', blockComment: ['/*', '*/'] },
+    brackets: [['{', '}'], ['[', ']'], ['(', ')']],
+    autoClosingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '(', close: ')' }, { open: '"', close: '"', notIn: ['string'] }, { open: '/*', close: '*/' }],
+    surroundingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '(', close: ')' }, { open: '"', close: '"' }],
+    indentationRules: { increaseIndentPattern: /[{(\[][^})\]]*$|^\s*(case .*|default):$/, decreaseIndentPattern: /^\s*[})\]]/ },
+    wordPattern: /[@#]?[\p{L}_$][\p{L}\p{N}_$]*/u,
+  });
+  void loadGrammar().then((grammar) => monaco.languages.setTokensProvider('swift', {
+    getInitialState: () => new LineState(INITIAL),
+    tokenize: (line, state) => {
+      const r = grammar.tokenizeLine(line, (state as LineState).stack, 500);
+      return { tokens: r.tokens.map((t) => ({ startIndex: t.startIndex, scopes: tokenName(t.scopes) })), endState: new LineState(r.ruleStack) };
+    },
+  }));
+  for (const t of THEMES) {
+    monaco.editor.defineTheme(`${t.id}-dark`, monacoTheme(t.dark, true));
+    monaco.editor.defineTheme(`${t.id}-light`, monacoTheme(t.light, false));
+  }
+}
+
+export const isDark = () => { const a = get().settings.appearance; return a === 'dark' || (a === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); };
+
+export function applySettings() {
+  const s = get().settings;
+  const dark = isDark();
+  document.documentElement.dataset.appearance = dark ? 'dark' : 'light';
+  monaco.editor.setTheme(`${s.theme}-${dark ? 'dark' : 'light'}`);
+  for (const m of monaco.editor.getModels()) m.updateOptions({ tabSize: s.tabWidth, insertSpaces: true });
+}
+
+export function editorOptions(): monaco.editor.IStandaloneEditorConstructionOptions {
+  const s = get().settings;
+  const size = palette(s.theme, isDark()).size ?? s.fontSize;
+  return {
+    fontSize: size, lineHeight: Math.round(size * 1.45), fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--code-font'), fontLigatures: false, minimap: { enabled: s.minimap, renderCharacters: false, maxColumn: 90 },
+    wordWrap: s.wordWrap ? 'on' : 'off', lineNumbers: s.lineNumbers ? 'on' : 'off', automaticLayout: true, scrollBeyondLastLine: true, smoothScrolling: true, glyphMargin: true, lineDecorationsWidth: 10, lineNumbersMinChars: 4,
+    renderLineHighlight: 'all', roundedSelection: false, cursorBlinking: 'blink', 'semanticHighlighting.enabled': true, occurrencesHighlight: 'singleFile', stickyScroll: { enabled: false }, guides: { indentation: false, bracketPairs: false },
+    bracketPairColorization: { enabled: false }, overviewRulerBorder: false, hideCursorInOverviewRuler: true, scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false }, padding: { top: 4 }, fixedOverflowWidgets: true, folding: true, showFoldingControls: 'mouseover',
+    suggest: { showStatusBar: false, preview: false }, unicodeHighlight: { ambiguousCharacters: false }, contextmenu: true, tabSize: s.tabWidth,
+  };
+}
+
+// MARK: Documents
+
+interface Doc { path: string; model: monaco.editor.ITextModel; savedVersion: number }
+const docs = new Map<string, Doc>();
+const opening = new Map<string, Promise<Doc>>();
+const key = (path: string) => path.toLowerCase();
+
+export const listeners = {
+  opened: new Set<(path: string, model: monaco.editor.ITextModel) => void>(),
+  changed: new Set<(path: string, model: monaco.editor.ITextModel) => void>(),
+  closed: new Set<(path: string) => void>(),
+  saved: new Set<(path: string) => void>(),
+};
+
+const LANGUAGES: Record<string, string> = { swift: 'swift', json: 'json', md: 'markdown', yml: 'yaml', yaml: 'yaml', xml: 'xml', plist: 'xml', storyboard: 'xml', xib: 'xml', entitlements: 'xml', html: 'html', css: 'css', js: 'javascript', c: 'c', h: 'cpp', cpp: 'cpp', m: 'objective-c', sh: 'shell', ps1: 'powershell' };
+
+export const pathOf = (model: monaco.editor.ITextModel): string | null => [...docs.values()].find((d) => d.model === model)?.path ?? null;
+export const docFor = (path: string) => docs.get(key(path));
+export const openDocs = () => [...docs.values()];
+
+export function ensureDoc(path: string): Promise<Doc> {
+  const k = key(path);
+  const existing = docs.get(k);
+  if (existing) return Promise.resolve(existing);
+  let p = opening.get(k);
+  if (!p) {
+    p = api.invoke('fs:read', path).then((text) => {
+      const model = monaco.editor.createModel(text, LANGUAGES[path.split('.').at(-1)!.toLowerCase()] ?? 'plaintext', monaco.Uri.file(path));
+      model.updateOptions({ tabSize: get().settings.tabWidth, insertSpaces: true, bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } });
+      const doc: Doc = { path, model, savedVersion: model.getAlternativeVersionId() };
+      docs.set(k, doc);
+      model.onDidChangeContent(() => { markDirty(doc); listeners.changed.forEach((f) => f(path, model)); });
+      listeners.opened.forEach((f) => f(path, model));
+      return doc;
+    }).finally(() => opening.delete(k));
+    opening.set(k, p);
+  }
+  return p;
+}
+function markDirty(d: Doc) {
+  const dirty = d.model.getAlternativeVersionId() !== d.savedVersion;
+  if (Boolean(get().dirty[d.path]) !== dirty) set((s) => ({ dirty: { ...s.dirty, [d.path]: dirty } }));
+}
+
+export async function saveDoc(path: string) {
+  const d = docFor(path);
+  if (!d || !get().dirty[d.path]) return;
+  if (get().settings.formatOnSave && d.model.getLanguageId() === 'swift') await format(d.model).catch(() => {});
+  const version = d.model.getAlternativeVersionId();
+  await api.invoke('fs:write', d.path, d.model.getValue());
+  d.savedVersion = version;
+  markDirty(d);
+  listeners.saved.forEach((f) => f(d.path));
+}
+export const saveAll = async () => { for (const d of docs.values()) await saveDoc(d.path); };
+
+export let format: (model: monaco.editor.ITextModel) => Promise<void> = async () => {};
+export const setFormatter = (f: typeof format) => { format = f; };
+
+export function closeDoc(path: string) {
+  const d = docFor(path);
+  if (!d) return;
+  docs.delete(key(path));
+  d.model.dispose();
+  set((s) => { const dirty = { ...s.dirty }; delete dirty[d.path]; return { dirty }; });
+  listeners.closed.forEach((f) => f(d.path));
+}
+
+/** Reloads a file changed outside the editor, unless it has unsaved edits here. */
+export async function reloadDoc(path: string) {
+  const d = docFor(path);
+  if (!d || get().dirty[d.path]) return;
+  const text = await api.invoke('fs:read', path).catch(() => null);
+  if (text === null || text === d.model.getValue() || get().dirty[d.path]) return;
+  d.model.pushEditOperations([], [{ range: d.model.getFullModelRange(), text }], () => null);
+  d.savedVersion = d.model.getAlternativeVersionId();
+  markDirty(d);
+}
+
+/** The focused editor, used by menu commands. */
+export const active: { editor: monaco.editor.IStandaloneCodeEditor | null } = { editor: null };
+export const trigger = (action: string) => { active.editor?.focus(); active.editor?.trigger('menu', action, null); };

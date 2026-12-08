@@ -1,0 +1,144 @@
+// Keeps preview runtimes in sync with the editor.
+import type { SourceFile } from '@preview/ast';
+import type { PreviewAssets, PreviewConfig, ServerToIde } from '@shared/previewProtocol';
+import type { FileNode, Issue } from '@shared/types';
+import { docFor, listeners } from './editor';
+import { revealOffsets } from './navigate';
+import ParseWorker from './parse.worker?worker';
+import { activeTab, api, get, log, set, useStore } from './store';
+
+const worker = new ParseWorker();
+let nextId = 1;
+const waiting = new Map<number, (r: { file?: SourceFile; error?: string; offset: number }) => void>();
+worker.onmessage = (e) => { waiting.get(e.data.id)?.(e.data); waiting.delete(e.data.id); };
+const parse = (path: string, source: string) => new Promise<{ file?: SourceFile; error?: string; offset: number }>((resolve) => {
+  const id = nextId++;
+  waiting.set(id, resolve);
+  worker.postMessage({ id, path, source });
+});
+
+/** Latest successful parse of each file, also used by the Attributes inspector. */
+export const parsed = new Map<string, SourceFile>();
+const sources = new Map<string, string>();
+const latest = new Map<string, number>();
+let edits = 0;
+
+const lineAt = (source: string, offset: number) => {
+  const before = source.slice(0, offset).split('\n');
+  return { line: before.length, column: before.at(-1)!.length + 1 };
+};
+
+async function update(path: string, source: string): Promise<boolean> {
+  const n = ++edits;
+  latest.set(path, n);
+  sources.set(path, source);
+  const r = await parse(path, source);
+  if (latest.get(path) !== n) return false;
+  set((s) => {
+    const others = s.previewIssues.filter((i) => i.file !== path);
+    // sourcekit-lsp words syntax errors better, so only report ours when it has not seen the file.
+    const issue: Issue[] = r.error && !s.lspIssues[path]?.length ? [{ severity: 'error', message: r.error, file: path, ...lineAt(source, r.offset), source: 'preview' }] : [];
+    return others.length === s.previewIssues.length && !issue.length ? s : { previewIssues: [...others, ...issue] };
+  });
+  if (!r.file) { set({ previewError: r.error ?? '' }); return false; }
+  parsed.set(path, r.file);
+  return true;
+}
+
+const swiftPaths = (n: FileNode | null): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? (/Tests$/.test(c.name) ? [] : swiftPaths(c)) : c.name.endsWith('.swift') && c.name !== 'Package.swift' ? [c.path] : []));
+
+/** Loads every source file and the asset catalog into the preview server. */
+export async function resetPreview() {
+  const project = get().project;
+  parsed.clear();
+  sources.clear();
+  set({ previews: [], previewError: '', unsupported: [], previewIssues: [] });
+  if (!project?.usesSwiftUI) { void api.invoke('preview:send', { type: 'reset', files: [], config: get().preview, assets: { colors: {}, images: {} } }); return; }
+  const paths = swiftPaths(get().tree);
+  await Promise.all(paths.map(async (p) => update(p, docFor(p)?.model.getValue() ?? (await api.invoke('fs:read', p).catch(() => '')))));
+  if (get().project?.root !== project.root) return;
+  const assets = await loadAssets(get().tree);
+  await api.invoke('preview:send', { type: 'reset', files: paths.map((p) => parsed.get(p)).filter((f): f is SourceFile => Boolean(f)), config: get().preview, assets });
+}
+
+async function loadAssets(tree: FileNode | null): Promise<PreviewAssets> {
+  const out: PreviewAssets = { colors: {}, images: {} };
+  const catalogs = (n: FileNode | null): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? catalogs(c) : c.name.endsWith('.xcassets') ? [c.path] : []));
+  for (const c of catalogs(tree)) for (const item of await readCatalog(c)) {
+    if (item.kind === 'color') { const css = colorCss(item.contents); if (css) out.colors[item.name] = css; }
+    if (item.kind === 'image') {
+      const file = [...(item.contents.images ?? [])].reverse().find((i: any) => i.filename && /\.(png|jpe?g|svg|gif|webp)$/i.test(i.filename))?.filename;
+      if (file) out.images[item.name] = await api.invoke('fs:readDataUrl', `${item.path}\\${file}`).catch(() => '');
+    }
+  }
+  return out;
+}
+
+export interface CatalogItem { name: string; path: string; kind: 'color' | 'image' | 'icon' | 'other'; contents: any }
+export async function readCatalog(catalog: string): Promise<CatalogItem[]> {
+  const hits = await api.invoke('fs:catalog', catalog);
+  return hits.map((h) => ({ ...h, kind: h.path.endsWith('.colorset') ? 'color' : h.path.endsWith('.imageset') ? 'image' : h.path.endsWith('.appiconset') ? 'icon' : 'other' }) as CatalogItem);
+}
+export function colorCss(contents: any): { light: string; dark: string } | null {
+  const css = (c: any) => {
+    const k = c?.color?.components;
+    if (!k) return null;
+    const n = (v: string) => (/^0x/i.test(v) ? parseInt(v, 16) : v.includes('.') ? Math.round(Number(v) * 255) : Number(v));
+    return `rgba(${n(k.red)}, ${n(k.green)}, ${n(k.blue)}, ${Number(k.alpha ?? 1)})`;
+  };
+  const list = contents.colors ?? [];
+  const light = css(list.find((c: any) => !c.appearances));
+  return light ? { light, dark: css(list.find((c: any) => c.appearances?.some((a: any) => a.value === 'dark'))) ?? light } : null;
+}
+
+export function configure(patch: Partial<PreviewConfig>) {
+  const preview = { ...get().preview, ...patch };
+  set({ preview });
+  void api.invoke('preview:send', { type: 'config', config: preview });
+}
+export const restartPreview = () => { set({ previewError: '' }); void api.invoke('preview:send', { type: 'restart' }).then(resetPreview); };
+
+function received(m: ServerToIde) {
+  const origin = m.desktop ? undefined : m.clientName;
+  if (m.type === 'log') {
+    if (m.level === 'event' && m.desktop) return;
+    log(m.level === 'print' ? m.text : `${m.text}\n`, m.level === 'print' ? 'stdout' : m.level, origin);
+  } else if (m.type === 'select') {
+    set({ selection: { file: m.file, start: m.start, end: m.end, kind: m.kind }, inspector: 'attributes', inspectorOpen: true });
+    void revealOffsets(m.file, m.start, m.end);
+  } else if (m.type === 'rendered') {
+    if (m.sentAt) set({ latency: Math.max(0, Date.now() - m.sentAt) });
+    if (!m.desktop) return;
+    const runtime = /^(.*\.swift):(\d+): ([\s\S]*)$/.exec(m.error ?? '');
+    const issues: Issue[] = runtime ? [{ severity: 'error', message: runtime[3], file: runtime[1], ...lineAt(sources.get(runtime[1]) ?? '', Number(runtime[2])), source: 'preview' }] : m.error ? [{ severity: 'error', message: m.error, source: 'preview' }] : [];
+    const missing: Issue[] = m.unsupported.map((u) => ({ severity: 'warning', message: `${u.replace(/^\./, 'The modifier .')} isn’t supported in previews`, source: 'preview' }));
+    const changed = JSON.stringify(get().previews) !== JSON.stringify(m.previews);
+    set({ previewError: runtime?.[3] ?? m.error ?? '', unsupported: m.unsupported, previewIssues: [...issues, ...missing], ...(changed ? { previews: m.previews } : {}) });
+    if (changed) followEditor();
+  }
+}
+
+/** Shows the previews that belong to the file being edited, as Xcode does. */
+function followEditor() {
+  const s = get();
+  if (s.running?.preview) return;
+  const tab = activeTab(s);
+  const first = s.previews.findIndex((p) => p.file === tab);
+  const current = typeof s.preview.selected === 'number' ? s.previews[s.preview.selected] : undefined;
+  if (first >= 0 && current?.file !== tab) configure({ selected: first });
+}
+
+export function setupPreview() {
+  let timer = 0;
+  listeners.changed.add((path, model) => {
+    if (!path.endsWith('.swift') || !get().project?.usesSwiftUI || /\\[^\\]*Tests\\/.test(path)) return;
+    const sentAt = Date.now();
+    clearTimeout(timer);
+    timer = window.setTimeout(async () => { if (await update(path, model.getValue())) void api.invoke('preview:send', { type: 'file', file: parsed.get(path)!, sentAt }); }, 40);
+  });
+  api.on('preview:message', received);
+  api.on('preview:info', (server) => set({ server }));
+  void api.invoke('preview:info').then((server) => set({ server }));
+  let tab: string | null = null;
+  useStore.subscribe((s) => { const t = activeTab(s); if (t !== tab) { tab = t; followEditor(); } });
+}

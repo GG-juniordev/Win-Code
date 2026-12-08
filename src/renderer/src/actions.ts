@@ -1,0 +1,253 @@
+// Project, build, run and debug actions, and the events that drive them.
+import type { BuildReport, Project, TestCase } from '@shared/types';
+import { applySettings, closeDoc, openDocs, reloadDoc, saveAll } from './editor';
+import { startLanguageServer } from './lsp';
+import { openFile } from './navigate';
+import { configure, resetPreview } from './preview';
+import { allIssues, api, attempt, baseName, FRAMES, get, log, set, THIS_PC, toast, useStore, type Destination, type Frame } from './store';
+
+// MARK: Projects
+
+interface Session { groups: ReturnType<typeof get>['groups']; breakpoints: ReturnType<typeof get>['breakpoints']; bookmarks: ReturnType<typeof get>['bookmarks'] }
+const sessionKey = (root: string) => `session:${root.toLowerCase()}`;
+
+export async function openProject(path: string) {
+  if (Object.values(get().dirty).some(Boolean) && !confirm('Discard unsaved changes in the current project?')) return;
+  const project = await attempt(api.invoke('project:open', path));
+  if (!project) return;
+  for (const d of openDocs()) closeDoc(d.path);
+  let session: Partial<Session> = {};
+  try { session = JSON.parse(localStorage.getItem(sessionKey(project.root)) ?? '{}'); } catch { /* Start fresh. */ }
+  set({
+    project, tree: await api.invoke('fs:tree'), dialog: project.trusted ? null : 'trust', groups: [{ tabs: [], active: null }], activeGroup: 0, buildIssues: [], lspIssues: {}, previewIssues: [], reports: [], tests: null, testError: '', console: [],
+    running: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: project.usesSwiftUI, destination: project.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC,
+    preview: { ...get().preview, selected: 0, selectable: false },
+  });
+  void refreshGit();
+  if (project.trusted) await ready(project);
+  void api.invoke('debug:setBreakpoints', get().breakpoints);
+  const tab = session.groups?.[0]?.active ?? defaultFile();
+  if (tab) void openFile(tab);
+}
+async function ready(_project: Project) {
+  await Promise.all([startLanguageServer(), resetPreview()]);
+}
+export async function trustProject() {
+  const project = await attempt(api.invoke('project:trust'));
+  if (!project) return;
+  set({ project: { ...project }, dialog: null });
+  await ready(project);
+}
+export const simulator = (id: string): Destination => ({ kind: 'simulator', id, name: FRAMES.find((f) => f.id === id)!.name });
+
+function defaultFile(): string | null {
+  const files: string[] = [];
+  const walk = (n: NonNullable<ReturnType<typeof get>['tree']>) => { for (const c of n.children ?? []) if (c.dir) walk(c); else files.push(c.path); };
+  const tree = get().tree;
+  if (tree) walk(tree);
+  return files.find((f) => /ContentView\.swift$/.test(f)) ?? files.find((f) => /main\.swift$/.test(f)) ?? files.find((f) => f.endsWith('.swift')) ?? null;
+}
+export function closeProject() {
+  if (Object.values(get().dirty).some(Boolean) && !confirm('Discard unsaved changes?')) return;
+  for (const d of openDocs()) closeDoc(d.path);
+  void api.invoke('project:close');
+  set({ project: null, tree: null, groups: [{ tabs: [], active: null }], activeGroup: 0, running: null, paused: null, git: null, dialog: null });
+}
+export const refreshTree = async () => { if (get().project) set({ tree: await api.invoke('fs:tree') }); };
+let gitTimer = 0;
+export function refreshGit(): Promise<void> {
+  clearTimeout(gitTimer);
+  return new Promise((resolve) => { gitTimer = window.setTimeout(async () => { if (get().project) set({ git: await api.invoke('git:status').catch(() => null) }); resolve(); }, 150); });
+}
+
+// MARK: Build and run
+
+const name = () => get().project?.name ?? '';
+function failed(r: BuildReport | undefined) {
+  if (r?.status !== 'failed') return false;
+  const first = r.issues.find((i) => i.severity === 'error' && i.file);
+  set({ navigator: 'issues', navigatorOpen: true });
+  if (first) void openFile(first.file!, first.line, first.column);
+  return true;
+}
+async function job<T>(activity: string, f: () => Promise<T>): Promise<T | undefined> {
+  if (get().busy) { toast('A build is already running'); return undefined; }
+  await attempt(saveAll());
+  set({ busy: true, activity });
+  try { return await attempt(f()); } finally { set({ busy: false }); }
+}
+
+export async function build() {
+  const r = await job(`Building ${name()}…`, () => api.invoke('build:build'));
+  if (!r) { set({ activity: 'Ready' }); return; }
+  set({ activity: r.status === 'succeeded' ? 'Build Succeeded' : r.status === 'cancelled' ? 'Build Cancelled' : 'Build Failed' });
+  failed(r);
+}
+export async function clean() {
+  const r = await job(`Cleaning ${name()}…`, () => api.invoke('build:clean'));
+  set({ activity: r?.status === 'succeeded' ? 'Clean Finished' : 'Clean Failed' });
+}
+
+export const runArgs = (): string[] => { try { return JSON.parse(localStorage.getItem(`args:${get().project?.root}`) ?? '[]'); } catch { return []; } };
+export const debugEnabled = () => localStorage.getItem(`debug:${get().project?.root}`) !== 'false';
+
+export async function runApp() {
+  const { project, destination } = get();
+  if (!project) return;
+  if (destination.kind === 'cloud') { set({ dialog: 'cloud' }); return; }
+  if (get().running) await stopApp();
+  set({ console: [], debugOpen: true, debugTab: 'console', stats: [] });
+  const r = await job(`Building ${project.name}…`, () => api.invoke('build:run', debugEnabled(), runArgs()));
+  if (!r || r.status !== 'succeeded') { set({ activity: r?.status === 'cancelled' ? 'Build Cancelled' : 'Build Failed' }); failed(r); return; }
+  if (!project.usesSwiftUI) return;
+  // SwiftUI apps run in the preview engine, on the canvas and any connected phone.
+  set({ running: { name: project.name, debug: false, preview: true, pid: 0 }, canvasOpen: true, activity: `Running ${project.name} on ${destination.name}` });
+  await api.invoke('preview:send', { type: 'restart' });
+  configure({ selected: 'app', selectable: false });
+  if (destination.kind === 'device') await previewOnDevice(destination.id);
+}
+
+/** Phones waiting for a QR scan show it in the toolbar popover. */
+export const qr: { show: ((url: string, message: string) => void) | null } = { show: null };
+export async function previewOnDevice(id: string) {
+  const device = get().devices.find((d) => d.id === id);
+  if (!device) { toast('That device is no longer connected', true); return; }
+  const r = await attempt(api.invoke('devices:launch', id));
+  if (!r) return;
+  const usb = device.connection === 'usb' ? ' (USB-C)' : '';
+  if (r.opened) { set({ activity: `Running ${name()} on ${device.name}${usb}` }); return; }
+  set({ activity: `Waiting for ${device.name}${usb}` });
+  qr.show?.(r.url, r.message);
+}
+
+export async function stopApp() {
+  if (get().running?.preview) {
+    set({ running: null, activity: `Finished running ${name()}` });
+    configure({ selected: 0 });
+    return;
+  }
+  await api.invoke('build:stop');
+}
+
+export async function loadTests() {
+  set({ testError: '' });
+  const tests = await api.invoke('test:list').catch((e: Error) => { set({ testError: e.message }); return [] as TestCase[]; });
+  set({ tests });
+}
+export async function runTests(filter?: string) {
+  if (!get().tests?.length) await loadTests();
+  set((s) => ({ navigator: 'tests', navigatorOpen: true, tests: s.tests?.map((t) => (!filter || t.id.startsWith(filter) ? { ...t, status: 'running', message: undefined } : t)) ?? null }));
+  const r = await job(`Testing ${name()}…`, () => api.invoke('test:run', filter));
+  set((s) => ({ activity: r?.status === 'succeeded' ? 'Test Succeeded' : 'Test Failed', tests: s.tests?.map((t) => (t.status === 'running' ? { ...t, status: undefined } : t)) ?? null }));
+}
+
+// MARK: Debugging
+
+export async function debugStep(command: 'continue' | 'next' | 'stepIn' | 'stepOut' | 'pause') {
+  const { paused } = get();
+  if (command === 'pause') {
+    const t = (await attempt(api.invoke('debug:request', 'threads'))) as { threads: { id: number }[] } | undefined;
+    if (t?.threads[0]) await attempt(api.invoke('debug:request', 'pause', { threadId: t.threads[0].id }));
+    return;
+  }
+  if (!paused) return;
+  await attempt(api.invoke('debug:request', command, { threadId: paused.threadId }));
+}
+async function stopped(body: { threadId: number; reason: string; description?: string }) {
+  const r = (await api.invoke('debug:request', 'stackTrace', { threadId: body.threadId, levels: 60 }).catch(() => null)) as { stackFrames: any[] } | null;
+  const frames: Frame[] = (r?.stackFrames ?? []).map((f) => ({ id: f.id, name: f.name, line: f.line, file: f.source?.path }));
+  const root = get().project!.root.toLowerCase();
+  // Crashes stop inside the runtime; show the nearest frame in the project.
+  const at = Math.max(0, frames.findIndex((f) => f.file?.toLowerCase().startsWith(root)));
+  set({ paused: { threadId: body.threadId, frames, frame: at, reason: body.description || body.reason }, navigator: 'debug', navigatorOpen: true, debugOpen: true, activity: `Paused ${name()}` });
+  if (frames[at]?.file) void openFile(frames[at].file!, frames[at].line);
+}
+export function selectFrame(i: number) {
+  set((s) => (s.paused ? { paused: { ...s.paused, frame: i } } : s));
+  const f = get().paused?.frames[i];
+  if (f?.file?.toLowerCase().startsWith(get().project!.root.toLowerCase())) void openFile(f.file, f.line);
+}
+export async function consoleInput(text: string) {
+  log(`${text}\n`, 'input');
+  const { paused } = get();
+  if (!paused) { await api.invoke('build:input', `${text}\n`); return; }
+  const r = (await api.invoke('debug:request', 'evaluate', { expression: text, frameId: paused.frames[paused.frame]?.id, context: 'repl' }).catch((e: Error) => ({ error: e.message }))) as { result?: string; error?: string };
+  log(`${(r.error ?? r.result ?? '').trimEnd()}\n`, r.error ? 'error' : 'debugger');
+}
+
+function syncBreakpoints() {
+  const { breakpoints, breakpointsOn } = get();
+  void api.invoke('debug:setBreakpoints', breakpointsOn ? breakpoints : []);
+}
+export function toggleBreakpoint(file: string, line: number) {
+  set((s) => ({ breakpoints: s.breakpoints.some((b) => b.file === file && b.line === line) ? s.breakpoints.filter((b) => b.file !== file || b.line !== line) : [...s.breakpoints, { file, line, enabled: true }] }));
+  syncBreakpoints();
+}
+export function updateBreakpoint(file: string, line: number, patch: { enabled?: boolean; condition?: string }) {
+  set((s) => ({ breakpoints: s.breakpoints.map((b) => (b.file === file && b.line === line ? { ...b, ...patch } : b)) }));
+  syncBreakpoints();
+}
+export function toggleAllBreakpoints() { set((s) => ({ breakpointsOn: !s.breakpointsOn })); syncBreakpoints(); }
+export function toggleBookmark(file: string, line: number, text: string) {
+  set((s) => ({ bookmarks: s.bookmarks.some((b) => b.file === file && b.line === line) ? s.bookmarks.filter((b) => b.file !== file || b.line !== line) : [...s.bookmarks, { file, line, text: text.trim() }] }));
+}
+
+export async function updateSettings(patch: Partial<ReturnType<typeof get>['settings']>) {
+  set({ settings: await api.invoke('settings:set', patch) });
+  applySettings();
+}
+
+// MARK: Events
+
+export function setupEvents() {
+  api.on('window:state', (window) => set({ window }));
+  api.on('build:report', (r) => set((s) => ({ reports: [r, ...s.reports.filter((x) => x.id !== r.id)].slice(0, 50), ...(r.finishedAt && r.kind !== 'clean' ? { buildIssues: r.issues } : {}) })));
+  api.on('build:output', ({ id, text }) => set((s) => ({ reports: s.reports.map((r) => (r.id === id ? { ...r, log: r.log + text } : r)) })));
+  api.on('run:started', (r) => set({ running: { ...r, preview: false }, activity: `Running ${r.name} on My PC` }));
+  api.on('run:output', ({ text, stream }) => {
+    // LLDB repeats its setup commands and stop banners, which the UI already shows.
+    if (stream === 'debugger' && /^\(lldb\) |^Running |^Breakpoint \d|^\(int\) \$|To get started|^For more information|^-{5}/m.test(text)) return;
+    log(text, stream);
+  });
+  api.on('run:exited', ({ code }) => {
+    if (code !== null && code !== 0) log(`Program ended with exit code: ${code}\n`, 'debugger');
+    else if (code === 0) log('Program ended with exit code: 0\n', 'debugger');
+    set({ running: null, paused: null, activity: `Finished running ${name()}` });
+  });
+  api.on('run:stats', (x) => set((s) => ({ stats: [...s.stats, x].slice(-40) })));
+  api.on('debug:event', ({ event, body }) => {
+    if (event === 'stopped') void stopped(body);
+    if (event === 'continued') set({ paused: null, activity: `Running ${name()} on My PC` });
+  });
+  api.on('test:update', (t) => set((s) => ({ tests: s.tests?.map((x) => (x.id === t.id ? t : x)) ?? null })));
+  api.on('devices:changed', (devices) => set((s) => ({ devices, ...(s.destination.kind === 'device' && !devices.some((d) => d.id === s.destination.id) ? { destination: s.project?.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC } : {}) })));
+  void api.invoke('devices:list').then((devices) => set({ devices }));
+
+  let structural = 0;
+  api.on('fs:changed', ({ paths }) => {
+    for (const p of paths) void reloadDoc(p);
+    void refreshGit();
+    clearTimeout(structural);
+    structural = window.setTimeout(async () => {
+      const before = JSON.stringify(get().tree);
+      await refreshTree();
+      const changed = before !== JSON.stringify(get().tree);
+      if (changed && get().project?.trusted) {
+        const project = await api.invoke('project:refresh').catch(() => null);
+        if (project) set({ project });
+      }
+      if (changed || paths.some((p) => /\.xcassets\\/.test(p)) || paths.some((p) => p.endsWith('.swift') && !openDocs().some((d) => d.path === p))) void resetPreview();
+    }, 250);
+  });
+
+  // Persist layout and per-project session.
+  let last = '';
+  useStore.subscribe((s) => {
+    if (!s.project) return;
+    const session = JSON.stringify({ groups: s.groups, breakpoints: s.breakpoints, bookmarks: s.bookmarks });
+    if (session !== last) { last = session; localStorage.setItem(sessionKey(s.project.root), session); }
+  });
+}
+
+export const issueCounts = (s: Parameters<typeof allIssues>[0]) => { const l = allIssues(s); return { errors: l.filter((i) => i.severity === 'error').length, warnings: l.filter((i) => i.severity === 'warning').length }; };
+export { baseName };
