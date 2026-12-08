@@ -169,4 +169,29 @@ test('runs tests from gutter diamonds with inline failures and coverage', async 
   await shot('parity-coverage');
 });
 
+test('organizes archives and crash reports', async () => {
+  test.setTimeout(180_000);
+  await page.keyboard.press('Control+Shift+N');
+  const create = page.getByRole('dialog', { name: 'New Project' });
+  await create.getByText('Command Line Tool').click();
+  await create.getByLabel('Product name').fill('Crashy');
+  await create.getByLabel('Location').fill(dir);
+  await create.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('tab', { name: 'main.swift' })).toBeVisible();
+  writeFileSync(join(dir, 'Crashy/Sources/Crashy/main.swift'), 'func pick(_ list: [Int], _ i: Int) -> Int {\n    list[i]\n}\n\nprint(pick([1, 2], CommandLine.arguments.count + 5))\n');
+  await page.evaluate(() => localStorage.setItem(Object.keys(localStorage).find((k) => k.startsWith('debug:')) ?? 'none', 'false'));
+  await page.keyboard.press('Control+R');
+  await expect(page.getByRole('log')).toContainText('Crashy crashed', { timeout: 120_000 });
+  await page.keyboard.press('Control+.');
+  await page.keyboard.press('Control+Alt+Shift+O');
+  const organizer = page.getByRole('dialog', { name: 'Organizer' });
+  await organizer.getByRole('button', { name: 'Archive Project' }).click();
+  await expect(organizer.getByText('Program Code')).toBeVisible({ timeout: 120_000 });
+  await shot('parity-archive');
+  await organizer.getByRole('button', { name: 'Crashes' }).click();
+  await shot('parity-crash');
+  await organizer.getByRole('button', { name: 'main.swift:2' }).first().click();
+  await expect(page.getByText('Line: 2')).toBeVisible();
+});
+
 test('logged no unexpected errors', () => { expect(problems).toEqual([]); });

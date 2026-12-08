@@ -147,9 +147,13 @@ jobs:
           OPTIONS="$RUNNER_TEMP/export.plist"
           /usr/libexec/PlistBuddy -c "Add :method string $METHOD" -c "Add :teamID string $TEAM" -c "Add :signingStyle string manual" -c "Add :provisioningProfiles dict" -c "Add :provisioningProfiles:$BUNDLE string $PROFILE_NAME" "$OPTIONS"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/app.xcarchive" -exportOptionsPlist "$OPTIONS" -exportPath output
+          # Debug symbols turn crash reports into readable code locations.
+          cp -R "$RUNNER_TEMP/app.xcarchive/dSYMs" output/
       - uses: actions/upload-artifact@v4
         with:
           name: ipa
-          path: output/*.ipa
+          path: |
+            output/*.ipa
+            output/dSYMs
 `;
 }

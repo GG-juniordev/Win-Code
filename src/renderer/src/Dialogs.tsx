@@ -10,6 +10,7 @@ import { activeTab, api, attempt, baseName, confirmed, dirName, get, isFile, set
 import { isDark } from './editor';
 import { palette, THEMES } from './themes';
 import { ExtensionsWindow } from './Extensions';
+import { OrganizerWindow } from './Organizer';
 import { Check, Empty, FileIcon, Icon, Logo, Modal, ProjectIcon, Row, Section, Segmented } from './ui';
 
 const close = () => set({ dialog: null });
@@ -25,6 +26,7 @@ export function Dialogs() {
     case 'trust': return <Trust />;
     case 'shortcuts': return <Shortcuts />;
     case 'cloud': return <CloudBuilds />;
+    case 'organizer': return <OrganizerWindow />;
     case 'extensions': return <ExtensionsWindow />;
     case 'scheme': return <Scheme />;
     default: return null;

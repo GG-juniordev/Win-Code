@@ -49,7 +49,7 @@ export interface Issue {
 
 export interface BuildReport {
   id: number;
-  kind: 'build' | 'run' | 'test' | 'clean' | 'cloud';
+  kind: 'build' | 'run' | 'test' | 'clean' | 'cloud' | 'archive';
   title: string;
   startedAt: number;
   finishedAt?: number;
@@ -214,6 +214,22 @@ export interface ProcessStats {
   read: number;
   write: number;
   connections: { remote: string; state: string }[];
+}
+
+export interface Archive { id: string; name: string; kind: 'windows' | 'ios'; createdAt: number; path: string }
+export interface SizeReport { total: number; /** Compressed size, for builds that come as one file. */ download?: number; kinds: { name: string; size: number }[]; files: { name: string; size: number }[] }
+export interface CrashFrame { name: string; image: string; file?: string; line?: number }
+export interface CrashReport {
+  id: string;
+  app: string;
+  version?: string;
+  source: 'program' | 'debugger' | 'device';
+  createdAt: number;
+  device?: string;
+  reason: string;
+  note?: string;
+  threads: { name: string; crashed: boolean; frames: CrashFrame[] }[];
+  raw: string;
 }
 
 /** One function in a recorded call tree. Weight is its own time, without what it calls. */

@@ -11,7 +11,7 @@ export const api = window.wincode;
 export const NAVIGATORS = ['project', 'source', 'bookmarks', 'find', 'issues', 'tests', 'debug', 'breakpoints', 'reports'] as const;
 export type Navigator = (typeof NAVIGATORS)[number];
 export type InspectorTab = 'file' | 'history' | 'help' | 'attributes';
-export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'extensions' | 'scheme';
+export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'organizer' | 'extensions' | 'scheme';
 
 export interface Group { tabs: string[]; active: string | null }
 export interface ConsoleLine { text: string; kind: 'stdout' | 'stderr' | 'debugger' | 'event' | 'error' | 'input'; origin?: string }
@@ -74,6 +74,8 @@ export interface State {
   stats: ProcessStats[];
   frames: { fps: number; render: number }[];
   recording: boolean;
+  /** Counts crash reports saved since launch, so the Organizer can refresh. */
+  crashes: number;
   /** Element under the pointer in the Accessibility Inspector. */
   spoken: A11yInfo | null;
   profile: ProfileResult | null;
@@ -105,7 +107,7 @@ export const useStore = create<State>(() => ({
   groups: [{ tabs: [], active: null }], activeGroup: 0, dirty: {}, cursor: null, selection: null, blame: false,
   buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, extensions: [], reports: [], activity: 'Ready', busy: false,
   tests: null, coverage: [], testError: '', breakpoints: [], breakpointsOn: true, bookmarks: [],
-  running: null, paused: null, stats: [], frames: [], recording: false, spoken: null, profile: null, console: [],
+  running: null, paused: null, stats: [], frames: [], recording: false, crashes: 0, spoken: null, profile: null, console: [],
   destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '', accessibility: false }, languages: [], previews: [], previewError: '', unsupported: [], latency: null,
   git: null, lspReady: false, toast: null, question: null,
 }));

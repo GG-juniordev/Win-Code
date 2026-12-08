@@ -15,6 +15,7 @@ import { DeviceManager } from './services/devices';
 import { Git } from './services/git';
 import { XcodeProject } from './services/pbxproj';
 import { PreviewServer } from './services/previewServer';
+import { locate, Organizer } from './services/organizer';
 import { killTree, Toolchain } from './services/toolchain';
 import { Tools } from './services/tools';
 import { createProject, isApp, Workspace } from './services/workspace';
@@ -37,6 +38,8 @@ const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath()
 const toolchain = new Toolchain(join(resources, 'swiftui'));
 const workspace = new Workspace(toolchain, (paths) => emit('fs:changed', { paths }));
 const builder = new Builder(toolchain, workspace, emit);
+const organizer = new Organizer(app.getPath('userData'), toolchain, () => workspace.project);
+builder.organizer = organizer;
 const git = new Git(() => workspace.root);
 const cloud = new GitHubActions(() => { if (!workspace.project) throw new Error('No project is open'); return workspace.project; });
 const preview = new PreviewServer({ assets: join(__dirname, '../renderer'), port: 5179, token: saved.previewToken, onLog: (text, error = false) => emit('preview:log', { text, error }), onMessage: (m) => emit('preview:message', m), onInfo: (i) => emit('preview:info', i) });
@@ -227,6 +230,17 @@ const handlers: Handlers = {
   'devices:launch': (id) => devices.launch(id),
   'devices:startLog': (id) => devices.startLog(id),
   'devices:stopLog': () => devices.stopLog(),
+
+  'build:archive': () => builder.archive(),
+  'organizer:list': () => organizer.list(),
+  'organizer:size': (id) => organizer.size(id),
+  'organizer:remove': (kind, id) => organizer.remove(kind, id),
+  'organizer:reveal': async (id) => { const a = (await organizer.list()).archives.find((x) => x.id === id); if (a) await shell.openPath(a.path); },
+  'organizer:importCrash': async () => {
+    const [file] = (await dialog.showOpenDialog(window!, { title: 'Import Crash Report', filters: [{ name: 'iPhone crash reports', extensions: ['ips'] }], properties: ['openFile'] })).filePaths;
+    return file ? organizer.importIps(file) : null;
+  },
+  'organizer:locate': (file) => locate(workspace.root, file),
 
   'cloud:status': () => cloud.status(),
   'cloud:installWorkflow': () => cloud.install(),

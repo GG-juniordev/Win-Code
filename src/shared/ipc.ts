@@ -1,6 +1,6 @@
 import type {
-  BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, Device, DriverHealth, ExtensionDetail, ExtensionSummary, FileCoverage, FileNode, GitCommit, GitHunk, GitStatus,
-  InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, ProfileResult, Project, RecentProject, SearchHit, SearchOptions, Settings, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState,
+  Archive, BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, CrashReport, Device, DriverHealth, ExtensionDetail, ExtensionSummary, FileCoverage, FileNode, GitCommit, GitHunk, GitStatus,
+  InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, ProfileResult, Project, RecentProject, SearchHit, SearchOptions, Settings, SizeReport, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState,
 } from './types';
 import type { ServerToIde, IdeToServer } from './previewProtocol';
 
@@ -108,6 +108,15 @@ export interface Api {
   'devices:startLog': (id: string) => void;
   'devices:stopLog': () => void;
 
+  'build:archive': () => BuildReport;
+  'organizer:list': () => { archives: Archive[]; crashes: CrashReport[] };
+  'organizer:size': (id: string) => SizeReport;
+  'organizer:remove': (kind: 'archive' | 'crash', id: string) => void;
+  'organizer:reveal': (id: string) => void;
+  /** Asks for an .ips file. Null when cancelled. */
+  'organizer:importCrash': () => CrashReport | null;
+  'organizer:locate': (file: string) => string | null;
+
   'cloud:status': () => CloudStatus;
   'cloud:installWorkflow': () => string;
   'cloud:start': (signed: boolean) => void;
@@ -131,6 +140,7 @@ export interface Events {
   'debug:event': { event: string; body: any };
   'test:update': TestCase;
   'test:coverage': FileCoverage[];
+  'crash:saved': CrashReport;
   'profile:result': ProfileResult | { error: string };
   'pty:data': { id: number; data: string };
   'pty:exit': { id: number };

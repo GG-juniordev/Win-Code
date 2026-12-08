@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as pty from 'node-pty';
 import type { Events } from '@shared/ipc';
-import type { Breakpoint, BuildReport, Issue, Severity, TestCase } from '@shared/types';
+import type { Breakpoint, BuildReport, CrashReport, Issue, Severity, TestCase } from '@shared/types';
 import { Dap } from './dap';
 import { readCoverage, readEvents } from './testing';
 import { killTree, type Toolchain } from './toolchain';
+import { parseBacktrace, type Organizer } from './organizer';
 import { Profiler } from './profiler';
 import { ProcessMonitor } from './windows';
 import type { Workspace } from './workspace';
@@ -50,6 +51,8 @@ export function parseTestLine(line: string): TestResult | null {
 
 const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][A-Z0-9]|[=>])/g;
 
+const EXCEPTIONS: Record<string, string> = { '0xc0000005': 'Access violation: the program used memory it does not own', '0xc000001d': 'The program stopped itself (illegal instruction)', '0xc00000fd': 'Stack overflow', '0xc0000094': 'Division by zero', '0x80000003': 'The program stopped itself (breakpoint trap)' };
+
 /** Microsoft's linker drops the debug information LLDB needs for function names. */
 const LINKER = ['-use-ld=lld', '-Xlinker', '-debug:dwarf'];
 
@@ -67,6 +70,7 @@ export class Builder {
   private tests: TestCase[] = [];
 
   readonly profiler: Profiler;
+  organizer: Organizer | null = null;
 
   constructor(private toolchain: Toolchain, private workspace: Workspace, private emit: Emit) { this.profiler = new Profiler(toolchain); }
 
@@ -184,14 +188,44 @@ export class Builder {
     return this.finish(r, true);
   }
 
+  private async crashed(c: Omit<CrashReport, 'id'>) { if (this.organizer) this.emit('crash:saved', await this.organizer.save(c)); }
+
+  /** Builds for release and keeps a copy in the Organizer. */
+  async archive(): Promise<BuildReport> {
+    this.begin();
+    const p = this.workspace.project!;
+    const r = this.report('archive', `Archive ${p.name}`);
+    const target = p.targets.find((t) => t.type === 'executable');
+    if (this.previewOnly) { r.log += 'error: iPhone apps are archived by a signed cloud build. Download one to see it in the Organizer.\n'; return this.finish(r, false); }
+    if (p.kind === 'package' && !target) { r.log += 'error: This package has no executable target to archive\n'; return this.finish(r, false); }
+    if (!(await this.compile(r, true)) || this.cancelled) return this.finish(r, false);
+    const name = p.kind === 'package' ? target!.name : (await this.workspace.modules())[0].name;
+    const products = p.kind === 'package' ? (await this.toolchain.run('swift', ['build', '--show-bin-path', '-c', 'release'], p.root)).stdout.trim() : dirname(this.output(name));
+    await this.organizer?.add(p.name, products, name);
+    return this.finish(r, true);
+  }
+
   private launch(exe: string, args: string[], name: string): number {
     // A pseudo-terminal keeps the program's output line-buffered.
     const child = pty.spawn(exe, args, { cwd: this.workspace.root, env: this.toolchain.env as Record<string, string>, cols: 400, rows: 50 });
+    let tail = '';
+    let asked = false;
     this.program = { write: (t) => child.write(t.replace(/\n/g, '\r')), stop: () => killTree(child.pid) };
     this.emit('run:started', { pid: child.pid, debug: false, name });
     this.watchStats(child.pid);
-    child.onData((d) => { const text = d.replace(ANSI, '').replace(/\r\n/g, '\n').replace(/\r/g, ''); if (text) this.emit('run:output', { text, stream: 'stdout' }); });
-    child.onExit(({ exitCode }) => this.ended(exitCode));
+    child.onData((d) => {
+      // The terminal skips blank lines by moving the cursor.
+      const text = d.replace(/\x1b\[\d+;\d+H/g, '\n').replace(ANSI, '').replace(/\r\n/g, '\n').replace(/\r/g, '').replace(/Press space to interact, D to debug, or any other key to quit \(\d+s\) ?/g, '');
+      tail = (tail + text).slice(-60_000);
+      // After a crash, Swift waits 30 seconds for someone to explore it. The Organizer does that job.
+      if (!asked && d.includes('Press space to interact')) { asked = true; child.write('q'); }
+      if (text) this.emit('run:output', { text, stream: 'stdout' });
+    });
+    child.onExit(({ exitCode }) => {
+      const crash = parseBacktrace(tail);
+      if (crash) void this.crashed({ app: name, source: 'program', createdAt: Date.now(), ...crash });
+      this.ended(exitCode);
+    });
     return child.pid;
   }
 
@@ -199,13 +233,27 @@ export class Builder {
     const dap = new Dap(this.toolchain.spawn('lldb-dap', [], this.workspace.root));
     this.dap = dap;
     let code: number | null = null;
+    let caught = false;
+    let printed = '';
     dap.onEvent = (event, body) => {
       if (event === 'output') {
         // Symbol-loading chatter belongs to the debugger, not the program.
         const stream = body.category === 'stdout' ? 'stdout' : body.category === 'stderr' ? 'stderr' : 'debugger';
+        if (stream !== 'debugger') printed = (printed + body.output).slice(-20_000);
         this.emit('run:output', { text: String(body.output).replace(ANSI, '').replace(/\r\n/g, '\n'), stream });
       }
       if (event === 'process') { this.emit('run:started', { pid: body.systemProcessId ?? 0, debug: true, name }); if (body.systemProcessId) this.watchStats(body.systemProcessId); }
+      if (event === 'stopped' && body.reason === 'exception' && !caught) {
+        caught = true;
+        const text = String(body.text ?? body.description ?? 'Exception');
+        // Swift prints why it stopped before raising the exception.
+        const reason = [...printed.matchAll(/Fatal error(?:: (.+))?/g)].at(-1)?.[1]?.trim() ?? Object.entries(EXCEPTIONS).find(([code]) => text.includes(code))?.[1] ?? text;
+        void dap.request('stackTrace', { threadId: body.threadId, startFrame: 0, levels: 60 }).then((t: any) => this.crashed({ app: name, source: 'debugger', createdAt: Date.now(), reason, raw: `${text}\n\n${printed}`, threads: [{ name: `Thread ${body.threadId}`, crashed: true, frames: t.stackFrames.map((f: any) => {
+          // Frames without source point at disassembly.
+          const file = f.source && !f.source.sourceReference && /\.\w+$/.test(f.source.path ?? '') && !f.source.path.includes('`') ? f.source.path : undefined;
+          return { name: f.name.replace(/^[^`]*`/, ''), image: /^([^`]+)`/.exec(f.source?.path ?? f.source?.name ?? '')?.[1].split('\\').at(-1) ?? '', file, line: file ? f.line : undefined };
+        }) }] })).catch(() => {});
+      }
       if (event === 'exited') code = body.exitCode;
       if (event === 'terminated') void dap.request('disconnect', {}).catch(() => {}).then(() => dap.kill());
       this.emit('debug:event', { event, body });

@@ -1,5 +1,5 @@
 // Every menu command and its keyboard shortcut. Ctrl stands in for Xcode's Command key.
-import { build, clean, closeProject, debugStep, refreshGit, runApp, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, toggleProfile, updateSettings } from './actions';
+import { archive, build, clean, closeProject, debugStep, refreshGit, runApp, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, toggleProfile, updateSettings } from './actions';
 import { docFor, saveAll, saveDoc, trigger } from './editor';
 import { formatActive } from './formatting';
 import { closeTab, go, openTab, splitEditor } from './navigate';
@@ -33,6 +33,8 @@ export const commands: Record<string, Command> = {
   redo: { title: 'Redo', run: () => trigger('redo'), enabled: editing },
   format: { title: 'Format Document', key: 'Shift+Alt+F', alias: 'Ctrl+Shift+I', run: () => void formatActive(), enabled: editing },
   formatOnSave: { title: 'Format on Save', run: () => void updateSettings({ formatOnSave: !get().settings.formatOnSave }), checked: () => get().settings.formatOnSave },
+  organizer: { title: 'Organizer', key: 'Ctrl+Alt+Shift+O', run: () => set({ dialog: 'organizer' }) },
+  archive: { title: 'Archive', run: () => void archive(), enabled: () => open() && !get().busy },
   extensions: { title: 'Extensions…', key: 'Ctrl+Shift+X', run: () => set({ dialog: 'extensions' }) },
   comment: { title: 'Comment Selection', key: 'Ctrl+/', run: () => trigger('editor.action.commentLine'), enabled: editing },
   moveUp: { title: 'Move Line Up', key: 'Ctrl+Alt+[', run: () => trigger('editor.action.moveLinesUpAction'), enabled: editing },
@@ -97,10 +99,10 @@ export const MENUS: [string, (string | null | [string, string[]])[]][] = [
   ['View', ['library', null, ['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
   ['Find', ['findProject', 'find', 'replace']],
   ['Navigate', ['back', 'forward', null, 'definition', 'references', 'line', 'bookmark']],
-  ['Product', ['run', 'test', 'profile', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'refreshCanvas', 'audit']],
+  ['Product', ['run', 'test', 'profile', 'archive', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'refreshCanvas', 'audit']],
   ['Debug', ['continue', 'stepOver', 'stepInto', 'stepOut', null, 'breakpoint', 'breakpoints', 'clearConsole']],
   ['Source Control', ['commit', 'pull', 'push']],
-  ['Window', ['devices', 'extensions']],
+  ['Window', ['devices', 'organizer', 'extensions']],
   ['Help', ['shortcuts']],
 ];
 

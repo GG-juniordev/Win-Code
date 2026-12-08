@@ -113,6 +113,13 @@ export async function runApp() {
   if (destination.kind === 'device') await previewOnDevice(destination.id);
 }
 
+/** Keeps a release build in the Organizer. */
+export async function archive() {
+  const r = await job(`Archiving ${name()}…`, () => api.invoke('build:archive'));
+  if (r?.status === 'succeeded') set({ activity: 'Archive Succeeded', dialog: 'organizer' });
+  else { set({ activity: r?.status === 'cancelled' ? 'Build Cancelled' : 'Archive Failed' }); failed(r); }
+}
+
 /** Records where time goes: in the compiled program, or in the preview engine for SwiftUI apps. */
 export async function toggleProfile() {
   const { project, recording, running } = get();
@@ -254,6 +261,7 @@ export function setupEvents() {
     if (event === 'continued') set({ paused: null, activity: `Running ${name()} on My PC` });
   });
   api.on('profile:result', (r) => { if ('error' in r) { set({ recording: false }); toast(r.error, true); } else showProfile(r); });
+  api.on('crash:saved', (c) => { set((s) => ({ crashes: s.crashes + 1 })); log(`${c.app} crashed: ${c.reason}. The report is in Window › Organizer.\n`, 'error'); });
   api.on('test:coverage', (files) => set((s) => ({ coverage: files.length ? files : s.coverage })));
   api.on('test:update', (t) => set((s) => ({ tests: s.tests?.map((x) => (x.id === t.id ? t : x)) ?? null })));
   api.on('devices:changed', (devices) => set((s) => ({ devices, ...(s.destination.kind === 'device' && !devices.some((d) => d.id === s.destination.id) ? { destination: s.project?.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC } : {}) })));

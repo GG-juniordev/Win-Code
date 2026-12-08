@@ -308,6 +308,17 @@ textarea.field { height: auto; padding: 5px 7px; resize: none; line-height: 1.4;
 .spoken dl { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 1px 8px; }
 .spoken dt { color: var(--text-secondary); text-align: right; }
 
+/* Organizer */
+.row.tall { height: 42px; gap: 9px; padding-left: 10px; line-height: 1.35; }
+.sizes, .frames { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.sizes td { height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sizes td:first-child { width: 130px; }
+.sizes td:last-child { width: 76px; text-align: right; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.sizes i { display: block; height: 10px; min-width: 2px; border-radius: 3px; background: var(--accent); }
+.frames td { height: 21px; vertical-align: top; padding: 2px 6px; overflow-wrap: anywhere; }
+.frames td:first-child { width: 34px; text-align: right; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.frames td:last-child { width: 170px; }
+
 /* Time Profiler */
 .calls { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .calls th { position: sticky; top: 0; z-index: 1; height: 24px; padding: 0 8px; text-align: left; font-weight: 500; color: var(--text-secondary); background: var(--editor); box-shadow: inset 0 -1px var(--divider-inner); }
