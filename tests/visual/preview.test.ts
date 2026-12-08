@@ -354,16 +354,19 @@ struct A: View { @State var pick = 2; var body: some View { TabView {
     const tab = (name: string) => page.getByRole('tab', { name });
     const chosen = () => page.locator('[role=tab][aria-selected=true]').textContent();
     await tab('One').waitFor();
-    // Pressing and sliding chooses every tab on the way, even past the end of the bar.
+    // Sliding moves the lens over every tab, even past the end of the bar, but the page waits for the release.
     const [from, to] = [(await tab('One').boundingBox())!, (await tab('Three').boundingBox())!];
     const y = from.y + from.height / 2;
     const seen = new Set<string | null>();
+    const over = new Set<string | null>();
     await page.mouse.move(from.x + 40, y);
     await page.mouse.down();
-    for (let x = from.x + 40; x < to.x + 160; x += 12) { await page.mouse.move(x, y); await page.waitForTimeout(16); seen.add(await chosen()); }
+    for (let x = from.x + 52; x < to.x + 160; x += 12) { await page.mouse.move(x, y); await page.waitForTimeout(16); seen.add(await chosen()); over.add(await page.locator('[data-over]').textContent().catch(() => null)); }
     expect(await page.locator('.lg-tabbar[data-dragging]').count()).toBe(1);
     await page.mouse.up();
-    expect([...seen]).toEqual(['One', 'Two', 'Three']);
+    expect([[...seen], [...over]]).toEqual([['One'], ['One', 'Two', 'Three']]);
+    await expect.poll(chosen).toBe('Three');
+    expect(await page.locator('[data-over]').count()).toBe(0);
     await expect.poll(async () => Math.round(Math.abs((await page.locator('.lg-pill').boundingBox())!.x - (await tab('Three').boundingBox())!.x))).toBeLessThan(3);
     expect(await page.locator('.lg-tabbar[data-dragging]').count()).toBe(0);
     // Short words keep their width beside long text.

@@ -70,7 +70,22 @@ export async function addGrammar(language: string, scope: string, grammar: any, 
   for (const d of docs.values()) if (d.model.getLanguageId() === 'plaintext' && LANGUAGES[d.path.split('.').at(-1)!.toLowerCase()] === language) monaco.editor.setModelLanguage(d.model, language);
 }
 
+/**
+ * Monaco measures characters once, when the first editor opens. If a web font arrives later, the caret drifts further
+ * from the text with every column, so measure again whenever fonts finish loading.
+ */
+function keepFontsMeasured() {
+  const again = () => monaco.editor.remeasureFonts();
+  const family = getComputedStyle(document.documentElement).getPropertyValue('--code-font');
+  // Asking for both weights starts the download now, instead of when the first line of code is drawn.
+  void Promise.allSettled([document.fonts.load(`12px ${family}`), document.fonts.load(`bold 12px ${family}`)]).then(again);
+  void document.fonts.ready.then(again);
+  document.fonts.addEventListener('loadingdone', again);
+  setTimeout(again, 250);
+}
+
 export function setupEditor() {
+  keepFontsMeasured();
   monaco.languages.register({ id: 'swift', extensions: ['.swift'] });
   monaco.languages.setLanguageConfiguration('swift', {
     comments: { lineComment: '//', blockComment: ['/*', '*/'] },

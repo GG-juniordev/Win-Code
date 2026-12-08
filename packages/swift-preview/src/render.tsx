@@ -1006,7 +1006,7 @@ export class Renderer {
       <div style={{ ...st, position: 'relative', minHeight: 0, marginTop: -top, marginBottom: -bottom }}>
         <div style={{ ...cellGrid, position: 'absolute', inset: 0, paddingTop: safe.top, paddingBottom: safe.bottom }}>{b.el(place(b, 'center', 'center'), items[at]?.it.path)}</div>
         <nav className="lg-tabs" role="tablist" data-split={extra.length > 0 || undefined} style={{ bottom: lift }}>
-          <GlassTabBar className={this.lg(ctx, ' lg-interactive lg-tabbar')} at={chosen} onPick={(i) => pick(main[i])} surface={<Surface />} lens={<Surface clear thin />} tabs={main.map((i) => button(i, false))} />
+          <GlassTabBar className={this.lg(ctx, ' lg-interactive lg-tabbar')} tint={ctx.tint} ink={systemColor('primary', ctx.dark)} at={chosen} onPick={(i) => pick(main[i])} surface={<Surface />} lens={<Surface clear thin />} tabs={main.map((i) => button(i, false))} />
           {extra.map((i) => { const t = button(i, true); return <div key={t.key} className={this.lg(ctx, ' lg-interactive lg-tabbar')}><button type="button" role="tab" aria-selected={i === at} aria-label="Search" className="lg-tabsearch" style={{ color: t.color }} {...tapped(() => pick(i))}>{t.content}</button><Surface shape={new Implicit('circle')} /></div>; })}
         </nav>
       </div>

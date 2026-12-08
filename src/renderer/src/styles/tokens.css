@@ -41,7 +41,8 @@
   --line-highlight: #23252b;
 
   --ui-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'Inter', 'Segoe UI Variable', sans-serif;
-  --code-font: 'SF Mono', 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Code', monospace;
+  /* Fonts Windows has come first, so the editor measures the font it draws. JetBrains Mono Variable ships with WinCode. */
+  --code-font: 'Cascadia Code', 'JetBrains Mono', 'JetBrains Mono Variable', 'Consolas', 'Courier New', monospace;
   /* Windows draws light text on dark thicker than dark on light, so each mode gets its own weight. */
   --ui-weight: 360;
   --toolbar-height: 38px;

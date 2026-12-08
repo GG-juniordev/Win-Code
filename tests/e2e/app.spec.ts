@@ -98,6 +98,22 @@ test('shows live compiler errors as pills', async () => {
   await expect(page.locator('.pill.error')).toHaveCount(0);
 });
 
+test('puts the caret where you click, also far along a line', async () => {
+  // Distance between a character and the caret after clicking its left edge, for the last character of long lines.
+  const ends = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.monaco-editor .view-line')].filter((l) => l.textContent!.length > 24).slice(0, 4).map((l) => {
+    const end = l.textContent!.length - 1;
+    const walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(), seen = 0; n; seen += n.textContent!.length, n = walk.nextNode()) if (seen + n.textContent!.length > end) { const r = document.createRange(); r.setStart(n, end - seen); r.setEnd(n, end - seen + 1); const b = r.getBoundingClientRect(); return { column: end + 1, x: b.left, y: b.top + b.height / 2 }; }
+    return null;
+  }));
+  expect(ends.length).toBeGreaterThan(0);
+  for (const e of ends) {
+    await page.mouse.click(e!.x, e!.y);
+    await expect(page.locator('.statusline')).toContainText(`Col: ${e!.column}`);
+    expect(Math.abs((await page.locator('.cursors-layer .cursor').first().evaluate((c) => c.getBoundingClientRect().left)) - e!.x)).toBeLessThan(1.5);
+  }
+});
+
 test('never loses unsaved work', async () => {
   const tab = page.getByRole('tab', { name: 'ContentView.swift' });
   const question = page.getByRole('alertdialog', { name: 'Save changes to ContentView.swift?' });

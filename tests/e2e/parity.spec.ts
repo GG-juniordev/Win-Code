@@ -99,9 +99,9 @@ test('inspects and audits accessibility', async () => {
   await page.getByRole('tab', { name: 'ContentView.swift' }).click();
   await expect(canvas().getByText('Hard to read')).toBeVisible();
   await page.getByRole('button', { name: 'Accessibility Inspector' }).click();
-  await tap(canvas().getByText('Hard to read'));
   const panel = page.getByRole('region', { name: 'Accessibility', exact: true });
-  await expect(panel).toContainText('Contrast');
+  // The preview needs a moment to hear that the inspector is on.
+  await expect(async () => { await tap(canvas().getByText('Welcome')); await tap(canvas().getByText('Hard to read')); await expect(panel).toContainText('Contrast', { timeout: 500 }); }).toPass();
   await panel.getByRole('button', { name: 'Audit Screen' }).click();
   await expect(page.getByLabel('Issues', { exact: true })).toContainText('guesses a name from “plus”');
   await expect(page.locator('.pill.warning').first()).toBeVisible();

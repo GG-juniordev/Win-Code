@@ -268,8 +268,8 @@ export function tapped(choose: () => void) {
 
 const SNAP = 'translate .5s cubic-bezier(.22, 1.25, .36, 1), scale .45s cubic-bezier(.22, 1.25, .36, 1), background .25s, box-shadow .25s';
 
-/** The iOS 26 tab bar. Press and slide: a glass lens follows the finger and chooses each tab it passes. */
-export function GlassTabBar({ className, at, onPick, surface, lens, tabs }: { className: string; at: number; onPick: (i: number) => void; surface: ReactNode; lens: ReactNode; tabs: { key: string; color: string; content: ReactNode }[] }) {
+/** The iOS 26 tab bar. Press and slide: a glass lens follows the finger, and the page changes when it is let go. */
+export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, tabs }: { className: string; tint: string; ink: string; at: number; onPick: (i: number) => void; surface: ReactNode; lens: ReactNode; tabs: { key: string; color: string; content: ReactNode }[] }) {
   const bar = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLElement>(null);
   const live = useRef({ at, onPick });
@@ -284,7 +284,7 @@ export function GlassTabBar({ className, at, onPick, surface, lens, tabs }: { cl
     p.style.transition = animate ? SNAP : 'none';
     p.style.translate = `${rest(live.current.at)}px 0`;
     p.style.scale = '1';
-    for (const b of buttons()) b.style.removeProperty('--near');
+    for (const b of buttons()) { b.style.removeProperty('--near'); b.removeAttribute('data-over'); }
   };
   const before = useRef(-1);
   useLayoutEffect(() => {
@@ -328,7 +328,7 @@ export function GlassTabBar({ className, at, onPick, surface, lens, tabs }: { cl
     requestAnimationFrame(() => { if (!drag.current) settle(true); });
   };
   return (
-    <div ref={bar} className={className}
+    <div ref={bar} className={className} style={{ '--tab-tint': tint, '--tab-ink': ink } as CSSProperties}
       onPointerDown={(e) => { if (e.button !== 0 || drag.current) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { id: e.pointerId, from: e.clientX, on: false, target: 0, x: rest(live.current.at), v: 0, last: live.current.at, time: performance.now(), frame: 0 }; }}
       onPointerMove={(e) => {
         const d = drag.current;
@@ -343,7 +343,7 @@ export function GlassTabBar({ className, at, onPick, surface, lens, tabs }: { cl
         }
         d.target = aim(e.clientX);
         const i = nearest(e.clientX);
-        if (i !== d.last) { d.last = i; live.current.onPick(i); }
+        if (i !== d.last || !bar.current!.querySelector('[data-over]')) { d.last = i; buttons().forEach((b, k) => b.toggleAttribute('data-over', k === i)); }
       }}
       onPointerUp={(e) => end(e, true)} onPointerCancel={(e) => end(e, false)}
     >
