@@ -15,6 +15,12 @@ extraResources:
   - from: resources/swiftui
     to: swiftui
 npmRebuild: false
+# Installed copies look for updates here. `pnpm release` uploads them.
+publish:
+  provider: github
+  owner: GG-juniordev
+  repo: Win-Code
+artifactName: ${productName}-Setup-${version}.${ext}
 win:
   icon: build/icon.png
   target:

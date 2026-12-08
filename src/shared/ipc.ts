@@ -1,6 +1,6 @@
 import type {
   Archive, BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, CrashReport, Device, DriverHealth, ExtensionDetail, ExtensionSummary, FileCoverage, FileNode, GitCommit, GitHunk, GitStatus,
-  InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, ProfileResult, Project, RecentProject, SearchHit, SearchOptions, Settings, SizeReport, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState,
+  InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, ProfileResult, Project, RecentProject, SearchHit, SearchOptions, Settings, SizeReport, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState, UpdateState,
 } from './types';
 import type { ServerToIde, IdeToServer } from './previewProtocol';
 
@@ -9,6 +9,10 @@ export interface Api {
   'window:minimize': () => void;
   'window:toggleMaximize': () => void;
   'window:close': () => void;
+  'update:get': () => UpdateState;
+  'update:check': () => UpdateState;
+  'update:download': () => void;
+  'update:install': () => void;
   'app:openExternal': (url: string) => void;
   'app:reveal': (path: string) => void;
 
@@ -141,6 +145,7 @@ export interface Events {
   'test:update': TestCase;
   'test:coverage': FileCoverage[];
   'crash:saved': CrashReport;
+  'update:state': UpdateState;
   'profile:result': ProfileResult | { error: string };
   'pty:data': { id: number; data: string };
   'pty:exit': { id: number };

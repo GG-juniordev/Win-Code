@@ -18,6 +18,7 @@ import { PreviewServer } from './services/previewServer';
 import { locate, Organizer } from './services/organizer';
 import { killTree, Toolchain } from './services/toolchain';
 import { Tools } from './services/tools';
+import { Updates } from './services/updates';
 import { createProject, isApp, Workspace } from './services/workspace';
 
 // The UI is served from its own origin so module workers, WASM and CSP behave as on the web.
@@ -49,6 +50,8 @@ const tools = new Tools(join(app.getPath('userData'), 'tools'), toolchain);
 const extensions = new Extensions(join(app.getPath('userData'), 'extensions'));
 /** Formatters and linters read configuration from the project, so they wait for trust like builds do. */
 const trusted = () => { if (!workspace.project?.trusted) throw new Error('Trust this project first'); return workspace.root; };
+
+const updates = new Updates((s) => emit('update:state', s), () => saved.settings.autoUpdate);
 
 let lsp: Framed | null = null;
 function stopLsp() { const c = lsp?.child; lsp = null; if (c) killTree(c.pid); }
@@ -85,6 +88,10 @@ const handlers: Handlers = {
   'window:minimize': () => window?.minimize(),
   'window:toggleMaximize': () => (window?.isMaximized() ? window.unmaximize() : window?.maximize()),
   'window:close': () => window?.close(),
+  'update:get': () => updates.get(),
+  'update:check': () => updates.check(),
+  'update:download': () => updates.download(),
+  'update:install': () => updates.install(),
   'app:openExternal': (url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); },
   'app:reveal': (path) => shell.showItemInFolder(workspace.inside(path)),
 
@@ -293,7 +300,8 @@ else {
     if (saved.previewToken !== preview.token) { saved.previewToken = preview.token; save(); }
     devices.start();
     createWindow();
+    updates.start();
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => { closeProject(); builder.dispose(); devices.stop(); preview.stop(); });
+  app.on('will-quit', () => { updates.stop(); closeProject(); builder.dispose(); devices.stop(); preview.stop(); });
 }

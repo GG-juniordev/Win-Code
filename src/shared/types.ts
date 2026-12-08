@@ -216,6 +216,17 @@ export interface ProcessStats {
   connections: { remote: string; state: string }[];
 }
 
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error';
+  current: string;
+  version?: string;
+  notes?: string;
+  date?: string;
+  size?: number;
+  percent?: number;
+  message?: string;
+}
+
 export interface Archive { id: string; name: string; kind: 'windows' | 'ios'; createdAt: number; path: string }
 export interface SizeReport { total: number; /** Compressed size, for builds that come as one file. */ download?: number; kinds: { name: string; size: number }[]; files: { name: string; size: number }[] }
 export interface CrashFrame { name: string; image: string; file?: string; line?: number }
@@ -272,6 +283,7 @@ export interface Settings {
   formatOnSave: boolean;
   lineNumbers: boolean;
   coverage: boolean;
+  autoUpdate: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -288,4 +300,5 @@ export const DEFAULT_SETTINGS: Settings = {
   formatOnSave: false,
   lineNumbers: true,
   coverage: false,
+  autoUpdate: true,
 };

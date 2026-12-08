@@ -13,7 +13,7 @@ pnpm build
 pnpm start
 ```
 
-`pnpm dist` creates the installer in `release/`. Rebuild the stubs after updating Swift, because compiled modules only work with the compiler version that made them.
+`pnpm dist` creates the installer in `release/`. To publish one, raise the version in `package.json`, commit, and run `pnpm release notes.md`. It uploads the installer with `latest.yml`, which installed copies read to update themselves. Updates are checked against its SHA-512, but nothing is code-signed, so they are only as safe as the GitHub account that publishes them. Rebuild the stubs after updating Swift, because compiled modules only work with the compiler version that made them.
 
 ## What runs where
 

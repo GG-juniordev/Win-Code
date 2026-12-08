@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { UpdateButton } from './Updates';
 import { XcodeTooltip } from './Tooltip';
 import type { PreviewServerInfo } from '@shared/types';
 import { ChevronDown, CircleCheck, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, TabletSmartphone, X } from 'lucide-react';
@@ -184,6 +185,7 @@ export function Toolbar() {
           <Tool icon={PanelRight} label="Hide or Show the Inspectors" shortcut="Ctrl+Alt+0" on={insp} onClick={run('inspector')} />
         </>
       )}
+      <UpdateButton />
       <div className="window-buttons">
         <button type="button" aria-label="Minimize" onClick={() => void api.invoke('window:minimize')}><Minus size={14} strokeWidth={1.2} /></button>
         <button type="button" aria-label={maximized ? 'Restore' : 'Maximize'} onClick={() => void api.invoke('window:toggleMaximize')}>{maximized ? <Maximize2 size={12} strokeWidth={1.3} /> : <Square size={11} strokeWidth={1.4} />}</button>

@@ -33,6 +33,7 @@ export const commands: Record<string, Command> = {
   redo: { title: 'Redo', run: () => trigger('redo'), enabled: editing },
   format: { title: 'Format Document', key: 'Shift+Alt+F', alias: 'Ctrl+Shift+I', run: () => void formatActive(), enabled: editing },
   formatOnSave: { title: 'Format on Save', run: () => void updateSettings({ formatOnSave: !get().settings.formatOnSave }), checked: () => get().settings.formatOnSave },
+  update: { title: 'Check for Updates…', run: () => { set({ dialog: 'update' }); void api.invoke('update:check'); } },
   organizer: { title: 'Organizer', key: 'Ctrl+Alt+Shift+O', run: () => set({ dialog: 'organizer' }) },
   archive: { title: 'Archive', run: () => void archive(), enabled: () => open() && !get().busy },
   extensions: { title: 'Extensions…', key: 'Ctrl+Shift+X', run: () => set({ dialog: 'extensions' }) },
@@ -104,7 +105,7 @@ export const MENUS: [string, (string | null | [string, string[]])[]][] = [
   ['Debug', ['continue', 'stepOver', 'stepInto', 'stepOut', null, 'breakpoint', 'breakpoints', 'clearConsole']],
   ['Source Control', ['commit', 'pull', 'push']],
   ['Window', ['devices', 'organizer', 'extensions']],
-  ['Help', ['shortcuts']],
+  ['Help', ['shortcuts', 'update']],
 ];
 
 const item = (id: string | null): MenuItem => {

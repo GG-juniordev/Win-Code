@@ -12,6 +12,7 @@ import { isDark } from './editor';
 import { palette, THEMES } from './themes';
 import { ExtensionsWindow } from './Extensions';
 import { OrganizerWindow } from './Organizer';
+import { UpdateWindow } from './Updates';
 import { newStore } from './StoreKitEditor';
 import { Check, Empty, FileIcon, Icon, Logo, Modal, ProjectIcon, Row, Section, Segmented } from './ui';
 
@@ -28,6 +29,7 @@ export function Dialogs() {
     case 'trust': return <Trust />;
     case 'shortcuts': return <Shortcuts />;
     case 'cloud': return <CloudBuilds />;
+    case 'update': return <UpdateWindow />;
     case 'organizer': return <OrganizerWindow />;
     case 'extensions': return <ExtensionsWindow />;
     case 'scheme': return <Scheme />;
@@ -176,7 +178,7 @@ function SettingsDialog() {
   useEffect(() => { void api.invoke('toolchain:info').then(setTools); }, []);
   const toggle = (k: 'minimap' | 'wordWrap' | 'formatOnSave' | 'lineNumbers', label: string) => <Check checked={s[k]} onChange={(v) => void updateSettings({ [k]: v })}>{label}</Check>;
   return (
-    <Modal title="Settings" width={540} height={430} footer={<button type="button" className="button" onClick={() => set({ dialog: 'extensions' })}>Extensions…</button>}>
+    <Modal title="Settings" width={540} height={430} footer={<><button type="button" className="button" onClick={commands.update.run}>Check for Updates…</button><button type="button" className="button" onClick={() => set({ dialog: 'extensions' })}>Extensions…</button></>}>
       <div className="grid place-items-center p-3"><Segmented value={tab} onChange={setTab} options={[['themes', 'Themes'], ['editing', 'Text Editing'], ['tools', 'Locations']]} /></div>
       {tab === 'themes' && <><Section title="Appearance"><Segmented value={s.appearance} onChange={(appearance) => void updateSettings({ appearance })} options={[['dark', 'Dark'], ['light', 'Light'], ['system', 'Match System']]} /></Section><Section title="Editor Theme"><div className="grid grid-cols-4 gap-3">{THEMES.map(({ id, name }) => <button key={id} type="button" className="theme" aria-pressed={s.theme === id} onClick={() => void updateSettings({ theme: id })}><ThemeSample id={id} /><span>{name}</span></button>)}</div></Section><Section title="Font Size"><select className="field w-24" aria-label="Font size" value={s.fontSize} onChange={(e) => void updateSettings({ fontSize: Number(e.target.value) })}>{[10, 11, 12, 13, 14, 16, 18, 20, 24].map((n) => <option key={n} value={n}>{n} pt</option>)}</select></Section></>}
       {tab === 'editing' && <><Section title="Display">{toggle('lineNumbers', 'Line numbers')}{toggle('minimap', 'Minimap')}{toggle('wordWrap', 'Wrap lines to editor width')}</Section><Section title="Editing">{toggle('formatOnSave', 'Format files when saving')}<Row name="Indent Width"><select className="field w-24" aria-label="Indent width" value={s.tabWidth} onChange={(e) => void updateSettings({ tabWidth: Number(e.target.value) })}>{[2, 4, 8].map((n) => <option key={n} value={n}>{n} spaces</option>)}</select></Row></Section></>}

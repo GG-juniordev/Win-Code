@@ -320,6 +320,9 @@ textarea.field { height: auto; padding: 5px 7px; resize: none; line-height: 1.4;
 .spoken dl { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 1px 8px; }
 .spoken dt { color: var(--text-secondary); text-align: right; }
 
+.update-button { display: flex; align-items: center; gap: 5px; height: 22px; margin: 0 4px; padding: 0 9px; border-radius: 11px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
+.update-button:hover { filter: brightness(1.1); }
+
 /* Organizer */
 .row.tall { height: 42px; gap: 9px; padding-left: 10px; line-height: 1.35; }
 .sizes, .frames { width: 100%; border-collapse: collapse; table-layout: fixed; }

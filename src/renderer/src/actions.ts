@@ -261,6 +261,8 @@ export function setupEvents() {
     if (event === 'continued') set({ paused: null, activity: `Running ${name()} on My PC` });
   });
   api.on('profile:result', (r) => { if ('error' in r) { set({ recording: false }); toast(r.error, true); } else showProfile(r); });
+  api.on('update:state', (update) => set({ update }));
+  void api.invoke('update:get').then((update) => set({ update }));
   api.on('crash:saved', (c) => { set((s) => ({ crashes: s.crashes + 1 })); log(`${c.app} crashed: ${c.reason}. The report is in Window › Organizer.\n`, 'error'); });
   api.on('test:coverage', (files) => set((s) => ({ coverage: files.length ? files : s.coverage })));
   api.on('test:update', (t) => set((s) => ({ tests: s.tests?.map((x) => (x.id === t.id ? t : x)) ?? null })));
