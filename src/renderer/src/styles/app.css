@@ -89,6 +89,7 @@ iframe { border: 0; display: block; }
 .filter { flex: 1; display: flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 5px; background: var(--field); border: 1px solid var(--divider-inner); color: var(--text-tertiary); min-width: 0; }
 .filter input { flex: 1; min-width: 0; background: none; border: 0; font-size: 11px; color: var(--text); }
 .filter:focus-within { border-color: var(--accent); }
+.filter input:focus-visible { outline: 0; }
 
 /* Rows */
 .row { display: flex; align-items: center; gap: 5px; height: var(--row-height); padding-right: 8px; margin: 0 5px; border-radius: 5px; font-size: 12px; white-space: nowrap; text-align: left; width: calc(100% - 10px); }
@@ -141,6 +142,7 @@ iframe { border: 0; display: block; }
 .editor-body { flex: 1 1 0; display: flex; min-height: 0; min-width: 0; }
 .monaco { flex: 1 1 0; min-width: 0; position: relative; }
 .monaco-editor .line-numbers { font-size: 11px !important; }
+.statusline button:hover { color: var(--text); }
 .statusline { display: flex; justify-content: flex-end; gap: 14px; height: 20px; align-items: center; padding: 0 10px; font-size: 11px; color: var(--text-tertiary); border-top: 1px solid var(--divider-inner); flex: none; }
 
 .breakpoint { color: #fff !important; isolation: isolate; }
@@ -283,6 +285,23 @@ textarea.field { height: auto; padding: 5px 7px; resize: none; line-height: 1.4;
 .dot.bad { background: var(--error); }
 .dot.warn { background: var(--warning); }
 .usb { padding: 0 5px; border-radius: 4px; background: var(--control); font-size: 10px; line-height: 15px; color: var(--text-secondary); }
+
+/* Extensions */
+.ext-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; color: #fff; flex: none; }
+.row.ext-item { height: 50px; gap: 10px; padding-left: 8px; line-height: 1.35; cursor: default; }
+.ext-item b { font-weight: 600; }
+.ext-item .label { white-space: nowrap; }
+.ext-head { display: flex; gap: 14px; padding: 18px 16px; border-bottom: 1px solid var(--divider-inner); line-height: 1.45; }
+.ext-head .ext-icon { width: 42px; height: 42px; border-radius: 10px; }
+.ext-head h2 { font-size: 17px; font-weight: 650; line-height: 1.2; }
+.theme-chip { display: grid; place-items: center; width: 30px; height: 20px; border-radius: 4px; font: 600 11px var(--code-font); box-shadow: 0 0 0 0.5px var(--popover-border); }
+.switch { position: relative; width: 26px; height: 15px; border-radius: 8px; background: var(--control-active); transition: background var(--ease); flex: none; }
+.switch i { position: absolute; left: 1.5px; top: 1.5px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); transition: translate var(--ease); }
+.switch[aria-checked='true'] { background: var(--accent); }
+.switch[aria-checked='true'] i { translate: 11px 0; }
+.symbol-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(7, 1fr); align-content: start; gap: 2px; padding: 2px 6px; }
+.symbol-grid button { display: grid; place-items: center; height: 40px; border-radius: 6px; }
+.symbol-grid button:hover { background: var(--accent); color: #fff; }
 
 /* Debug area */
 .debugbar { display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 6px; border-bottom: 1px solid var(--divider-inner); background: var(--toolbar); flex: none; }

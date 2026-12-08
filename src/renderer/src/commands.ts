@@ -1,12 +1,13 @@
 // Every menu command and its keyboard shortcut. Ctrl stands in for Xcode's Command key.
 import { build, clean, closeProject, debugStep, refreshGit, runApp, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, updateSettings } from './actions';
 import { docFor, saveAll, saveDoc, trigger } from './editor';
+import { formatActive } from './formatting';
 import { closeTab, go, openTab, splitEditor } from './navigate';
 import { restartPreview } from './preview';
 import { activeTab, api, attempt, get, isFile, NAVIGATORS, set, toast } from './store';
 import type { MenuItem } from './ui';
 
-export interface Command { title: string; key?: string; run: () => void; enabled?: () => boolean; checked?: () => boolean }
+export interface Command { title: string; key?: string; /** Second shortcut, not shown in menus. */ alias?: string; run: () => void; enabled?: () => boolean; checked?: () => boolean }
 
 const open = () => Boolean(get().project);
 const editing = () => isFile(activeTab(get()));
@@ -30,7 +31,9 @@ export const commands: Record<string, Command> = {
 
   undo: { title: 'Undo', run: () => trigger('undo'), enabled: editing },
   redo: { title: 'Redo', run: () => trigger('redo'), enabled: editing },
-  format: { title: 'Format File with swift-format', key: 'Ctrl+Shift+I', run: () => trigger('editor.action.formatDocument'), enabled: editing },
+  format: { title: 'Format Document', key: 'Shift+Alt+F', alias: 'Ctrl+Shift+I', run: () => void formatActive(), enabled: editing },
+  formatOnSave: { title: 'Format on Save', run: () => void updateSettings({ formatOnSave: !get().settings.formatOnSave }), checked: () => get().settings.formatOnSave },
+  extensions: { title: 'Extensions…', key: 'Ctrl+Shift+X', run: () => set({ dialog: 'extensions' }) },
   comment: { title: 'Comment Selection', key: 'Ctrl+/', run: () => trigger('editor.action.commentLine'), enabled: editing },
   moveUp: { title: 'Move Line Up', key: 'Ctrl+Alt+[', run: () => trigger('editor.action.moveLinesUpAction'), enabled: editing },
   moveDown: { title: 'Move Line Down', key: 'Ctrl+Alt+]', run: () => trigger('editor.action.moveLinesDownAction'), enabled: editing },
@@ -88,14 +91,14 @@ export const commands: Record<string, Command> = {
 
 export const MENUS: [string, (string | null | [string, string[]])[]][] = [
   ['File', ['newProject', 'newFile', 'openProject', 'quickOpen', null, 'save', 'saveAll', 'closeTab', 'closeProject', null, 'settings', 'quit']],
-  ['Edit', ['undo', 'redo', null, 'format', 'comment', 'moveUp', 'moveDown', null, 'rename', 'actions']],
+  ['Edit', ['undo', 'redo', null, 'format', 'formatOnSave', 'comment', 'moveUp', 'moveDown', null, 'rename', 'actions']],
   ['View', ['library', null, ['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
   ['Find', ['findProject', 'find', 'replace']],
   ['Navigate', ['back', 'forward', null, 'definition', 'references', 'line', 'bookmark']],
   ['Product', ['run', 'test', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'refreshCanvas']],
   ['Debug', ['continue', 'stepOver', 'stepInto', 'stepOut', null, 'breakpoint', 'breakpoints', 'clearConsole']],
   ['Source Control', ['commit', 'pull', 'push']],
-  ['Window', ['devices']],
+  ['Window', ['devices', 'extensions']],
   ['Help', ['shortcuts']],
 ];
 
@@ -111,7 +114,7 @@ const keyOf = (e: KeyboardEvent) => {
   return `${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${k}`;
 };
 const normal = (key: string) => { const p = key.split('+'); const k = key.endsWith('++') ? '+' : p.at(-1)!; return `${p.includes('Ctrl') ? 'Ctrl+' : ''}${p.includes('Alt') ? 'Alt+' : ''}${p.includes('Shift') ? 'Shift+' : ''}${k}`; };
-const byKey = new Map(Object.values(commands).filter((c) => c.key).map((c) => [normal(c.key!), c]));
+const byKey = new Map(Object.values(commands).flatMap((c) => [c.key, c.alias].filter((k) => k !== undefined).map((k) => [normal(k), c] as const)));
 
 export function setupKeys() {
   addEventListener('keydown', (e) => {

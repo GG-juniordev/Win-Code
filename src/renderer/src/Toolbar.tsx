@@ -127,8 +127,9 @@ function Activity() {
   const build = useStore((s) => s.buildIssues);
   const lsp = useStore((s) => s.lspIssues);
   const preview = useStore((s) => s.previewIssues);
+  const lint = useStore((s) => s.lintIssues);
   const toast = useStore((s) => s.toast);
-  const { errors, warnings } = issueCounts({ buildIssues: build, lspIssues: lsp, previewIssues: preview });
+  const { errors, warnings } = issueCounts({ buildIssues: build, lspIssues: lsp, previewIssues: preview, lintIssues: lint });
   const show = () => set({ navigator: 'issues', navigatorOpen: true });
   return (
     <div className="capsule activity" role="status" aria-label="Activity">

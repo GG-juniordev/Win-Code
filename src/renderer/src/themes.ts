@@ -1,7 +1,7 @@
 // Xcode editor themes.
 import type * as monaco from 'monaco-editor';
 
-interface Palette {
+export interface Palette {
   bg: string; fg: string; line: string; selection: string; gutter: string;
   keyword: string; string: string; comment: string; number: string; attribute: string;
   type: string; projectType: string; call: string; projectCall: string; declaration: string; preprocessor: string; url: string;
@@ -33,7 +33,6 @@ export const THEMES: Theme[] = [
   { id: 'civic', name: 'Civic', dark: civic, light: civic },
   { id: 'presentation', name: 'Presentation', dark: { ...defaultDark, size: 18 }, light: { ...defaultLight, size: 18 } },
 ];
-export const THEME_NAMES: [string, string][] = THEMES.map((t) => [t.id, t.name]);
 export const palette = (id: string, dark: boolean) => { const t = THEMES.find((x) => x.id === id) ?? THEMES[0]; return dark ? t.dark : t.light; };
 
 export function monacoTheme(p: Palette, dark: boolean): monaco.editor.IStandaloneThemeData {
@@ -52,7 +51,7 @@ export function monacoTheme(p: Palette, dark: boolean): monaco.editor.IStandalon
     colors: {
       'editor.background': `#${p.bg}`, 'editor.foreground': `#${p.fg}`, 'editor.lineHighlightBackground': `#${p.line}`, 'editor.lineHighlightBorder': '#00000000', 'editor.selectionBackground': `#${p.selection}`, 'editor.inactiveSelectionBackground': `#${p.selection}90`,
       'editorLineNumber.foreground': `#${p.gutter}`, 'editorLineNumber.activeForeground': `#${p.fg}`, 'editorCursor.foreground': dark ? '#FFFFFF' : '#000000', 'editorGutter.background': `#${p.bg}`, 'editorIndentGuide.background1': '#00000000',
-      'editorWidget.background': dark ? '#2C2C31' : '#F6F6F8', 'editorWidget.border': dark ? '#48484D' : '#D1D1D6', 'editorSuggestWidget.background': dark ? '#2C2C31' : '#F6F6F8', 'editorSuggestWidget.selectedBackground': '#0A84FF', 'editorSuggestWidget.selectedForeground': '#FFFFFF',
+      'editorWidget.background': dark ? '#2C2C31' : '#F6F6F8', 'editorWidget.border': dark ? '#48484D' : '#D1D1D6', 'editorSuggestWidget.background': dark ? '#2C2C31' : '#F6F6F8', 'editorSuggestWidget.selectedBackground': '#0A84FF', 'editorSuggestWidget.selectedForeground': '#FFFFFF', 'editorSuggestWidget.focusHighlightForeground': '#FFFFFF',
       'editorHoverWidget.background': dark ? '#2C2C31' : '#F6F6F8', 'minimap.background': `#${p.bg}`, 'scrollbar.shadow': '#00000000', 'scrollbarSlider.background': dark ? '#FFFFFF30' : '#00000030', 'scrollbarSlider.hoverBackground': dark ? '#FFFFFF50' : '#00000050',
       'editorOverviewRuler.border': '#00000000', 'editorError.foreground': '#FF453A', 'editorWarning.foreground': '#FFD60A', focusBorder: '#00000000',
       'input.background': dark ? '#1F1F24' : '#FFFFFF', 'list.hoverBackground': dark ? '#FFFFFF12' : '#0000000D',

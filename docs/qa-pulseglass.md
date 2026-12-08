@@ -34,7 +34,7 @@
 
 ## False compile errors
 
-`import Combine`, `@Previewable`, `LocalizedStringKey` titles and about 150 other common APIs were missing from the SwiftUI stubs. Combine is now its own module, re-exported by SwiftUI.
+`import Combine`, `@Previewable`, `LocalizedStringKey` titles and more than 100 other common APIs were missing from the SwiftUI stubs. Combine is now its own module, re-exported by SwiftUI.
 
 ## Passed without changes
 

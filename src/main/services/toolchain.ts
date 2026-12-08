@@ -59,6 +59,7 @@ export class Toolchain {
   spawn(name: string, args: string[], cwd?: string): ChildProcessWithoutNullStreams { return spawn(this.tool(name), args, { cwd, env: this.env, windowsHide: true }); }
   run(name: string, args: string[], cwd?: string, input?: string) { return run(this.tool(name), args, { cwd, env: this.env, input }); }
 
+  has(name: string) { return Boolean(this.bin && existsSync(join(this.bin, `${name}.exe`))); }
   get hasStubs() { return existsSync(join(this.stubs, 'SwiftUI.swiftmodule')); }
   /** Compiler flags that make `import SwiftUI` and `#Preview` type-check on Windows. */
   stubFlags(): string[] {

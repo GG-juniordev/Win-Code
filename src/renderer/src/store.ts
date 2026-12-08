@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import type { Bridge } from '@shared/ipc';
 import type { PreviewConfig } from '@shared/previewProtocol';
-import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type Project, type Settings, type TestCase } from '@shared/types';
+import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type Project, type Settings, type TestCase, type InstalledExtension } from '@shared/types';
 
 declare global { interface Window { wincode: Bridge } }
 export const api = window.wincode;
@@ -10,7 +10,7 @@ export const api = window.wincode;
 export const NAVIGATORS = ['project', 'source', 'bookmarks', 'find', 'issues', 'tests', 'debug', 'breakpoints', 'reports'] as const;
 export type Navigator = (typeof NAVIGATORS)[number];
 export type InspectorTab = 'file' | 'history' | 'help' | 'attributes';
-export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'scheme';
+export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'extensions' | 'scheme';
 
 export interface Group { tabs: string[]; active: string | null }
 export interface ConsoleLine { text: string; kind: 'stdout' | 'stderr' | 'debugger' | 'event' | 'error' | 'input'; origin?: string }
@@ -55,6 +55,8 @@ export interface State {
   buildIssues: Issue[];
   lspIssues: Record<string, Issue[]>;
   previewIssues: Issue[];
+  lintIssues: Record<string, Issue[]>;
+  extensions: InstalledExtension[];
   reports: BuildReport[];
   activity: string;
   busy: boolean;
@@ -92,7 +94,7 @@ export const useStore = create<State>(() => ({
   navigator: 'project', navigatorOpen: true, inspector: 'file', inspectorOpen: true, debugOpen: true, debugTab: 'console', canvasOpen: true,
   sizes: stored('sizes', { left: 250, right: 260, bottom: 190, canvas: 420 }), dialog: null,
   groups: [{ tabs: [], active: null }], activeGroup: 0, dirty: {}, cursor: null, selection: null, blame: false,
-  buildIssues: [], lspIssues: {}, previewIssues: [], reports: [], activity: 'Ready', busy: false,
+  buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, extensions: [], reports: [], activity: 'Ready', busy: false,
   tests: null, testError: '', breakpoints: [], breakpointsOn: true, bookmarks: [],
   running: null, paused: null, stats: [], console: [],
   destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false }, previews: [], previewError: '', unsupported: [], latency: null,
@@ -138,11 +140,11 @@ export function log(text: string, kind: ConsoleLine['kind'], origin?: string) {
 }
 
 // Selectors return stable primitives or stored references, so derived lists are computed by callers.
-export const allIssues = (s: Pick<State, 'buildIssues' | 'lspIssues' | 'previewIssues'>): Issue[] => {
+export const allIssues = (s: Pick<State, 'buildIssues' | 'lspIssues' | 'previewIssues' | 'lintIssues'>): Issue[] => {
   const live = Object.values(s.lspIssues).flat();
   const covered = new Set(Object.keys(s.lspIssues).map((f) => f.toLowerCase()));
   // The language server is fresher than the last build for files it has checked.
-  return [...live, ...s.buildIssues.filter((i) => i.severity !== 'note' && !(i.file && covered.has(i.file.toLowerCase()))), ...s.previewIssues];
+  return [...live, ...s.buildIssues.filter((i) => i.severity !== 'note' && !(i.file && covered.has(i.file.toLowerCase()))), ...s.previewIssues, ...Object.values(s.lintIssues).flat()];
 };
 
 export const activeTab = (s: State): string | null => s.groups[s.activeGroup]?.active ?? null;

@@ -2,7 +2,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { FileNode, Project, SearchHit, SearchOptions, Target, TemplateId } from '@shared/types';
+import type { FileNode, Project, SearchHit, SearchOptions, Target, TemplateId, PackageDependency } from '@shared/types';
 import { XcodeProject } from './pbxproj';
 import { templateFiles } from './templates';
 import type { Toolchain } from './toolchain';
@@ -218,6 +218,32 @@ export class Workspace {
     walk(await this.tree());
     return out;
   }
+
+  /** Packages the project uses: resolved versions first, then anything only declared. */
+  async dependencies(): Promise<PackageDependency[]> {
+    const p = this.project;
+    if (!p) return [];
+    const read = (f: string) => readFile(f, 'utf8').catch(() => '');
+    const resolved = await read(p.projectFile ? join(p.projectFile, 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved') : join(p.root, 'Package.resolved'));
+    const declared = await read(p.projectFile ? join(p.projectFile, 'project.pbxproj') : join(p.root, 'Package.swift'));
+    return parseDependencies(resolved, declared);
+  }
+}
+
+export function parseDependencies(resolved: string, declared: string): PackageDependency[] {
+  const out = new Map<string, PackageDependency>();
+  const key = (url: string) => url.replace(/\.git$/, '').split('/').at(-1)!.toLowerCase();
+  try {
+    const file = JSON.parse(resolved);
+    for (const pin of file.pins ?? file.object?.pins ?? []) {
+      const url = String(pin.location ?? pin.repositoryURL ?? '');
+      out.set(key(url), { name: pin.package ?? url.replace(/\.git$/, '').split('/').at(-1) ?? pin.identity, url, version: pin.state?.version ?? pin.state?.branch ?? pin.state?.revision?.slice(0, 7) });
+    }
+  } catch { /* Not resolved yet. */ }
+  const urls = [...declared.matchAll(/\.package\(\s*(?:name:\s*"[^"]*",\s*)?url:\s*"([^"]+)"(?:,\s*(?:from:\s*|exact:\s*|\.upToNext\w+\(from:\s*)"([^"]+)")?/g), ...declared.matchAll(/repositoryURL = "([^"]+)";[^}]*?(?:minimumVersion|version) = ([\d.]+);/g)];
+  for (const [, url, version] of urls) if (!out.has(key(url))) out.set(key(url), { name: url.replace(/\.git$/, '').split('/').at(-1)!, url, version });
+  for (const [, path] of declared.matchAll(/\.package\(\s*(?:name:\s*"[^"]*",\s*)?path:\s*"([^"]+)"/g)) out.set(path, { name: path.split('/').at(-1)!, version: 'local' });
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function searchPattern(o: SearchOptions): RegExp {

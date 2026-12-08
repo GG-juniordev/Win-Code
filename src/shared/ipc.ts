@@ -1,6 +1,6 @@
 import type {
-  BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, Device, DriverHealth, FileNode, GitCommit, GitStatus,
-  PreviewServerInfo, ProcessStats, Project, RecentProject, SearchHit, SearchOptions, Settings, TemplateId, TestCase, ToolchainInfo,
+  BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, Device, DriverHealth, ExtensionDetail, ExtensionSummary, FileNode, GitCommit, GitStatus,
+  InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, Project, RecentProject, SearchHit, SearchOptions, Settings, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState,
 } from './types';
 import type { ServerToIde, IdeToServer } from './previewProtocol';
 
@@ -27,6 +27,20 @@ export interface Api {
   'project:settings': () => Record<string, Record<string, string>>;
   'project:setSetting': (configuration: string, key: string, value: string | null) => void;
 
+  'project:dependencies': () => PackageDependency[];
+
+  'tools:list': () => ToolState[];
+  'tools:install': (id: ToolId) => ToolState[];
+  'tools:remove': (id: ToolId) => ToolState[];
+  /** Null when the formatter or linter is not installed. */
+  'tools:format': (text: string, path: string, formatter: SwiftFormatter) => string | null;
+  'tools:lint': (text: string, path: string) => Issue[] | null;
+  'extensions:installed': () => InstalledExtension[];
+  'extensions:search': (query: string, category: string) => ExtensionSummary[];
+  'extensions:detail': (id: string) => ExtensionDetail;
+  'extensions:install': (id: string) => InstalledExtension[];
+  'extensions:remove': (id: string) => InstalledExtension[];
+
   'fs:tree': () => FileNode;
   'fs:read': (path: string) => string;
   'fs:readDataUrl': (path: string) => string;
@@ -41,6 +55,7 @@ export interface Api {
   'search:replace': (options: SearchOptions, replacement: string, files: string[]) => number;
 
   'lsp:start': () => boolean;
+  'lsp:stop': () => void;
   'lsp:send': (message: unknown) => void;
 
   'build:build': () => BuildReport;

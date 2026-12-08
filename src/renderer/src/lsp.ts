@@ -1,6 +1,6 @@
 // Language server client: connects sourcekit-lsp to Monaco.
 import type * as lsp from 'vscode-languageserver-protocol';
-import { docFor, ensureDoc, listeners, monaco, openDocs, pathOf, setFormatter } from './editor';
+import { docFor, ensureDoc, listeners, monaco, openDocs, pathOf } from './editor';
 import { openFile } from './navigate';
 import { api, get, set } from './store';
 
@@ -45,6 +45,7 @@ function didOpen(path: string, model: Model) {
 }
 
 export async function startLanguageServer() {
+  if (get().settings.disabled.includes('swiftlang.swift-vscode')) { await api.invoke('lsp:stop'); set({ lspReady: false, lspIssues: {} }); return; }
   ready = false;
   pending.forEach((p) => p.reject(new Error('Language server restarted')));
   pending.clear();
@@ -190,9 +191,7 @@ export function setupLanguageServer() {
   });
   const edits = (list: lsp.TextEdit[] | null) => (list ?? []).map((e) => ({ range: range(e.range), text: e.newText }));
   const options = () => ({ options: { tabSize: get().settings.tabWidth, insertSpaces: true } });
-  L.registerDocumentFormattingEditProvider('swift', { async provideDocumentFormattingEdits(model, _o, token) { return edits(await ask('textDocument/formatting', model, options(), token)); } });
   L.registerDocumentRangeFormattingEditProvider('swift', { async provideDocumentRangeFormattingEdits(model, r, _o, token) { return edits(await ask('textDocument/rangeFormatting', model, { range: toRange(r), ...options() }, token)); } });
-  setFormatter(async (model) => { model.pushEditOperations([], edits(await ask('textDocument/formatting', model, options())), () => null); });
   monaco.editor.registerCommand('wincode.codeAction', async (_, action: lsp.CodeAction) => {
     if (action.edit) await applyEdit(action.edit);
     if (action.command) await request('workspace/executeCommand', { command: action.command.command, arguments: action.command.arguments }).catch(() => {});

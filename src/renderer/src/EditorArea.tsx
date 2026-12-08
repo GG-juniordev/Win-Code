@@ -2,7 +2,8 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Columns2, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { FileNode, Issue } from '@shared/types';
-import { toggleBreakpoint } from './actions';
+import { toggleBreakpoint, updateSettings } from './actions';
+import { formatterFor } from './formatting';
 import { active, docFor, editorOptions, ensureDoc, monaco, insertSnippet, LIBRARY_MIME } from './editor';
 import { symbols, type SymbolNode } from './lsp';
 import { closeTab, go, openFile, openTab, reveal, splitEditor } from './navigate';
@@ -120,6 +121,7 @@ function CodeEditor({ path }: { path: string }) {
   const lsp = useStore((s) => s.lspIssues);
   const build = useStore((s) => s.buildIssues);
   const preview = useStore((s) => s.previewIssues);
+  const lint = useStore((s) => s.lintIssues);
   const cursor = useStore((s) => s.cursor);
   const blame = useStore((s) => s.blame);
   const git = useStore((s) => s.git);
@@ -176,7 +178,7 @@ function CodeEditor({ path }: { path: string }) {
 
   useEffect(() => { ref.current?.updateOptions(editorOptions()); minimap.current = null; fitMinimap(); }, [settings]);
 
-  const issues = allIssues({ lspIssues: lsp, buildIssues: build, previewIssues: preview }).filter((i) => i.file?.toLowerCase() === path.toLowerCase() && i.line);
+  const issues = allIssues({ lspIssues: lsp, buildIssues: build, previewIssues: preview, lintIssues: lint }).filter((i) => i.file?.toLowerCase() === path.toLowerCase() && i.line);
   const current = paused?.frames[paused.frame];
 
   useEffect(() => {
@@ -189,7 +191,7 @@ function CodeEditor({ path }: { path: string }) {
       ...[...new Set(issues.map((i) => i.line!))].map((n) => ({ range: line(n), options: { isWholeLine: true, className: errors.has(n) ? 'error-line' : 'warning-line' } })),
       ...(current?.file?.toLowerCase() === path.toLowerCase() ? [{ range: line(current.line), options: { isWholeLine: true, className: 'paused-line' } }] : []),
     ]);
-  }, [ready, path, breakpoints, on, bookmarks, lsp, build, preview, paused]);
+  }, [ready, path, breakpoints, on, bookmarks, lsp, build, preview, lint, paused]);
 
   // Blue change bars against the last commit, and optional per-line authors.
   useEffect(() => {
@@ -212,12 +214,15 @@ function CodeEditor({ path }: { path: string }) {
   }, [ready, path, git, blame]);
 
   const editor = ref.current;
+  const formatter = formatterFor(path);
   const pills: Pill[] = [];
+  const lens = !settings.disabled.includes('usernamehw.errorlens');
+  const visible = issues.filter((i) => lens && (settings.inlineIssues === 'all' || (settings.inlineIssues === 'errors' ? i.severity === 'error' : i.line === (cursor?.file === path ? cursor.line : 0))));
   if (editor && ready === path && layout >= 0) {
     const info = editor.getLayoutInfo();
     const right = info.width - info.contentLeft - info.contentWidth + 14;
-    for (const n of new Set(issues.map((i) => i.line!))) {
-      const here = issues.filter((i) => i.line === n);
+    for (const n of new Set(visible.map((i) => i.line!))) {
+      const here = visible.filter((i) => i.line === n);
       const at = editor.getScrolledVisiblePosition({ lineNumber: n, column: 1 });
       if (at && at.top > -at.height && at.top < info.height) {
         // Use the space after the code. Without enough, show just the icon until it is hovered.
@@ -250,7 +255,7 @@ function CodeEditor({ path }: { path: string }) {
           {pills.map((p) => <button key={p.issue.line} type="button" className={`pill ${p.issue.severity}${p.compact ? ' compact' : ''}`} style={{ top: p.top, right: p.right, maxWidth: Math.min(420, p.width) }} aria-label={`${p.issue.severity}: ${p.issue.message}`} onClick={(e) => setDetail({ rect: e.currentTarget.getBoundingClientRect(), issues: issues.filter((i) => i.line === p.issue.line) })}><IssueIcon severity={p.issue.severity} size={11} /><span>{p.issue.message}</span>{p.more > 0 && <b>+{p.more}</b>}</button>)}
         </div>
       </div>
-      <div className="statusline">{cursor?.file === path && <span>Line: {cursor.line}  Col: {cursor.column}</span>}</div>
+      <div className="statusline">{formatter && <button type="button" aria-pressed={settings.formatOnSave} title={settings.formatOnSave ? 'Files are formatted when saved' : 'Files are not formatted when saved'} onClick={() => void updateSettings({ formatOnSave: !settings.formatOnSave })}>{formatter}: Format on Save {settings.formatOnSave ? 'On' : 'Off'}</button>}<span className="flex-1" />{cursor?.file === path && <span>Line: {cursor.line}  Col: {cursor.column}</span>}</div>
       {detail && createPortal(<Popover anchor={detail.rect} align="end" onClose={() => setDetail(null)}>
         <div className="grid gap-2 p-2" style={{ maxWidth: 420, userSelect: 'text' }}>{detail.issues.map((i, n) => <div key={n} className="flex gap-2"><IssueIcon severity={i.severity} size={14} /><span style={{ overflowWrap: 'anywhere' }}>{i.message}</span></div>)}
           <div className="flex justify-end gap-2"><button type="button" className="button" onClick={() => void navigator.clipboard.writeText(detail.issues.map((i) => i.message).join('\n'))}>Copy</button><button type="button" className="button" onClick={() => { const i = detail.issues[0]; setDetail(null); editor?.setPosition({ lineNumber: i.line!, column: i.column ?? 1 }); editor?.focus(); editor?.trigger('pill', 'editor.action.quickFix', null); }}>Fix…</button></div></div>

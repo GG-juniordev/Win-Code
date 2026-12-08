@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Bookmark, Bug, CircleCheck, CircleX, Cpu, Diamond, FileClock, FolderClosed, GitBranch, GitCommitHorizontal, Layers, MemoryStick, Play, Plus, RefreshCw, Search, Tag, TestTubeDiagonal, TriangleAlert, Archive, Undo2 } from 'lucide-react';
-import type { FileNode, GitCommit, GitFile, Issue, SearchHit, SearchOptions } from '@shared/types';
+import type { FileNode, GitCommit, GitFile, Issue, PackageDependency, SearchHit, SearchOptions } from '@shared/types';
 import { loadTests, refreshGit, refreshTree, runTests, selectFrame, toggleBookmark, toggleBreakpoint, updateBreakpoint } from './actions';
 import { commands } from './commands';
 import { closeTab, openFile, openTab } from './navigate';
@@ -50,6 +50,8 @@ function ProjectNav() {
   const [editing, setEditing] = useState<string | null>(null);
   const [drop, setDrop] = useState<string | null>(null);
   const [, redraw] = useState(0);
+  const [packages, setPackages] = useState<PackageDependency[]>([]);
+  useEffect(() => { void api.invoke('project:dependencies').then(setPackages, () => {}); }, [tree]);
   const status = useMemo(() => new Map(git?.files.map((f) => [`${project.root}\\${f.path.replace(/\//g, '\\')}`.toLowerCase(), f])), [git, project.root]);
   if (!tree) return <Empty>Loading…</Empty>;
 
@@ -120,6 +122,7 @@ function ProjectNav() {
       <List label="Project files">
         {project.projectFile && !filter && <button type="button" className={`row ${selected === 'settings:' ? 'selected' : ''}`} style={{ paddingLeft: 6 }} onClick={() => openTab('settings:')}><span className="twisty" /><ProjectIcon /><span className="label font-medium">{project.name}</span></button>}
         {project.projectFile ? tree.children?.map((c) => row(c, 1)) : row(tree, 0)}
+        {!filter && packages.length > 0 && <><div className="heading">Package Dependencies</div>{packages.map((p) => <button key={p.name} type="button" className="row" style={{ paddingLeft: 12 }} title={p.url ?? p.name} onClick={() => { if (p.url?.startsWith('https://')) void api.invoke('app:openExternal', p.url.replace(/\.git$/, '')); }}><FileIcon name="Package.swift" /><span className="label">{p.name}</span><span className="meta">{p.version}</span></button>)}</>}
       </List>
       <Bar><button type="button" className="tool" aria-label="Add file" title="Add file" onClick={() => void create(selected && !selected.startsWith('settings') && selected.startsWith(project.root) && !selected.endsWith('.xcassets') ? dirName(selected) : project.root, false)}><Plus size={13} /></button><FilterField value={filter} onChange={setFilter} /></Bar>
     </>
@@ -229,9 +232,10 @@ function IssueNav() {
   const build = useStore((s) => s.buildIssues);
   const lsp = useStore((s) => s.lspIssues);
   const preview = useStore((s) => s.previewIssues);
+  const lint = useStore((s) => s.lintIssues);
   const [filter, setFilter] = useState('');
   const [onlyErrors, setOnly] = useState(false);
-  const list = allIssues({ buildIssues: build, lspIssues: lsp, previewIssues: preview }).filter((i) => i.message.toLowerCase().includes(filter.toLowerCase()) && (!onlyErrors || i.severity === 'error'));
+  const list = allIssues({ buildIssues: build, lspIssues: lsp, previewIssues: preview, lintIssues: lint }).filter((i) => i.message.toLowerCase().includes(filter.toLowerCase()) && (!onlyErrors || i.severity === 'error'));
   const groups = new Map<string, Issue[]>();
   for (const i of list) { const k = i.file ?? (i.source === 'preview' ? 'Preview' : 'Project'); groups.set(k, [...(groups.get(k) ?? []), i]); }
   return (

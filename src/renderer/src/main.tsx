@@ -7,11 +7,14 @@ import { Dialogs, Welcome } from './Dialogs';
 import { applySettings, settle, setupEditor, unsavedFiles } from './editor';
 import { EditorGroup } from './EditorArea';
 import { Inspectors } from './Inspectors';
+import { setupFormatting } from './formatting';
+import { setupExtensions } from './installed';
 import { registerSnippets } from './Library';
 import { setupLanguageServer } from './lsp';
 import { Navigators } from './Navigators';
 import { setupPreview } from './preview';
 import { api, get, set, useStore } from './store';
+import { setupSymbols } from './symbolTools';
 import { Toolbar } from './Toolbar';
 import { AskHost, ContextMenuHost, resize, Sash } from './ui';
 import './styles/app.css';
@@ -68,7 +71,9 @@ addEventListener('beforeunload', (e) => {
 
 setupEditor();
 setupLanguageServer();
+setupFormatting();
 registerSnippets();
+setupSymbols();
 setupPreview();
 setupEvents();
 setupKeys();
@@ -76,5 +81,6 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySetti
 void api.invoke('settings:get').then((settings) => {
   set({ settings });
   applySettings();
+  setupExtensions();
   createRoot(document.getElementById('root')!).render(<App />);
 });

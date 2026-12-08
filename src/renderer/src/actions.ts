@@ -19,7 +19,7 @@ export async function openProject(path: string) {
   let session: Partial<Session> = {};
   try { session = JSON.parse(localStorage.getItem(sessionKey(project.root)) ?? '{}'); } catch { /* Start fresh. */ }
   set({
-    project, tree: await api.invoke('fs:tree'), dialog: project.trusted ? null : 'trust', groups: [{ tabs: [], active: null }], activeGroup: 0, buildIssues: [], lspIssues: {}, previewIssues: [], reports: [], tests: null, testError: '', console: [],
+    project, tree: await api.invoke('fs:tree'), dialog: project.trusted ? null : 'trust', groups: [{ tabs: [], active: null }], activeGroup: 0, buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, reports: [], tests: null, testError: '', console: [],
     running: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: project.usesSwiftUI, destination: project.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC,
     preview: { ...get().preview, selected: 0, selectable: false, ios: savedIOS(project.root) },
   });

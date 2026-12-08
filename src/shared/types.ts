@@ -44,7 +44,7 @@ export interface Issue {
   file?: string;
   line?: number;
   column?: number;
-  source: 'build' | 'lsp' | 'preview';
+  source: 'build' | 'lsp' | 'preview' | 'lint';
 }
 
 export interface BuildReport {
@@ -201,7 +201,33 @@ export interface ProcessStats {
   threads: number;
 }
 
+export type ToolId = 'swiftlint' | 'swiftformat';
+export interface ToolState { id: ToolId; version: string; /** Where it is installed, if it is. */ path?: string }
+export type SwiftFormatter = 'swift-format' | 'swiftformat' | 'basic';
+export interface PrettierOptions { tabWidth: number; semi: boolean; singleQuote: boolean; trailingComma: 'all' | 'es5' | 'none'; printWidth: number }
+
+export interface ExtensionSummary { id: string; name: string; publisher: string; description: string; version: string; downloads: number }
+/** `provides` lists the parts WinCode can use; `hasCode` marks extensions whose code it does not run. */
+export interface ExtensionDetail extends ExtensionSummary { icon?: string; license?: string; homepage: string; provides: string[]; hasCode: boolean }
+export interface ExtensionTheme { id: string; label: string; dark: boolean; colors: Record<string, string>; tokenColors: { scope?: string | string[]; settings?: { foreground?: string } }[] }
+export interface InstalledExtension {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  themes: ExtensionTheme[];
+  snippets: { language: string; items: Record<string, { prefix?: string | string[]; body?: string | string[]; description?: string }> }[];
+  grammars: { language: string; scope: string; grammar: any; extensions: string[] }[];
+}
+
+export interface PackageDependency { name: string; url?: string; version?: string }
+
 export interface Settings {
+  /** Extensions that were switched off, built-in or installed. */
+  disabled: string[];
+  prettier: PrettierOptions;
+  swiftFormatter: SwiftFormatter;
+  inlineIssues: 'all' | 'line' | 'errors';
   appearance: 'dark' | 'light' | 'system';
   theme: string;
   fontSize: number;
@@ -213,6 +239,10 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  disabled: [],
+  prettier: { tabWidth: 2, semi: true, singleQuote: false, trailingComma: 'all', printWidth: 80 },
+  swiftFormatter: 'swift-format',
+  inlineIssues: 'all',
   appearance: 'dark',
   theme: 'default',
   fontSize: 12,

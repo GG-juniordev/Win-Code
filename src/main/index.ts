@@ -10,11 +10,13 @@ import { DEFAULT_SETTINGS, type RecentProject, type Settings } from '@shared/typ
 import { Builder } from './services/build';
 import { GitHubActions } from './services/cloud';
 import { Framed } from './services/dap';
+import { Extensions } from './services/extensions';
 import { DeviceManager } from './services/devices';
 import { Git } from './services/git';
 import { XcodeProject } from './services/pbxproj';
 import { PreviewServer } from './services/previewServer';
 import { killTree, Toolchain } from './services/toolchain';
+import { Tools } from './services/tools';
 import { createProject, isApp, Workspace } from './services/workspace';
 
 // The UI is served from its own origin so module workers, WASM and CSP behave as on the web.
@@ -39,6 +41,11 @@ const git = new Git(() => workspace.root);
 const cloud = new GitHubActions(() => { if (!workspace.project) throw new Error('No project is open'); return workspace.project; });
 const preview = new PreviewServer({ assets: join(__dirname, '../renderer'), port: 5179, token: saved.previewToken, onLog: (text, error = false) => emit('preview:log', { text, error }), onMessage: (m) => emit('preview:message', m), onInfo: (i) => emit('preview:info', i) });
 const devices = new DeviceManager(preview, join(app.getPath('userData'), 'tools'), (d) => emit('devices:changed', d), (text) => emit('devices:log', { text }));
+
+const tools = new Tools(join(app.getPath('userData'), 'tools'), toolchain);
+const extensions = new Extensions(join(app.getPath('userData'), 'extensions'));
+/** Formatters and linters read configuration from the project, so they wait for trust like builds do. */
+const trusted = () => { if (!workspace.project?.trusted) throw new Error('Trust this project first'); return workspace.root; };
 
 let lsp: Framed | null = null;
 function stopLsp() { const c = lsp?.child; lsp = null; if (c) killTree(c.pid); }
@@ -120,6 +127,19 @@ const handlers: Handlers = {
     await writeFile(file, new XcodeProject(await readFile(file, 'utf8'), p.root).withSetting(configuration, key, value));
   },
 
+  'project:dependencies': () => workspace.dependencies(),
+
+  'tools:list': () => tools.list(),
+  'tools:install': (id) => tools.install(id),
+  'tools:remove': (id) => tools.remove(id),
+  'tools:format': (text, path, formatter) => tools.format(text, workspace.inside(path), trusted(), formatter),
+  'tools:lint': (text, path) => tools.lint(text, workspace.inside(path), trusted()),
+  'extensions:installed': () => extensions.installed(),
+  'extensions:search': (query, category) => extensions.search(query, category),
+  'extensions:detail': (id) => extensions.detail(id),
+  'extensions:install': (id) => extensions.install(id),
+  'extensions:remove': (id) => extensions.remove(id),
+
   'fs:tree': () => workspace.tree(),
   'fs:read': (path) => workspace.read(path),
   'fs:readDataUrl': (path) => workspace.readDataUrl(path),
@@ -151,6 +171,7 @@ const handlers: Handlers = {
   'search:find': (o) => workspace.find(o),
   'search:replace': (o, r, files) => workspace.replace(o, r, files),
 
+  'lsp:stop': stopLsp,
   'lsp:start': startLsp,
   'lsp:send': (m) => lsp?.send(m as object),
 

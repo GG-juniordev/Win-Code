@@ -46,10 +46,28 @@ class LineState implements monaco.languages.IState {
   equals(o: monaco.languages.IState) { return o instanceof LineState && o.stack.equals(this.stack); }
 }
 
-async function loadGrammar(): Promise<IGrammar> {
-  await loadWASM(await (await fetch(onigUrl)).arrayBuffer());
-  const registry = new Registry({ onigLib: Promise.resolve({ createOnigScanner, createOnigString }), loadGrammar: async (scope) => (scope === 'source.swift' ? (swiftGrammar as any) : null) });
-  return (await registry.loadGrammar('source.swift'))!;
+const grammars = new Map<string, any>([['source.swift', swiftGrammar]]);
+let registry: Promise<Registry> | null = null;
+async function loadGrammar(scope: string): Promise<IGrammar | null> {
+  registry ??= fetch(onigUrl).then((r) => r.arrayBuffer()).then(loadWASM).then(() => new Registry({ onigLib: Promise.resolve({ createOnigScanner, createOnigString }), loadGrammar: async (s) => grammars.get(s) ?? null }));
+  return (await registry).loadGrammar(scope);
+}
+const tokens = (grammar: IGrammar): monaco.languages.TokensProvider => ({
+  getInitialState: () => new LineState(INITIAL),
+  tokenize: (line, state) => {
+    const r = grammar.tokenizeLine(line, (state as LineState).stack, 500);
+    return { tokens: r.tokens.map((t) => ({ startIndex: t.startIndex, scopes: tokenName(t.scopes) })), endState: new LineState(r.ruleStack) };
+  },
+});
+/** Colours a language with a TextMate grammar from an extension. Swift keeps its own. */
+export async function addGrammar(language: string, scope: string, grammar: any, extensions: string[]) {
+  if (language === 'swift' || grammars.has(scope)) return;
+  grammars.set(scope, grammar);
+  if (!monaco.languages.getLanguages().some((l) => l.id === language)) monaco.languages.register({ id: language, extensions });
+  for (const e of extensions) LANGUAGES[e.replace(/^\./, '').toLowerCase()] ??= language;
+  const g = await loadGrammar(scope).catch(() => null);
+  if (g) monaco.languages.setTokensProvider(language, tokens(g));
+  for (const d of docs.values()) if (d.model.getLanguageId() === 'plaintext' && LANGUAGES[d.path.split('.').at(-1)!.toLowerCase()] === language) monaco.editor.setModelLanguage(d.model, language);
 }
 
 export function setupEditor() {
@@ -62,13 +80,7 @@ export function setupEditor() {
     indentationRules: { increaseIndentPattern: /[{(\[][^})\]]*$|^\s*(case .*|default):$/, decreaseIndentPattern: /^\s*[})\]]/ },
     wordPattern: /[@#]?[\p{L}_$][\p{L}\p{N}_$]*/u,
   });
-  void loadGrammar().then((grammar) => monaco.languages.setTokensProvider('swift', {
-    getInitialState: () => new LineState(INITIAL),
-    tokenize: (line, state) => {
-      const r = grammar.tokenizeLine(line, (state as LineState).stack, 500);
-      return { tokens: r.tokens.map((t) => ({ startIndex: t.startIndex, scopes: tokenName(t.scopes) })), endState: new LineState(r.ruleStack) };
-    },
-  }));
+  void loadGrammar('source.swift').then((g) => { if (g) monaco.languages.setTokensProvider('swift', tokens(g)); });
   for (const t of THEMES) {
     monaco.editor.defineTheme(`${t.id}-dark`, monacoTheme(t.dark, true));
     monaco.editor.defineTheme(`${t.id}-light`, monacoTheme(t.light, false));
@@ -81,7 +93,9 @@ export function applySettings() {
   const s = get().settings;
   const dark = isDark();
   document.documentElement.dataset.appearance = dark ? 'dark' : 'light';
-  monaco.editor.setTheme(`${s.theme}-${dark ? 'dark' : 'light'}`);
+  // An extension's theme may have been removed.
+  const theme = THEMES.some((t) => t.id === s.theme) ? s.theme : 'default';
+  monaco.editor.setTheme(`${theme}-${dark ? 'dark' : 'light'}`);
   for (const m of monaco.editor.getModels()) m.updateOptions({ tabSize: s.tabWidth, insertSpaces: true });
 }
 
@@ -111,7 +125,7 @@ export const listeners = {
   saved: new Set<(path: string) => void>(),
 };
 
-const LANGUAGES: Record<string, string> = { swift: 'swift', json: 'json', md: 'markdown', yml: 'yaml', yaml: 'yaml', xml: 'xml', plist: 'xml', storyboard: 'xml', xib: 'xml', entitlements: 'xml', html: 'html', css: 'css', js: 'javascript', c: 'c', h: 'cpp', cpp: 'cpp', m: 'objective-c', sh: 'shell', ps1: 'powershell' };
+const LANGUAGES: Record<string, string> = { swift: 'swift', json: 'json', md: 'markdown', yml: 'yaml', yaml: 'yaml', xml: 'xml', plist: 'xml', storyboard: 'xml', xib: 'xml', entitlements: 'xml', html: 'html', css: 'css', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', scss: 'scss', less: 'less', htm: 'html', markdown: 'markdown', jsonc: 'json', storekit: 'json', xcstrings: 'json', c: 'c', h: 'cpp', cpp: 'cpp', m: 'objective-c', sh: 'shell', ps1: 'powershell' };
 
 export const pathOf = (model: monaco.editor.ITextModel): string | null => [...docs.values()].find((d) => d.model === model)?.path ?? null;
 export const docFor = (path: string) => docs.get(key(path));
@@ -146,7 +160,7 @@ function markDirty(d: Doc) {
 export async function saveDoc(path: string) {
   const d = docFor(path);
   if (!d || !get().dirty[d.path]) return;
-  if (get().settings.formatOnSave && d.model.getLanguageId() === 'swift') await format(d.model).catch(() => {});
+  if (get().settings.formatOnSave) await format(d.model).catch(() => {});
   const version = d.model.getAlternativeVersionId();
   await api.invoke('fs:write', d.path, d.model.getValue());
   d.savedVersion = version;
