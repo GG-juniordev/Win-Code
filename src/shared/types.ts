@@ -1,0 +1,211 @@
+// Types shared by the main process, preload bridge and renderer.
+
+export type ProjectKind = 'xcodeproj' | 'package' | 'folder';
+
+export interface FileNode {
+  name: string;
+  path: string;
+  dir: boolean;
+  children?: FileNode[];
+}
+
+export interface Target {
+  name: string;
+  type: 'app' | 'executable' | 'library' | 'test' | 'other';
+  /** Source folders or files, absolute. */
+  sources: string[];
+}
+
+export interface Project {
+  root: string;
+  name: string;
+  kind: ProjectKind;
+  /** Path of the .xcodeproj directory, for Xcode projects. */
+  projectFile?: string;
+  targets: Target[];
+  /** True when sources import SwiftUI, so Run uses the preview engine. */
+  usesSwiftUI: boolean;
+  trusted: boolean;
+}
+
+export interface RecentProject {
+  path: string;
+  name: string;
+  openedAt: number;
+}
+
+export type TemplateId = 'ios-app' | 'package' | 'cli';
+
+export type Severity = 'error' | 'warning' | 'note';
+
+export interface Issue {
+  severity: Severity;
+  message: string;
+  file?: string;
+  line?: number;
+  column?: number;
+  source: 'build' | 'lsp' | 'preview';
+}
+
+export interface BuildReport {
+  id: number;
+  kind: 'build' | 'run' | 'test' | 'clean' | 'cloud';
+  title: string;
+  startedAt: number;
+  finishedAt?: number;
+  status: 'running' | 'succeeded' | 'failed' | 'cancelled';
+  log: string;
+  issues: Issue[];
+}
+
+export interface TestCase {
+  id: string;
+  target: string;
+  suite: string;
+  name: string;
+  file?: string;
+  line?: number;
+  status?: 'passed' | 'failed' | 'running' | 'skipped';
+  message?: string;
+  duration?: number;
+}
+
+export interface Breakpoint {
+  file: string;
+  line: number;
+  enabled: boolean;
+  condition?: string;
+}
+
+export interface GitFile {
+  path: string;
+  /** Single-letter index and worktree status from porcelain output. */
+  index: string;
+  worktree: string;
+}
+
+export interface GitStatus {
+  isRepo: boolean;
+  branch: string;
+  ahead: number;
+  behind: number;
+  files: GitFile[];
+}
+
+export interface GitCommit {
+  hash: string;
+  author: string;
+  date: number;
+  subject: string;
+  refs: string;
+}
+
+export interface BlameLine {
+  line: number;
+  hash: string;
+  author: string;
+  date: number;
+  summary: string;
+}
+
+export type Platform = 'ios' | 'android';
+
+export interface Device {
+  id: string;
+  platform: Platform;
+  name: string;
+  model: string;
+  osVersion: string;
+  /** Connected and usable, or why it is not. */
+  state: 'ready' | 'unauthorized' | 'offline' | 'untrusted';
+  connection: 'usb' | 'wifi';
+  tunnel: 'none' | 'active' | 'error';
+  tunnelDetail?: string;
+}
+
+export interface DriverHealth {
+  id: 'adb' | 'usbmuxd' | 'hotspot' | 'pymobiledevice3';
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface PreviewServerInfo {
+  port: number;
+  /** URL for the desktop canvas; always loopback. */
+  localUrl: string;
+  lanEnabled: boolean;
+  /** Phone-reachable URLs, most preferred first. */
+  urls: { label: string; url: string; usb: boolean }[];
+  clients: { id: string; name: string; desktop: boolean }[];
+}
+
+export interface CloudRun {
+  id: number;
+  title: string;
+  status: 'queued' | 'in_progress' | 'completed';
+  conclusion: string;
+  branch: string;
+  createdAt: string;
+  url: string;
+}
+
+export interface CloudStatus {
+  ready: boolean;
+  repo?: string;
+  workflowInstalled: boolean;
+  problem?: string;
+}
+
+export interface SearchHit {
+  file: string;
+  line: number;
+  column: number;
+  length: number;
+  text: string;
+}
+
+export interface SearchOptions {
+  query: string;
+  caseSensitive: boolean;
+  regex: boolean;
+  wholeWord: boolean;
+}
+
+export interface ToolchainInfo {
+  found: boolean;
+  version: string;
+  swift: string;
+  lspAvailable: boolean;
+  debuggerAvailable: boolean;
+  stubsAvailable: boolean;
+}
+
+export interface ProcessStats {
+  pid: number;
+  cpu: number;
+  memory: number;
+  threads: number;
+}
+
+export interface Settings {
+  appearance: 'dark' | 'light' | 'system';
+  theme: string;
+  fontSize: number;
+  minimap: boolean;
+  wordWrap: boolean;
+  tabWidth: number;
+  formatOnSave: boolean;
+  lineNumbers: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  appearance: 'dark',
+  theme: 'default',
+  fontSize: 12,
+  minimap: true,
+  wordWrap: false,
+  tabWidth: 4,
+  formatOnSave: false,
+  lineNumbers: true,
+};

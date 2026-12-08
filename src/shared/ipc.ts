@@ -1,0 +1,122 @@
+import type {
+  BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, Device, DriverHealth, FileNode, GitCommit, GitStatus,
+  PreviewServerInfo, ProcessStats, Project, RecentProject, SearchHit, SearchOptions, Settings, TemplateId, TestCase, ToolchainInfo,
+} from './types';
+import type { ServerToIde, IdeToServer } from './previewProtocol';
+
+/** Request/response calls from the renderer to the main process. */
+export interface Api {
+  'window:minimize': () => void;
+  'window:toggleMaximize': () => void;
+  'window:close': () => void;
+  'app:openExternal': (url: string) => void;
+  'app:reveal': (path: string) => void;
+
+  'settings:get': () => Settings;
+  'settings:set': (patch: Partial<Settings>) => Settings;
+  'toolchain:info': () => ToolchainInfo;
+
+  'project:recent': () => RecentProject[];
+  'project:pick': () => string | null;
+  'project:pickFolder': () => string | null;
+  'project:open': (path: string) => Project;
+  'project:trust': () => Project;
+  'project:close': () => void;
+  'project:create': (template: TemplateId, name: string, parent: string, bundlePrefix: string) => string;
+  'project:settings': () => Record<string, Record<string, string>>;
+  'project:setSetting': (configuration: string, key: string, value: string | null) => void;
+
+  'fs:tree': () => FileNode;
+  'fs:read': (path: string) => string;
+  'fs:readDataUrl': (path: string) => string;
+  'fs:write': (path: string, content: string) => void;
+  'fs:create': (path: string, dir: boolean, content?: string) => void;
+  'fs:rename': (from: string, to: string) => void;
+  'fs:trash': (path: string) => void;
+  'fs:stat': (path: string) => { size: number; mtime: number; ctime: number };
+  'fs:importImage': (imageset: string, scale: string) => boolean;
+  'search:find': (options: SearchOptions) => SearchHit[];
+  'search:replace': (options: SearchOptions, replacement: string, files: string[]) => number;
+
+  'lsp:start': () => boolean;
+  'lsp:send': (message: unknown) => void;
+
+  'build:build': () => BuildReport;
+  'build:clean': () => BuildReport;
+  'build:run': (debug: boolean, args: string[]) => BuildReport;
+  'build:stop': () => void;
+  'build:input': (text: string) => void;
+  'test:list': () => TestCase[];
+  'test:run': (filter?: string) => BuildReport;
+
+  'debug:setBreakpoints': (breakpoints: Breakpoint[]) => void;
+  'debug:request': (command: string, args?: unknown) => unknown;
+
+  'pty:start': (cols: number, rows: number) => number;
+  'pty:write': (id: number, data: string) => void;
+  'pty:resize': (id: number, cols: number, rows: number) => void;
+  'pty:kill': (id: number) => void;
+
+  'git:status': () => GitStatus;
+  'git:init': () => void;
+  'git:stage': (paths: string[]) => void;
+  'git:unstage': (paths: string[]) => void;
+  'git:discard': (paths: string[]) => void;
+  'git:commit': (message: string) => void;
+  'git:show': (path: string, ref: string) => string;
+  'git:log': (path?: string) => GitCommit[];
+  'git:commitDiff': (hash: string) => string;
+  'git:branches': () => { current: string; local: string[]; remote: string[]; tags: string[]; stashes: string[] };
+  'git:checkout': (branch: string, create: boolean) => void;
+  'git:pull': () => string;
+  'git:push': () => string;
+  'git:blame': (path: string) => BlameLine[];
+
+  'preview:info': () => PreviewServerInfo;
+  'preview:enableLan': (enabled: boolean) => PreviewServerInfo;
+  'preview:qr': (url: string) => string;
+  'preview:send': (message: IdeToServer) => void;
+
+  'devices:list': () => Device[];
+  'devices:health': () => DriverHealth[];
+  'devices:launch': (id: string) => { opened: boolean; url: string; message: string };
+  'devices:startLog': (id: string) => void;
+  'devices:stopLog': () => void;
+
+  'cloud:status': () => CloudStatus;
+  'cloud:installWorkflow': () => string;
+  'cloud:start': (signed: boolean) => void;
+  'cloud:runs': () => CloudRun[];
+  'cloud:log': (id: number) => string;
+  'cloud:download': (id: number) => string;
+}
+
+/** Events pushed from the main process to the renderer. */
+export interface Events {
+  'window:state': { maximized: boolean; focused: boolean };
+  'fs:changed': { paths: string[] };
+  'lsp:message': unknown;
+  'lsp:exit': { code: number | null };
+  'build:report': BuildReport;
+  'build:output': { id: number; text: string };
+  'run:started': { pid: number; debug: boolean; name: string };
+  'run:output': { text: string; stream: 'stdout' | 'stderr' | 'debugger' };
+  'run:exited': { code: number | null };
+  'run:stats': ProcessStats;
+  'debug:event': { event: string; body: any };
+  'test:update': TestCase;
+  'pty:data': { id: number; data: string };
+  'pty:exit': { id: number };
+  'preview:message': ServerToIde;
+  'preview:info': PreviewServerInfo;
+  'devices:changed': Device[];
+  'devices:log': { text: string };
+}
+
+export type Channel = keyof Api;
+export type EventName = keyof Events;
+
+export interface Bridge {
+  invoke<C extends Channel>(channel: C, ...args: Parameters<Api[C]>): Promise<ReturnType<Api[C]>>;
+  on<E extends EventName>(event: E, listener: (payload: Events[E]) => void): () => void;
+}

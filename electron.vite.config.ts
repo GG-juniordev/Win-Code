@@ -4,26 +4,26 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'electron-vite';
 
 const alias = {
-  '@shared': resolve(__dirname, 'src/shared'),
-  '@preview': resolve(__dirname, 'packages/swift-preview/src'),
+  '@shared': resolve(import.meta.dirname, 'src/shared'),
+  '@preview': resolve(import.meta.dirname, 'packages/swift-preview/src'),
 };
 
 export default defineConfig({
-  main: { resolve: { alias }, build: { rollupOptions: { input: resolve(__dirname, 'src/main/index.ts') } } },
+  main: { resolve: { alias }, build: { rollupOptions: { input: resolve(import.meta.dirname, 'src/main/index.ts') } } },
   preload: {
     resolve: { alias },
-    build: { rollupOptions: { input: resolve(__dirname, 'src/preload/index.ts'), output: { format: 'cjs', entryFileNames: 'index.cjs' } } },
+    build: { rollupOptions: { input: resolve(import.meta.dirname, 'src/preload/index.ts'), output: { format: 'cjs', entryFileNames: 'index.cjs' } } },
   },
   renderer: {
-    root: resolve(__dirname, 'src/renderer'),
+    root: resolve(import.meta.dirname, 'src/renderer'),
     resolve: { alias },
     plugins: [react(), tailwindcss()],
     worker: { format: 'es' },
     build: {
       rollupOptions: {
         input: {
-          index: resolve(__dirname, 'src/renderer/index.html'),
-          preview: resolve(__dirname, 'src/renderer/preview.html'),
+          index: resolve(import.meta.dirname, 'src/renderer/index.html'),
+          preview: resolve(import.meta.dirname, 'src/renderer/preview.html'),
         },
       },
     },
