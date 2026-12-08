@@ -202,7 +202,7 @@ iframe { border: 0; display: block; }
 .canvas-stage > * { margin: auto; flex: none; }
 .bar-sep { width: 1px; height: 14px; margin: 0 3px; background: var(--divider-inner); flex: none; }
 .canvas { container-type: inline-size; }
-.canvas-bar .tool { min-width: 25px; }
+.canvas-bar .tool { min-width: 23px; }
 .canvas-bar .label-tool { min-width: 0; padding: 0 3px; }
 /* The toolbar's destination menu offers the same devices. */
 @container (max-width: 385px) { .canvas-bar .device { display: none; } }

@@ -15,7 +15,7 @@ interface BuiltIn { id: string; name: string; text: string; icon: ReactNode; set
 const tile = (as: typeof Blocks, color: string) => <span className="ext-icon" style={{ background: color }}><Icon as={as} size={18} /></span>;
 
 const BUILT_IN: BuiltIn[] = [
-  { id: 'esbenp.prettier-vscode', name: 'Prettier', text: 'Formats JSON, JavaScript, TypeScript, CSS, HTML, Markdown and YAML.', icon: tile(AlignLeft, '#1A2B34'), settings: () => <PrettierSettings /> },
+  { id: 'esbenp.prettier-vscode', name: 'Prettier', text: 'Formats JSON, JavaScript, TypeScript, CSS, HTML, Markdown and YAML.', icon: tile(AlignLeft, '#3E7C8C'), settings: () => <PrettierSettings /> },
   { id: 'swiftlang.swift-vscode', name: 'Swift', text: 'Completion, errors, navigation, package dependencies and tests, powered by sourcekit-lsp. Covers the older sswg.swift-lang.', icon: <FileIcon name="a.swift" size={34} />, settings: () => <SwiftInfo /> },
   { id: 'wincode.swiftformat', name: 'Swift Formatting', text: 'Formats Swift with swift-format, SwiftFormat or the built-in formatter.', icon: tile(WandSparkles, '#E0703A'), settings: (t, s) => <FormatSettings tools={t} setTools={s} /> },
   { id: 'wincode.swiftlint', name: 'SwiftLint', text: 'Shows style warnings while you type.', icon: tile(SpellCheck, '#B8862B'), settings: (t, s) => <LintSettings tools={t} setTools={s} /> },

@@ -30,15 +30,27 @@ test.afterAll(async () => { await app?.close(); try { rmSync(dir, { recursive: t
 
 test('waits, then shows the label and shortcut in the specified style', async () => {
   await away();
+  const frames = nav('Bookmarks').evaluate((e) => new Promise<{ leaves: number; alphas: number[] }>((resolve) => {
+    const alphas: number[] = [];
+    let leaves = 0;
+    e.addEventListener('pointerenter', () => {
+      e.addEventListener('pointerleave', () => leaves++);
+      const end = performance.now() + 1000;
+      const tick = () => { alphas.push(Number(/([\d.]+)\)$/.exec(getComputedStyle(e).backgroundColor)![1])); if (performance.now() < end) requestAnimationFrame(tick); else resolve({ leaves, alphas }); };
+      tick();
+    }, { once: true });
+  }));
   await nav('Bookmarks').hover();
   await page.waitForTimeout(250);
   await expect(tip()).toHaveCount(0);
   await expect(tip()).toHaveText('BookmarksCtrl+3');
-  await page.waitForTimeout(200);
-  await close('tip-dark', nav('Bookmarks'));
+  // The highlight fades in once and stays, also while the tooltip appears.
+  const { leaves, alphas } = await frames;
+  expect([leaves, alphas.every((a, i) => !i || a >= alphas[i - 1]), alphas.at(-1)]).toEqual([0, true, 0.07]);
   expect(await tip().evaluate((e) => { const s = getComputedStyle(e); const k = getComputedStyle(e.querySelector('kbd')!); return [s.borderRadius, s.backgroundColor, s.borderColor, s.backdropFilter, s.padding, s.fontSize, s.fontWeight, s.zIndex, s.color, k.color, e.parentElement === document.body]; }))
     .toEqual(['6px', 'rgba(38, 38, 43, 0.88)', 'rgba(255, 255, 255, 0.14)', 'blur(16px) saturate(1.8)', '4px 8px', '11px', '500', '9999', 'rgb(245, 245, 247)', 'rgb(152, 152, 157)', true]);
   expect(await nav('Bookmarks').evaluate((e) => { const s = getComputedStyle(e); return [s.backgroundColor, s.color, s.borderRadius]; })).toEqual(['rgba(255, 255, 255, 0.07)', 'rgb(229, 229, 234)', '5px']);
+  await close('tip-dark', nav('Bookmarks'));
 });
 
 test('moves quickly between neighbours and hides on click', async () => {
