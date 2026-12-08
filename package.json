@@ -1,7 +1,7 @@
 {
   "name": "wincode",
   "productName": "WinCode",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "An Xcode-style IDE for Swift on Windows",
   "private": true,
   "type": "module",
