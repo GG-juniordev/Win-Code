@@ -14,7 +14,8 @@ body {
   font-family: -apple-system, 'SF Pro Text', 'Inter Variable', 'Segoe UI Variable', system-ui, sans-serif;
   font-size: 17px; font-feature-settings: 'calt' 0; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
 }
-#root, .sw-screen { position: absolute; inset: 0; overflow: hidden; }
+/* `clip`, unlike `hidden`, can never be scrolled, so nothing can shift the screen sideways under the finger. */
+#root, .sw-screen { position: absolute; inset: 0; overflow: hidden; overflow: clip; }
 /* Keeps content clear of the Dynamic Island in landscape. Top and bottom insets are applied per view. */
 #root { left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); }
 .sw-screen.fit { display: grid; place-items: center; }
@@ -43,7 +44,10 @@ p, h1 { margin: 0; }
 .sw-segments { position: relative; display: flex; padding: 2px; border-radius: 9px; height: 32px; }
 .sw-segments > i { position: absolute; inset-inline-start: 2px; top: 2px; bottom: 2px; border-radius: 7px; box-shadow: 0 3px 8px rgba(0, 0, 0, .12); transition: transform .25s cubic-bezier(.25, .8, .3, 1); }
 .sw-segments > button { position: relative; flex: 1 1 0; min-width: 0; display: grid; place-items: center; font-size: 13px; white-space: nowrap; overflow: hidden; }
-.sw-select { appearance: none; border: 0; outline: 0; text-align: end; font-size: 17px; padding-inline: 0 18px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16' fill='none' stroke='%238e8e93' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 6 3-3 3 3M3 10l3 3 3-3'/%3E%3C/svg%3E") var(--end) center / 11px no-repeat; }
+.sw-pick { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; min-height: 28px; text-align: end; font-size: inherit; flex: 0 1 auto; }
+.sw-pick > span { min-width: 0; overflow-wrap: anywhere; }
+.sw-pick > svg { width: 11px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+.sw-pick:disabled { opacity: .35; }
 .sw-date { border: 0; border-radius: 6px; padding: 6px 10px; background: rgba(118, 118, 128, .14); color: inherit; }
 .sw-color { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; }
 .sw-spinner { position: relative; width: 20px; height: 20px; }
@@ -72,8 +76,13 @@ p, h1 { margin: 0; }
 .sw-alert strong, .sw-actions strong { font-size: 17px; font-weight: 600; }
 .sw-alert > button, .sw-actions > button { width: 100%; min-height: 44px; border-top: .5px solid rgba(142, 142, 147, .4); }
 .sw-actions > button { min-height: 56px; font-size: 20px; }
-.sw-scrim { position: fixed; inset: 0; z-index: 20; }
-.sw-menu { position: absolute; top: 100%; inset-inline-end: 0; z-index: 21; min-width: 220px; margin-top: 6px; border-radius: 12px; overflow: hidden; background: color-mix(in srgb, Canvas 92%, gray); box-shadow: 0 10px 40px rgba(0, 0, 0, .25); animation: sw-pop .15s; }
+.sw-scrim { position: fixed; inset: 0; z-index: 70; }
+.sw-menu { position: fixed; z-index: 71; min-width: 220px; max-width: min(300px, calc(100vw - 20px)); border-radius: 12px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; outline: 0; color: CanvasText; background: color-mix(in srgb, Canvas 78%, transparent); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: 0 10px 40px rgba(0, 0, 0, .25); animation: sw-grow .22s cubic-bezier(.2, 1.2, .4, 1); }
+.sw-menu > button.sw-menuitem { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; text-align: start; overflow-wrap: anywhere; }
+.sw-menu > .sw-menuitem > svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sw-menuitem:active, .sw-menu > button.sw-menuitem:focus-visible { background: rgba(118, 118, 128, .24); outline: 0; }
+@media (hover: hover) { .sw-menuitem:hover { background: rgba(118, 118, 128, .16); } }
+@keyframes sw-grow { from { opacity: 0; scale: .6; } }
 :root.dark { color-scheme: dark; }
 .sw-menuitem { padding: 11px 16px; border-bottom: .5px solid rgba(142, 142, 147, .3); }
 .sw-menuitem:last-child { border: 0; }

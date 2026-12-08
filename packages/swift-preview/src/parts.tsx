@@ -1,5 +1,6 @@
 // Interactive React pieces used by the renderer.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 type Div = { style?: CSSProperties; children?: ReactNode };
 
@@ -173,25 +174,183 @@ export function Sheet({ onClose, detent, background, children, full, handle, gla
   );
 }
 
+/**
+ * A menu drawn by us, inside the phone. Browser pop-ups such as <select> ignore the canvas's zoom and would open
+ * somewhere else in the window. It hangs from the page itself, so no list or card can cut it off.
+ */
+function Floating({ anchor, label, role, onClose, children }: { anchor: DOMRect; label?: string; role: 'menu' | 'listbox'; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<CSSProperties>({ visibility: 'hidden' });
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const screen = document.querySelector('.sw-screen')?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
+    const [top, bottom] = [Math.max(screen.top, 0) + 12 + Math.min(47, anchor.top > 60 ? 47 : 0), Math.min(screen.bottom, innerHeight) - 24];
+    const [w, h] = [el.offsetWidth, el.scrollHeight];
+    const [below, above] = [bottom - anchor.bottom - 6, anchor.top - top - 6];
+    const down = h <= below || below >= above;
+    const height = Math.min(h, Math.max(88, down ? below : above));
+    // Menus line up with the end of their button, or its start on the other half of the screen.
+    const left = anchor.left + anchor.width / 2 > (screen.left + screen.right) / 2 ? anchor.right - w : anchor.left;
+    setAt({ left: Math.max(screen.left + 10, Math.min(left, screen.right - w - 10)), top: down ? anchor.bottom + 6 : anchor.top - 6 - height, maxHeight: height, transformOrigin: `${left === anchor.left ? 'left' : 'right'} ${down ? 'top' : 'bottom'}` });
+    (el.querySelector<HTMLElement>('[aria-selected="true"]') ?? el).focus({ preventScroll: true });
+    el.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [anchor]);
+  const move = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.stopPropagation(); onClose(); return; }
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const list = [...ref.current!.querySelectorAll('button')];
+    list[(list.indexOf(document.activeElement as HTMLButtonElement) + step + list.length) % list.length]?.focus();
+  };
+  // Items keep their clicks to themselves, so the menu listens first. It closes a moment later, because React would
+  // otherwise remove the item before its own handler runs.
+  // React passes events from here to whatever opened the menu, which must not react to them.
+  const own = (e: React.SyntheticEvent) => e.stopPropagation();
+  return createPortal(
+    <div onClick={own} onPointerDown={own} onPointerMove={own} onPointerUp={own}>
+      <div className="sw-scrim" onPointerDown={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
+      <div ref={ref} className="sw-menu" role={role} aria-label={label} tabIndex={-1} style={at} onKeyDown={move} onClickCapture={() => setTimeout(onClose)}>{children}</div>
+    </div>,
+    document.body,
+  );
+}
+
 export function Popup({ style, label, name, children }: Div & { label: ReactNode; name?: string }) {
-  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
   return (
-    <div style={{ ...style, position: 'relative' }}>
-      <button type="button" className="sw-button" aria-label={name} aria-haspopup="menu" aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{label}</button>
-      {open && <div className="sw-scrim" onClick={(e) => { e.stopPropagation(); setOpen(false); }} />}
-      {open && <div className="sw-menu" role="menu" onClick={() => setOpen(false)}>{children}</div>}
+    <div style={style}>
+      <button type="button" className="sw-button" aria-label={name} aria-haspopup="menu" aria-expanded={Boolean(anchor)} onClick={(e) => { e.stopPropagation(); setAnchor(e.currentTarget.getBoundingClientRect()); }}>{label}</button>
+      {anchor && <Floating anchor={anchor} label={name} role="menu" onClose={() => setAnchor(null)}>{children}</Floating>}
     </div>
   );
 }
 
-export function ContextMenu({ style, children, items }: Div & { items: ReactNode }) {
-  const [open, setOpen] = useState(false);
+/** SwiftUI's menu picker: the current choice with arrows, opening a list with a checkmark. */
+export function PickerMenu({ title, color, disabled, at, options, onPick }: { title: string; color: string; disabled: boolean; at: number; options: { key: string; text: string; view: ReactNode }[]; onPick: (i: number) => void }) {
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
   return (
-    <Gestures style={{ ...style, position: 'relative' }} onLongPress={() => setOpen(true)}>
-      <div style={{ display: 'contents' }} onContextMenu={(e) => { e.preventDefault(); setOpen(true); }}>{children}</div>
-      {open && <div className="sw-scrim" onClick={(e) => { e.stopPropagation(); setOpen(false); }} />}
-      {open && <div className="sw-menu" role="menu" onClick={() => setOpen(false)}>{items}</div>}
+    <>
+      <button type="button" className="sw-pick" role="combobox" aria-label={title} aria-haspopup="listbox" aria-expanded={Boolean(anchor)} aria-valuetext={options[at]?.text} disabled={disabled} style={{ color }} onClick={(e) => { e.stopPropagation(); setAnchor(e.currentTarget.getBoundingClientRect()); }}>
+        <span>{options[at]?.text ?? ''}</span><svg viewBox="0 0 12 16" aria-hidden><path d="m3 6 3-3 3 3M3 10l3 3 3-3" /></svg>
+      </button>
+      {anchor && <Floating anchor={anchor} label={title} role="listbox" onClose={() => setAnchor(null)}>{options.map((o, i) => <button key={o.key} type="button" role="option" aria-selected={i === at} className="sw-menuitem" onClick={() => onPick(i)}><svg viewBox="0 0 16 16" aria-hidden style={{ visibility: i === at ? 'visible' : 'hidden' }}><path d="m3 8.500 3.400 3.500L13 4.500" /></svg>{o.view}</button>)}</Floating>}
+    </>
+  );
+}
+
+export function ContextMenu({ style, children, items }: Div & { items: ReactNode }) {
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const open = () => setAnchor((ref.current!.firstElementChild ?? ref.current!).getBoundingClientRect());
+  return (
+    <Gestures style={style} onLongPress={open}>
+      <div ref={ref} style={{ display: 'contents' }} onContextMenu={(e) => { e.preventDefault(); open(); }}>{children}</div>
+      {anchor && <Floating anchor={anchor} role="menu" onClose={() => setAnchor(null)}>{items}</Floating>}
     </Gestures>
+  );
+}
+
+// MARK: Tab bar
+
+/**
+ * Chooses a tab with the finger itself. Phones swallow the click that ends a scroll, which made tabs seem dead.
+ * Clicks still work for keyboards and assistive tools.
+ */
+export function tapped(choose: () => void) {
+  let start: [number, number] | null = null;
+  return {
+    onPointerDown: (e: React.PointerEvent) => { start = [e.clientX, e.clientY]; },
+    onPointerUp: (e: React.PointerEvent) => { if (start && e.button === 0 && Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 16) choose(); start = null; },
+    onClick: (e: React.MouseEvent) => { if (e.detail === 0) choose(); },
+  };
+}
+
+const SNAP = 'translate .5s cubic-bezier(.22, 1.25, .36, 1), scale .45s cubic-bezier(.22, 1.25, .36, 1), background .25s, box-shadow .25s';
+
+/** The iOS 26 tab bar. Press and slide: a glass lens follows the finger and chooses each tab it passes. */
+export function GlassTabBar({ className, at, onPick, surface, lens, tabs }: { className: string; at: number; onPick: (i: number) => void; surface: ReactNode; lens: ReactNode; tabs: { key: string; color: string; content: ReactNode }[] }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const pill = useRef<HTMLElement>(null);
+  const live = useRef({ at, onPick });
+  live.current = { at, onPick };
+  const drag = useRef<{ id: number; from: number; on: boolean; target: number; x: number; v: number; last: number; time: number; frame: number } | null>(null);
+  const buttons = () => [...bar.current!.querySelectorAll<HTMLElement>(':scope > button')];
+  /** Where the lens rests for a tab, as a distance from its place in the layout. */
+  const rest = (i: number) => { const b = buttons()[i]; return b && pill.current ? b.offsetLeft - pill.current.offsetLeft : 0; };
+  const settle = (animate: boolean) => {
+    const p = pill.current;
+    if (!p) return;
+    p.style.transition = animate ? SNAP : 'none';
+    p.style.translate = `${rest(live.current.at)}px 0`;
+    p.style.scale = '1';
+    for (const b of buttons()) b.style.removeProperty('--near');
+  };
+  const before = useRef(-1);
+  useLayoutEffect(() => {
+    if (!drag.current?.on) settle(before.current >= 0 && before.current !== at);
+    before.current = at;
+  });
+  useEffect(() => { const o = new ResizeObserver(() => { if (!drag.current?.on) settle(false); }); o.observe(bar.current!); return () => { o.disconnect(); cancelAnimationFrame(drag.current?.frame ?? 0); }; }, []);
+
+  const nearest = (x: number) => { const all = buttons().map((b) => { const r = b.getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - x); }); return all.indexOf(Math.min(...all)); };
+  const step = (now: number) => {
+    const d = drag.current;
+    const p = pill.current;
+    if (!d?.on || !p) return;
+    // A damped spring pulls the lens to the finger; its speed stretches the drop.
+    const dt = Math.min(0.032, (now - d.time) / 1000 || 0.016);
+    d.time = now;
+    d.v += ((d.target - d.x) * 620 - d.v * 38) * dt;
+    d.x += d.v * dt;
+    const stretch = Math.min(0.2, Math.abs(d.v) / 4200);
+    p.style.translate = `${d.x}px 0`;
+    p.style.scale = `${1.08 + stretch} ${Math.max(0.8, 0.94 + 0.1 * (1 - stretch * 5) - stretch * 0.6)}`;
+    const middle = p.offsetLeft + d.x + p.offsetWidth / 2;
+    for (const b of buttons()) b.style.setProperty('--near', String(Math.max(0, 1 - Math.abs(b.offsetLeft + b.offsetWidth / 2 - middle) / (b.offsetWidth * 0.8)).toFixed(3)));
+    d.frame = requestAnimationFrame(step);
+  };
+  const aim = (x: number) => {
+    const p = pill.current!;
+    const b = bar.current!;
+    const r = b.getBoundingClientRect();
+    // The canvas can be zoomed, so convert screen distances back to points.
+    const left = ((x - r.left) / r.width) * b.offsetWidth - p.offsetWidth / 2;
+    return Math.max(4, Math.min(b.offsetWidth - p.offsetWidth - 4, left)) - p.offsetLeft;
+  };
+  const end = (e: React.PointerEvent, choose: boolean) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    cancelAnimationFrame(d.frame);
+    drag.current = null;
+    bar.current!.removeAttribute('data-dragging');
+    if (choose) { const i = nearest(e.clientX); if (i !== live.current.at || !d.on) live.current.onPick(i); }
+    requestAnimationFrame(() => { if (!drag.current) settle(true); });
+  };
+  return (
+    <div ref={bar} className={className}
+      onPointerDown={(e) => { if (e.button !== 0 || drag.current) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { id: e.pointerId, from: e.clientX, on: false, target: 0, x: rest(live.current.at), v: 0, last: live.current.at, time: performance.now(), frame: 0 }; }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || d.id !== e.pointerId) return;
+        if (!d.on) {
+          if (Math.abs(e.clientX - d.from) < 5) return;
+          d.on = true;
+          d.time = performance.now();
+          bar.current!.setAttribute('data-dragging', '');
+          if (pill.current) pill.current.style.transition = 'background .2s, box-shadow .2s';
+          d.frame = requestAnimationFrame(step);
+        }
+        d.target = aim(e.clientX);
+        const i = nearest(e.clientX);
+        if (i !== d.last) { d.last = i; live.current.onPick(i); }
+      }}
+      onPointerUp={(e) => end(e, true)} onPointerCancel={(e) => end(e, false)}
+    >
+      {surface}
+      {at >= 0 && <i ref={pill} className="lg-pill" style={{ width: `calc((100% - 8px) / ${tabs.length})` }}>{lens}</i>}
+      {tabs.map((t, i) => <button key={t.key} type="button" role="tab" aria-selected={i === at} style={{ color: t.color }} onClick={(e) => { if (e.detail === 0) onPick(i); }}>{t.content}</button>)}
+    </div>
   );
 }
 

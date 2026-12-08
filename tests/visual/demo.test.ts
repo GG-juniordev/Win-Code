@@ -95,7 +95,8 @@ describe('PulseGlassDemo', () => {
     expect(await save.isDisabled()).toBe(true);
     await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('placeholder'))).toBe('Title');
     await page.getByPlaceholder('Title').fill('Hill Sprints');
-    await page.getByRole('combobox', { name: 'Activity' }).selectOption({ label: 'Strength' });
+    await page.getByRole('combobox', { name: 'Activity' }).click();
+    await page.getByRole('option', { name: 'Strength' }).click();
     await page.getByRole('button', { name: 'Increment' }).click();
     await page.getByText('Intensity 3').waitFor();
     await page.waitForTimeout(400);
@@ -137,6 +138,8 @@ describe('PulseGlassDemo', () => {
     await shot('favorites');
     await page.getByRole('button', { name: 'More' }).click();
     await page.getByText('Reset Data').click();
+    // A menu that stays behind as an invisible layer would block the whole app.
+    await expect.poll(() => page.locator('.sw-scrim, .sw-menu').count()).toBe(0);
     await page.getByRole('alertdialog').getByRole('button', { name: 'Reset' }).click();
     expect(logs('print').at(-1)).toBe('[Store] Reset');
 

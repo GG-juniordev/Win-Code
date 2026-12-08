@@ -340,4 +340,48 @@ struct A: View { @State var t: T = .b; var body: some View { Picker("T", selecti
     server.send({ type: 'file', file: app('b, c, d, e'), sentAt: Date.now() });
     await expect.poll(shown).toEqual(['b', 'c', 'd', 'e']);
   });
+
+  it('scrubs the glass tab bar, opens pickers inside the phone and keeps content clear of the bar', async () => {
+    const source = `struct Deep: View { var body: some View { Text("Deep") } }
+struct A: View { @State var pick = 2; var body: some View { TabView {
+  Tab("One", systemImage: "star") { NavigationStack { List { NavigationLink("Go") { Deep() }; Picker("Size", selection: $pick) { ForEach(1..<30) { Text("Size \\($0)").tag($0) } }; ForEach(0..<30, id: \\.self) { Text("Row \\($0)") } } } }
+  Tab("Two", systemImage: "heart") { Text("Second") }
+  Tab("Three", systemImage: "gear") { HStack { Text("Notes"); Text("Focus on progressive overload and steady breathing today."); Text("3x5") } }
+} } }
+#Preview { A() }`;
+    server.send({ type: 'restart' });
+    server.send({ type: 'reset', files: [parseSwift('tabs.swift', source)], config, assets: { colors: {}, images: {} } });
+    const tab = (name: string) => page.getByRole('tab', { name });
+    const chosen = () => page.locator('[role=tab][aria-selected=true]').textContent();
+    await tab('One').waitFor();
+    // Pressing and sliding chooses every tab on the way, even past the end of the bar.
+    const [from, to] = [(await tab('One').boundingBox())!, (await tab('Three').boundingBox())!];
+    const y = from.y + from.height / 2;
+    const seen = new Set<string | null>();
+    await page.mouse.move(from.x + 40, y);
+    await page.mouse.down();
+    for (let x = from.x + 40; x < to.x + 160; x += 12) { await page.mouse.move(x, y); await page.waitForTimeout(16); seen.add(await chosen()); }
+    expect(await page.locator('.lg-tabbar[data-dragging]').count()).toBe(1);
+    await page.mouse.up();
+    expect([...seen]).toEqual(['One', 'Two', 'Three']);
+    await expect.poll(async () => Math.round(Math.abs((await page.locator('.lg-pill').boundingBox())!.x - (await tab('Three').boundingBox())!.x))).toBeLessThan(3);
+    expect(await page.locator('.lg-tabbar[data-dragging]').count()).toBe(0);
+    // Short words keep their width beside long text.
+    expect(Math.max(...(await page.getByText(/^(Notes|3x5)$/).evaluateAll((e) => e.map((x) => x.getBoundingClientRect().height))))).toBeLessThan(26);
+    await tab('One').click();
+    for (let i = 0; i < 2; i++) { await page.getByText('Go', { exact: true }).click(); await page.getByText('Deep').waitFor(); await page.getByRole('button', { name: 'Back' }).click(); await tab('Two').click(); await page.getByText('Second').waitFor(); await tab('One').click(); }
+    // Tapping the current tab returns to its first screen.
+    await page.getByText('Go', { exact: true }).click();
+    await page.getByText('Deep').waitFor();
+    await tab('One').click();
+    await page.getByRole('combobox', { name: 'Size' }).click();
+    const menu = (await page.getByRole('listbox').boundingBox())!;
+    expect([menu.x >= 10, menu.x + menu.width <= 383, menu.y >= 10, menu.y + menu.height <= 830]).toEqual([true, true, true, true]);
+    expect(await page.getByRole('option', { selected: true }).textContent()).toBe('Size 2');
+    await page.getByRole('option', { name: 'Size 20' }).click();
+    await expect.poll(() => page.getByRole('combobox', { name: 'Size' }).textContent()).toBe('Size 20');
+    expect(await page.locator('select').count()).toBe(0);
+    await page.locator('.sw-scroll').first().evaluate((e) => { e.scrollTop = 1e6; });
+    expect((await page.getByText('Row 29').boundingBox())!.y + 30).toBeLessThan((await page.locator('.lg-tabbar').boundingBox())!.y);
+  });
 });

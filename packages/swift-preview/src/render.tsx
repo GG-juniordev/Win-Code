@@ -5,7 +5,7 @@ import { cloneElement, type CSSProperties, type ReactElement, type ReactNode } f
 import { describe, iterate, makeRect } from './builtins';
 import { GlassGroup, readGlass, Surface } from './glass';
 import type { Interp } from './interp';
-import { ContextMenu, Field, Gestures, LARGE_SHEET, Lifecycle, Measured, Popup, Pressable, Sheet, SwipeRow, Switch, Watch, type DragInfo } from './parts';
+import { ContextMenu, Field, Gestures, GlassTabBar, LARGE_SHEET, Lifecycle, Measured, PickerMenu, Popup, Pressable, Sheet, SwipeRow, Switch, tapped, Watch, type DragInfo } from './parts';
 import { alignment, angle, color, design, edges, fill, font, isMaterial, named, nameOf, positional, side, sizeOf, systemColor, textStyle, transition, unitPoint, weight, type Align, type FontSpec, type StyleContext } from './style';
 import { glyph, Symbol } from './symbols';
 import { Binding, Closure, copy, DateVal, Dbl, eq, hash, Implicit, InOut, isNum, KeyPath, native, Node, num, PathVal, SetVal, Struct, TypeVal, UrlVal, type CallArg, type Env } from './values';
@@ -191,6 +191,14 @@ export class Renderer {
     const boxes = items.map((it) => ({ it, b: this.view(it.node, inner, it.path) }));
     const main = axis === 'v' ? 'v' : 'h';
     const cross = axis === 'v' ? 'h' : 'v';
+    // SwiftUI gives short text its full width before longer neighbours wrap, and never splits a normal word.
+    const firm = (n: Node): CSSProperties => {
+      let t: Node | undefined = n;
+      while (t?.kind.startsWith('.')) t = t.child;
+      if (axis === 'v' || t?.kind !== 'Text') return {};
+      const text = plainText(this.interp, t);
+      return text.length <= 10 ? { flexShrink: 0 } : Math.max(...text.split(/\s+/).map((w) => w.length)) <= 18 ? { minWidth: 'min-content' } : {};
+    };
     const cell = (b: Box): CSSProperties => ({
       flex: b[main] ? '1 1 0' : axis === 'h' ? '0 1 auto' : '0 0 auto', alignSelf: b[cross] ? 'stretch' : undefined, minWidth: 0, minHeight: b.v ? 0 : undefined, maxWidth: '100%',
     });
@@ -198,7 +206,7 @@ export class Renderer {
       h: boxes.some((x) => x.b.h && !isSpacer(x.it.node, axis, 'h')), v: boxes.some((x) => x.b.v && !isSpacer(x.it.node, axis, 'v')),
       el: (style, key) => (
         <div key={key} style={{ display: 'flex', flexDirection: axis === 'v' ? 'column' : 'row', alignItems: align === 'baseline' ? 'baseline' : flexAlign[align], justifyContent: 'center', gap, ...style }}>
-          {boxes.map((x) => x.b.el(cell(x.b), x.it.path))}
+          {boxes.map((x) => x.b.el(x.b.h ? cell(x.b) : { ...cell(x.b), ...firm(x.it.node) }, x.it.path))}
         </div>
       ),
     };
@@ -223,7 +231,7 @@ export class Renderer {
     const nav = ctx.nav && !ctx.nav.scroll ? ctx.nav : undefined;
     if (nav) nav.scroll = true;
     return {
-      css: (): CSSProperties => ({ marginTop: -ctx.safe.top, paddingTop: ctx.safe.top, marginBottom: -ctx.safe.bottom, paddingBottom: ctx.safe.bottom }),
+      css: (): CSSProperties => ({ marginTop: -ctx.safe.top, paddingTop: ctx.safe.top, marginBottom: -ctx.safe.bottom, paddingBottom: ctx.tabbed && this.ios26 ? Math.max(88, ctx.safe.bottom + 5) : ctx.safe.bottom }),
       head: () => nav && !nav.hidden && <>{!nav.inline && nav.title && <h1 className="sw-title" style={{ fontSize: 34 * ctx.scale, alignSelf: 'stretch', color: systemColor('primary', ctx.dark) }}>{nav.title}</h1>}{nav.search && (ctx.tabbed || !this.ios26) && this.search(nav, ctx)}</>,
       onScroll: nav && ((e: { currentTarget: HTMLElement }) => { e.currentTarget.closest('.lg-nav')?.toggleAttribute('data-scrolled', e.currentTarget.scrollTop > (nav.inline || !nav.title ? 4 : 34)); }),
     };
@@ -373,7 +381,7 @@ export class Renderer {
       }); }
       case 'LabeledContent': {
         const value = named(a, 'value');
-        if (value !== undefined) return this.labelled(title(), ctx, <span style={{ color: systemColor('secondary', ctx.dark) }}>{value}</span>);
+        if (value !== undefined) return this.labelled(title(), ctx, <span style={{ color: systemColor('secondary', ctx.dark), textAlign: 'end', minWidth: 0, overflowWrap: 'anywhere' }}>{value}</span>);
         const c = this.group(this.content(n), { ...ctx, color: systemColor('secondary', ctx.dark) }, path);
         return this.labelled(title(), ctx, c.el({ color: systemColor('secondary', ctx.dark) }));
       }
@@ -495,7 +503,7 @@ export class Renderer {
   }
   private labelled(title: string, ctx: Ctx, control: ReactElement): Box {
     if (ctx.styles.labelsHidden) return this.leaf(false, false, (st) => <div style={st}>{control}</div>);
-    return this.leaf(true, false, (st) => <div style={{ ...st, ...rowCss, ...fontCss(ctx.font), color: ctx.color }}><span style={{ flex: 1 }}>{title}</span>{control}</div>);
+    return this.leaf(true, false, (st) => <div style={{ ...st, ...rowCss, ...fontCss(ctx.font), color: ctx.color }}><span style={{ flex: '1 1 auto', minWidth: '30%' }}>{title}</span>{control}</div>);
   }
 
   // MARK: Shapes
@@ -691,11 +699,8 @@ export class Renderer {
         </div>
       ));
     }
-    const select = (
-      <select className="sw-select" aria-label={title} disabled={ctx.disabled} value={options.findIndex((o) => same(o.tag))} onChange={(e) => set(Number(e.target.value))} style={{ color: ctx.inList ? systemColor('secondary', ctx.dark) : ctx.tint, colorScheme: ctx.dark ? 'dark' : 'light' }}>
-        {options.map((o, i) => <option key={o.it.path} value={i}>{o.text}</option>)}
-      </select>
-    );
+    const select = <PickerMenu title={title} color={ctx.inList ? systemColor('secondary', ctx.dark) : ctx.tint} disabled={ctx.disabled} at={options.findIndex((o) => same(o.tag))} onPick={set}
+      options={options.map((o) => ({ key: o.it.path, text: o.text, view: this.view(o.it.node, { ...ctx, inList: false, styles: {}, color: systemColor('primary', ctx.dark) }, o.it.path).el({ justifySelf: 'start' }) }))} />;
     return ctx.inList ? this.labelled(title, ctx, select) : this.leaf(false, false, (st) => <div style={st}>{select}</div>);
   }
   private tagOf(it: Item): any {
@@ -937,7 +942,12 @@ export class Renderer {
     });
     const current = sel ? sel.get() : this.local.get(path) ?? 0;
     const at = Math.max(0, items.findIndex((t) => eq(t.tag, current) || hash(t.tag) === hash(current)));
-    const pick = (i: number) => { this.event(`Select tab ${i + 1}`); if (sel) this.interp.run(() => sel.set(items[i].tag)); else { this.local.set(path, i); this.changed(); } };
+    const pick = (i: number) => {
+      this.event(`Select tab ${i + 1}`);
+      // Tapping the current tab goes back to its first screen.
+      if (i === at) { let moved = false; for (const [k, v] of this.local) if (k.startsWith(items[i].it.path) && Array.isArray(v) && v.length) { this.local.delete(k); moved = true; } if (moved) this.changed(); return; }
+      if (sel) this.interp.run(() => sel.set(items[i].tag)); else { this.local.set(path, i); this.changed(); }
+    };
     const paged = nameOf(ctx.styles.tabViewStyle) === 'page';
     if (paged) {
       const boxes = items.map((t) => this.view(t.it.node, { ...ctx, edge: false, axis: undefined }, t.it.path));
@@ -960,7 +970,7 @@ export class Renderer {
             const c = i === at ? ctx.tint : systemColor('gray', ctx.dark);
             const label = t.label.flatMap((l) => (l.kind === 'Label' ? [tabIcon(named(l.args, 'systemImage')), new Node('Text', [{ v: positional(l.args)[0] }])] : l.kind === 'Group' ? this.content(l) : [l]));
             return (
-              <button key={t.it.path} type="button" role="tab" aria-selected={i === at} style={{ color: c }} onClick={() => pick(i)}>
+              <button key={t.it.path} type="button" role="tab" aria-selected={i === at} style={{ color: c }} {...tapped(() => pick(i))}>
                 {label.map((l, k) => this.view(l, { ...ctx, color: c, inList: false, font: { size: l.kind === 'Image' ? 21 : 10, weight: 500, line: 1.2 } }, `${t.it.path}/tab${k}`).el({}, String(k)))}
                 {t.badge !== undefined && num(t.badge) !== 0 && <b>{describe(this.interp, t.badge)}</b>}
               </button>
@@ -985,20 +995,19 @@ export class Renderer {
       const t = items[i];
       const c = i === at ? ctx.tint : systemColor('primary', ctx.dark);
       const label = t.label.flatMap((l) => (l.kind === 'Label' ? [tabIcon(named(l.args, 'systemImage')), new Node('Text', [{ v: positional(l.args)[0] }])] : l.kind === 'Group' ? this.content(l) : [l])).filter((l) => !solo || l.kind === 'Image');
-      return (
-        <button key={t.it.path} type="button" role="tab" aria-selected={i === at} aria-label={solo ? 'Search' : undefined} className={solo ? 'lg-tabsearch' : undefined} style={{ color: c }} onClick={() => pick(i)}>
-          {label.map((l, k) => this.view(l, { ...ctx, color: c, inList: false, lines: 1, font: { size: l.kind === 'Image' ? 21 : 10, weight: 600, line: 1.2 } }, `${t.it.path}/tab${k}`).el({ maxWidth: '100%' }, String(k)))}
-          {t.badge !== undefined && num(t.badge) !== 0 && <b>{describe(this.interp, t.badge)}</b>}
-        </button>
-      );
+      const content = <>
+        {label.map((l, k) => this.view(l, { ...ctx, color: c, inList: false, lines: 1, font: { size: l.kind === 'Image' ? 21 : 10, weight: 600, line: 1.2 } }, `${t.it.path}/tab${k}`).el({ maxWidth: '100%' }, String(k)))}
+        {t.badge !== undefined && num(t.badge) !== 0 && <b>{describe(this.interp, t.badge)}</b>}
+      </>;
+      return { key: t.it.path, color: c, content };
     };
     const chosen = main.indexOf(at);
     return this.leaf(true, true, (st) => (
       <div style={{ ...st, position: 'relative', minHeight: 0, marginTop: -top, marginBottom: -bottom }}>
         <div style={{ ...cellGrid, position: 'absolute', inset: 0, paddingTop: safe.top, paddingBottom: safe.bottom }}>{b.el(place(b, 'center', 'center'), items[at]?.it.path)}</div>
         <nav className="lg-tabs" role="tablist" data-split={extra.length > 0 || undefined} style={{ bottom: lift }}>
-          <div className={this.lg(ctx, ' lg-interactive lg-tabbar')}><Surface />{chosen >= 0 && <i className="lg-pill" style={{ width: `calc((100% - 8px) / ${main.length})`, translate: `calc(${chosen * 100}% * var(--dir)) 0` }} />}{main.map((i) => button(i, false))}</div>
-          {extra.map((i) => <div key={items[i].it.path} className={this.lg(ctx, ' lg-interactive lg-tabbar')}>{button(i, true)}<Surface shape={new Implicit('circle')} /></div>)}
+          <GlassTabBar className={this.lg(ctx, ' lg-interactive lg-tabbar')} at={chosen} onPick={(i) => pick(main[i])} surface={<Surface />} lens={<Surface clear thin />} tabs={main.map((i) => button(i, false))} />
+          {extra.map((i) => { const t = button(i, true); return <div key={t.key} className={this.lg(ctx, ' lg-interactive lg-tabbar')}><button type="button" role="tab" aria-selected={i === at} aria-label="Search" className="lg-tabsearch" style={{ color: t.color }} {...tapped(() => pick(i))}>{t.content}</button><Surface shape={new Implicit('circle')} /></div>; })}
         </nav>
       </div>
     ));

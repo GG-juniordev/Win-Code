@@ -48,8 +48,8 @@ const lenses = new Map<string, string>();
 let defs: SVGSVGElement | null = null;
 
 /** Makes, or reuses, the filter that bends the backdrop of a shape this size. */
-function lens(w: number, h: number, r: number): string {
-  const key = `${w}x${h}x${r}`;
+function lens(w: number, h: number, r: number, thin = false): string {
+  const key = `${w}x${h}x${r}${thin ? 't' : ''}`;
   const known = lenses.get(key);
   if (known) return known;
   const canvas = document.createElement('canvas');
@@ -58,8 +58,8 @@ function lens(w: number, h: number, r: number): string {
   const g = canvas.getContext('2d');
   if (!g) return '';
   const image = g.createImageData(w, h);
-  // Small shapes have a proportionally smaller lens.
-  const k = Math.min(1, Math.min(w, h) / 60);
+  // Small shapes have a proportionally smaller lens, and a thin one only bends its rim.
+  const k = Math.min(1, Math.min(w, h) / 60) * (thin ? 0.5 : 1);
   // The lens follows a rounder shape than the outline, so straight lines curve well before a corner.
   const round = Math.max(r, Math.min(w / 2, h / 2, r + 12));
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -69,7 +69,7 @@ function lens(w: number, h: number, r: number): string {
     let [dx, dy] = [0, 0];
     if (d > -40 * k) {
       const [nx, ny] = facing(px, py, w, h, round);
-      const amount = (bend(Math.max(0, -(d + distance(px, py, w, h, round)) / 2) / k) * k) / REACH;
+      const amount = (bend(Math.max(0, -(d + distance(px, py, w, h, round)) / 2) / k) * k * (thin ? 0.42 : 1)) / REACH;
       dx = -nx * amount;
       dy = -ny * amount;
     }
@@ -106,17 +106,17 @@ function fit(el: HTMLElement) {
   // While a shape is changing size it goes without a lens, because each size needs its own.
   el.style.removeProperty('--lg-bend');
   clearTimeout(settle.get(el));
-  const apply = () => { if (el.isConnected && w > 8 && h > 8 && w * h < 400_000) el.style.setProperty('--lg-bend', lens(w, h, Math.round(Math.min(r, w / 2, h / 2)))); };
-  if (lenses.has(`${w}x${h}x${Math.round(Math.min(r, w / 2, h / 2))}`) || !settle.has(el)) { settle.set(el, 0); apply(); } else settle.set(el, window.setTimeout(apply, 120));
+  const apply = () => { if (el.isConnected && w > 8 && h > 8 && w * h < 400_000) el.style.setProperty('--lg-bend', lens(w, h, Math.round(Math.min(r, w / 2, h / 2)), el.classList.contains('lg-thin'))); };
+  if (lenses.has(`${w}x${h}x${Math.round(Math.min(r, w / 2, h / 2))}${el.classList.contains('lg-thin') ? 't' : ''}`) || !settle.has(el)) { settle.set(el, 0); apply(); } else settle.set(el, window.setTimeout(apply, 120));
 }
 const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((list) => list.forEach((e) => fit(e.target as HTMLElement)));
 
-export function Surface({ shape, tint, clear, merge }: { shape?: any; tint?: string; clear?: boolean; merge?: boolean }) {
+export function Surface({ shape, tint, clear, merge, thin }: { shape?: any; tint?: string; clear?: boolean; merge?: boolean; thin?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const circle = /circle/i.test(shape instanceof Node ? shape.kind : nameOf(shape));
   const style = { ...corners(shape), ...(tint ? { '--lg-tint': tint, '--lg-rim': 'rgba(255, 255, 255, .24)' } : {}) } as CSSProperties;
   useLayoutEffect(() => { const el = ref.current!; fit(el); sizes?.observe(el); return () => sizes?.unobserve(el); }, [JSON.stringify(style), circle]);
-  return <span ref={ref} className={`lg-surface${clear ? ' lg-clear' : ''}${circle ? ' lg-circle' : ''}`} data-merge={merge || undefined} data-tint={tint} style={style}><i className="lg-body lg-rim" /></span>;
+  return <span ref={ref} className={`lg-surface${clear ? ' lg-clear' : ''}${thin ? ' lg-thin' : ''}${circle ? ' lg-circle' : ''}`} data-merge={merge || undefined} data-tint={tint} style={style}><i className="lg-body lg-rim" /></span>;
 }
 
 // MARK: Merging

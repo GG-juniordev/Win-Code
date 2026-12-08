@@ -1,8 +1,9 @@
 // Resolves SwiftUI colours, fonts, alignments and animations to CSS.
 import { animation } from './builtins';
-import { Dbl, Implicit, isNum, Node, num, Struct, type CallArg } from './values';
+import { Binding, Dbl, Implicit, isNum, Node, num, Struct, type CallArg } from './values';
 
-export const named = (args: CallArg[], label: string) => args.find((a) => a.label === label)?.v;
+/** A labelled argument. `.constant(x)` becomes a binding here, because controls only know they need one when they read it. */
+export const named = (args: CallArg[], label: string) => { const v = args.find((a) => a.label === label)?.v; return v instanceof Implicit && v.name === 'constant' && v.args && !v.base ? new Binding(() => v.args![0]?.v, () => {}) : v; };
 export const positional = (args: CallArg[]) => args.filter((a) => !a.label).map((a) => a.v);
 export const nameOf = (v: any): string => (v instanceof Implicit || v?.name ? v.name : '');
 
