@@ -93,6 +93,21 @@ test('shows preview gauges and profiles view bodies', async () => {
   await page.keyboard.press('Control+.');
 });
 
+test('inspects and audits accessibility', async () => {
+  writeFileSync(at('Demo/ContentView.swift'), 'import SwiftUI\n\nstruct ContentView: View {\n    var body: some View {\n        VStack(spacing: 24) {\n            Text("Welcome").font(.title)\n            Text("Hard to read").foregroundStyle(.gray.opacity(0.5))\n            Button { } label: { Image(systemName: "plus") }\n        }\n    }\n}\n\n#Preview {\n    ContentView()\n}\n');
+  await page.getByRole('tab', { name: 'ContentView.swift' }).click();
+  await expect(canvas().getByText('Hard to read')).toBeVisible();
+  await page.getByRole('button', { name: 'Accessibility Inspector' }).click();
+  await tap(canvas().getByText('Hard to read'));
+  const panel = page.getByRole('region', { name: 'Accessibility', exact: true });
+  await expect(panel).toContainText('Contrast');
+  await panel.getByRole('button', { name: 'Audit Screen' }).click();
+  await expect(page.getByLabel('Issues', { exact: true })).toContainText('guesses a name from “plus”');
+  await expect(page.locator('.pill.warning').first()).toBeVisible();
+  await shot('parity-a11y');
+  await page.getByRole('button', { name: 'Accessibility Inspector' }).click();
+});
+
 test('runs tests from gutter diamonds with inline failures and coverage', async () => {
   test.setTimeout(180_000);
   await page.keyboard.press('Control+Shift+N');

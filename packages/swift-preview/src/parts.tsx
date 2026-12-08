@@ -85,6 +85,7 @@ export function Gestures({ style, children, onTap, taps = 1, onLongPress, holdMs
   return (
     <div
       style={{ ...style, touchAction: drag ? 'none' : undefined, cursor: 'default' }}
+      data-tap={onTap ? '' : undefined}
       onPointerDown={(e) => {
         suppress.current = false;
         const r = e.currentTarget.getBoundingClientRect();

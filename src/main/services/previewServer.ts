@@ -43,7 +43,7 @@ export class PreviewServer {
   private clients = new Map<string, Client>();
   private nextId = 1;
   private files = new Map<string, SourceFile>();
-  private config: PreviewConfig = { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '' };
+  private config: PreviewConfig = { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '', accessibility: false };
   private assets: PreviewAssets = { colors: {}, images: {} };
   private ready = false;
 

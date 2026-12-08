@@ -9,7 +9,7 @@ import { parseSwift } from '@preview/parser';
 import { LIBRARY } from '../../src/renderer/src/libraryItems';
 import type { PreviewConfig, ServerToIde } from '@shared/previewProtocol';
 
-const config: PreviewConfig = { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '' };
+const config: PreviewConfig = { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '', accessibility: false };
 const read = (f: string) => readFileSync(`tests/fixtures/${f}`, 'utf8');
 const messages: ServerToIde[] = [];
 let server: PreviewServer;
@@ -221,5 +221,50 @@ describe('preview runtime', () => {
   it('sends nothing to sockets without the token', async () => {
     const got = await page.evaluate((port) => new Promise((r) => { const s = new WebSocket(`ws://127.0.0.1:${port}/socket?token=nope`); s.onmessage = () => r('project data'); s.onclose = (e) => r(e.code); }), server.port);
     expect(got).toBe(4401);
+  });
+
+  it('audits accessibility like a careful reviewer', async () => {
+    const source = `struct A: View {
+  @State var on = true
+  var body: some View {
+    VStack(spacing: 20) {
+      Text("Fine text")
+      Text("Faint").foregroundStyle(Color(white: 0.8))
+      Text("On blue").foregroundStyle(.white).padding().background(Color(red: 0, green: 0, blue: 0.6))
+      Text("On gradient").padding().background(LinearGradient(colors: [.red, .blue], startPoint: .top, endPoint: .bottom))
+      Button { } label: { Image(systemName: "plus").frame(width: 50, height: 50) }
+      Button { } label: { Image(systemName: "minus").frame(width: 50, height: 50) }.accessibilityLabel("Remove").accessibilityHint("Deletes it")
+      Button("Tiny") { }
+      Button { } label: { Text("Roomy").frame(minHeight: 44) }.buttonStyle(.borderedProminent)
+      Toggle("Wi-Fi", isOn: $on)
+      Text("Tap").onTapGesture { }
+    }
+  }
+}
+#Preview { A() }`;
+    messages.length = 0;
+    server.send({ type: 'restart' });
+    server.send({ type: 'reset', files: [parseSwift('a11y.swift', source)], config, assets: { colors: {}, images: {} } });
+    await page.getByText('Fine text').waitFor();
+    server.send({ type: 'audit' });
+    const result = () => messages.find((m) => m.type === 'audit') as Extract<ServerToIde, { type: 'audit' }> | undefined;
+    await expect.poll(result).toBeDefined();
+    expect(result()!.issues.map((i) => i.message)).toEqual([
+      expect.stringMatching(/“Faint” has a contrast of 1\.6 to 1/), expect.stringContaining('only shows a symbol, so VoiceOver guesses a name from “plus”'),
+      expect.stringMatching(/touch target is \d+ × 22/), expect.stringMatching(/touch target is \d+ × 22/),
+    ]);
+    expect(source.slice(result()!.issues[0].at.start)).toMatch(/^Text\("Faint"\)/);
+    expect(result()!.manual).toBe(1);
+
+    server.send({ type: 'config', config: { ...config, accessibility: true } });
+    await page.waitForTimeout(100);
+    await page.getByRole('button', { name: 'Remove' }).hover();
+    const spoken = () => (messages.findLast((m) => m.type === 'a11y') as Extract<ServerToIde, { type: 'a11y' }> | undefined)?.info;
+    await expect.poll(spoken).toMatchObject({ label: 'Remove', traits: ['Button'], hint: 'Deletes it', width: 50, height: 50, problems: [] });
+    await page.getByRole('switch').hover();
+    await expect.poll(spoken).toMatchObject({ label: 'Wi-Fi', traits: ['Switch', 'Selected'], value: 'On' });
+    await page.getByRole('switch').click();
+    expect(await page.getByRole('switch').getAttribute('aria-checked')).toBe('true');
+    await shot('a11y');
   });
 });

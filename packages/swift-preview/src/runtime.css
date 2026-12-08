@@ -87,4 +87,6 @@ p, h1 { margin: 0; }
 .sw-message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 32px; text-align: center; color: #8e8e93; font-size: 15px; line-height: 1.4; }
 .sw-message b { color: #ff453a; font-weight: 600; }
 .selecting [data-s] { cursor: default; }
+.sw-focus { position: fixed; z-index: 1000; pointer-events: none !important; border: 2px solid #30d158; border-radius: 4px; background: rgba(48, 209, 88, .12); }
+.sw-focus.bad { border-color: #ff9f0a; background: rgba(255, 159, 10, .14); }
 .sw-selected { outline: 2px solid #0a84ff !important; outline-offset: -1px; }

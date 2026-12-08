@@ -1,5 +1,6 @@
 // Messages between the IDE, the preview server and preview runtimes (canvas or phone).
 import type { SourceFile } from '@preview/ast';
+import type { A11yInfo, A11yIssue, Place } from '@preview/a11y';
 import type { Strings } from '@preview/localize';
 import type { Timing } from '@preview/profiler';
 
@@ -19,6 +20,8 @@ export interface PreviewConfig {
   syncState: boolean;
   /** Language code, the right-to-left pseudolanguage, or empty for the app's own language. */
   language: string;
+  /** Hovering shows what VoiceOver would say. */
+  accessibility: boolean;
 }
 
 export interface PreviewAssets {
@@ -34,6 +37,7 @@ export type IdeToServer =
   | { type: 'removeFile'; path: string }
   | { type: 'config'; config: PreviewConfig }
   | { type: 'strings'; strings: Strings; sourceLanguage: string }
+  | { type: 'audit' }
   | { type: 'monitor'; on: boolean }
   | { type: 'profile'; on: boolean }
   | { type: 'restart' };
@@ -50,6 +54,8 @@ export type RuntimeToServer =
   | { type: 'hello'; name: string; desktop: boolean }
   | { type: 'log'; level: 'print' | 'error' | 'event'; text: string }
   | { type: 'state'; change: StateChange }
+  | { type: 'a11y'; info: A11yInfo }
+  | { type: 'audit'; issues: A11yIssue[]; checked: number; manual: number }
   | { type: 'perf'; fps: number; render: number }
   | { type: 'profile'; seconds: number; renders: number; root: Timing }
   | { type: 'select'; file: string; start: number; end: number; kind: string }
@@ -61,6 +67,9 @@ export type ServerToRuntime = IdeToServer | { type: 'state'; change: StateChange
 
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+const strings = (v: unknown): v is string[] => Array.isArray(v) && v.length < 50 && v.every((s) => str(s, 1000));
+const isPlace = (p: any): p is Place => Boolean(p) && str(p.file, 1000) && num(p.start) && num(p.end) && str(p.kind, 100);
 
 function timing(t: any, depth: number): Timing | null {
   if (!t || depth > 125 || !str(t.name, 500) || !num(t.weight) || !Array.isArray(t.children)) return null;
@@ -89,6 +98,17 @@ export function parseRuntimeMessage(raw: string): RuntimeToServer | null {
     case 'select':
       return str(m.file, 1000) && num(m.start) && num(m.end) && str(m.kind, 100)
         ? { type: 'select', file: m.file, start: m.start, end: m.end, kind: m.kind }
+        : null;
+    case 'a11y': {
+      const i = m.info;
+      const c = i?.contrast;
+      return i && str(i.label, 5000) && str(i.value, 5000) && str(i.hint, 5000) && num(i.width) && num(i.height) && strings(i.traits) && strings(i.problems) && (!c || (num(c.needed) && (c.ratio === null || num(c.ratio))))
+        ? { type: 'a11y', info: { label: i.label, value: i.value, hint: i.hint, width: i.width, height: i.height, traits: i.traits, problems: i.problems, guessed: i.guessed === 'symbol' || i.guessed === 'file' ? i.guessed : undefined, contrast: c ? { ratio: c.ratio, needed: c.needed } : undefined } }
+        : null;
+    }
+    case 'audit':
+      return Array.isArray(m.issues) && num(m.checked) && num(m.manual)
+        ? { type: 'audit', checked: m.checked, manual: m.manual, issues: m.issues.slice(0, 300).flatMap((i: any) => (i && str(i.message, 1000) && isPlace(i.at) ? [{ message: i.message, at: i.at }] : [])) }
         : null;
     case 'perf': return num(m.fps) && num(m.render) ? { type: 'perf', fps: m.fps, render: m.render } : null;
     case 'profile': { const root = timing(m.root, 0); return num(m.seconds) && num(m.renders) && root ? { type: 'profile', seconds: m.seconds, renders: m.renders, root } : null; }

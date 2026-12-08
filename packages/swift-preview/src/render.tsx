@@ -74,7 +74,7 @@ export interface RenderOptions {
 const SHAPES = new Set(['Rectangle', 'Circle', 'Ellipse', 'Capsule', 'RoundedRectangle', 'UnevenRoundedRectangle', 'Path']);
 const DISTRIBUTE = new Set(['.padding', '.frame', '.font', '.foregroundStyle', '.foregroundColor', '.opacity', '.background', '.tag', '.listRowBackground', '.listRowSeparator', '.listRowInsets', '.transition', '.bold', '.lineLimit', '.disabled', '.onDelete', '.onMove', '.swipeActions', '.id', '.animation']);
 const IGNORED = new Set([
-  '.transition', '.contentShape', '.accessibilityHint', '.accessibilityValue', '.accessibilityAddTraits', '.accessibilityElement', '.submitLabel', '.autocorrectionDisabled',
+  '.transition', '.contentShape', '.accessibilityElement', '.submitLabel', '.autocorrectionDisabled',
   '.textInputAutocapitalization', '.onDelete', '.onMove', '.listRowBackground', '.listRowSeparator', '.listRowInsets', '.tag', '.tabItem', '.badge', '.matchedGeometryEffect', '.sensoryFeedback', '.contentTransition', '.swipeActions',
   '.scrollContentBackground', '.scrollIndicators', '.textSelection', '.allowsHitTesting', '.symbolRenderingMode', '.previewLayout', '.previewDisplayName', '.toolbarBackground', '.id', '.refreshable', '.renderingMode', '.navigationBarTitle', '.textContentType', '.interactiveDismissDisabled', '.glassEffectID', '.glassEffectTransition', '.drawingGroup', '.compositingGroup', '.layoutPriority',
 ]);
@@ -255,7 +255,7 @@ export class Renderer {
       case 'Group': case 'ForEach': case 'WindowGroup': return this.group(n.kind === 'WindowGroup' ? this.content(n) : [n], ctx, path);
       case 'EmptyView': return this.leaf(false, false, () => <i style={{ display: 'none' }} />);
       case 'AnyView': return this.view(this.interp.toNode(p0), ctx, path);
-      case 'Text': case '_TextConcat': return this.leaf(false, false, (st) => <span style={{ ...st, ...this.textCss(ctx) }}>{this.textRun(n, ctx)}</span>);
+      case 'Text': case '_TextConcat': return this.leaf(false, false, (st) => <span data-text="" style={{ ...st, ...this.textCss(ctx) }}>{this.textRun(n, ctx)}</span>);
       case 'Image': return this.image(n, ctx, false);
       case 'AsyncImage': return this.asyncImage(n, ctx, path);
       case 'Label': return this.label(n, ctx, path);
@@ -450,16 +450,17 @@ export class Renderer {
     const size = ctx.font.size * ctx.imageScale;
     if (sys !== undefined) {
       if (!glyph(String(sys))) this.unsupported.add(`The symbol “${sys}”`);
-      if (resizable) return this.leaf(true, true, (st) => <div style={{ ...st, color: ctx.color, display: 'grid', placeItems: 'center' }}><Symbol name={String(sys)} size={size} weight={ctx.font.weight} fit /></div>);
-      return this.leaf(false, false, (st) => <span style={{ ...st, color: ctx.color, display: 'inline-flex', flex: 'none' }}><Symbol name={String(sys)} size={size} weight={ctx.font.weight} paint={ctx.text.background as string | undefined} /></span>);
+      if (resizable) return this.leaf(true, true, (st) => <div style={{ ...st, color: ctx.color, display: 'grid', placeItems: 'center' }} data-symbol={String(sys)}><Symbol name={String(sys)} size={size} weight={ctx.font.weight} fit /></div>);
+      return this.leaf(false, false, (st) => <span style={{ ...st, color: ctx.color, display: 'inline-flex', flex: 'none' }} data-symbol={String(sys)}><Symbol name={String(sys)} size={size} weight={ctx.font.weight} paint={ctx.text.background as string | undefined} /></span>);
     }
-    const name = String(positional(n.args)[0] ?? '');
+    const decorative = named(n.args, 'decorative');
+    const name = String(decorative ?? positional(n.args)[0] ?? '');
     const src = this.opts.assets.images[name];
     if (!src) {
       this.unsupported.add(`Image “${name}” (not in the asset catalog)`);
       return this.leaf(resizable, resizable, (st) => <div className="sw-unsupported" style={{ minWidth: 60, minHeight: 60, ...st }}>{name}</div>);
     }
-    return this.leaf(resizable, resizable, (st) => <img src={src} alt="" draggable={false} style={{ ...st, objectFit: mode ?? 'fill', ...(resizable ? { width: '100%', height: '100%', minHeight: 0 } : {}) }} />);
+    return this.leaf(resizable, resizable, (st) => <img src={src} alt="" data-asset={decorative === undefined ? name : undefined} aria-label={typeof named(n.args, 'label')?.kind === 'string' ? plainText(this.interp, named(n.args, 'label')) : undefined} draggable={false} style={{ ...st, objectFit: mode ?? 'fill', ...(resizable ? { width: '100%', height: '100%', minHeight: 0 } : {}) }} />);
   }
   private asyncImage(n: Node, ctx: Ctx, path: string): Box {
     const url = named(n.args, 'url') as UrlVal | null;
@@ -1203,6 +1204,13 @@ export class Renderer {
       case '.contextMenu': {
         const b = inner();
         return { ...b, el: (st, key) => <ContextMenu key={key} style={{ ...cellGrid, ...st }} items={this.flat(this.interp.build(named(a, 'menuItems') ?? named(a, '{}')), `${path}/menu`).map((it) => this.menuItem(it, ctx))}>{b.el(place(b, 'center', 'center'))}</ContextMenu> };
+      }
+      case '.accessibilityHint': case '.accessibilityValue': case '.accessibilityAddTraits': {
+        const b = inner();
+        if (!this.opts.selectable) return b;
+        const name = { '.accessibilityHint': 'hint', '.accessibilityValue': 'value', '.accessibilityAddTraits': 'traits' }[n.kind];
+        const words = v instanceof Node ? plainText(this.interp, v) : typeof v === 'string' ? v : (Array.isArray(v) ? v : [v]).map((t) => nameOf(t).replace(/^is/, '')).join(',');
+        return { ...b, el: (st, key) => <span key={key} style={{ display: 'contents' }} {...{ [`data-a11y-${name}`]: words }}>{b.el(st, 'c')}</span> };
       }
       case '.accessibilityLabel': case '.accessibilityIdentifier': case '.accessibilityHidden': {
         const text = v instanceof Node ? plainText(this.interp, v) : String(v);

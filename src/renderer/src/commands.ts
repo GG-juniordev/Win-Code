@@ -3,7 +3,7 @@ import { build, clean, closeProject, debugStep, refreshGit, runApp, runTests, st
 import { docFor, saveAll, saveDoc, trigger } from './editor';
 import { formatActive } from './formatting';
 import { closeTab, go, openTab, splitEditor } from './navigate';
-import { restartPreview } from './preview';
+import { restartPreview, runAudit } from './preview';
 import { activeTab, api, attempt, get, isFile, NAVIGATORS, set, toast } from './store';
 import type { MenuItem } from './ui';
 
@@ -54,6 +54,7 @@ export const commands: Record<string, Command> = {
   inspector: { title: 'Inspector', key: 'Ctrl+Alt+0', run: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })), checked: () => get().inspectorOpen, enabled: open },
   debugArea: { title: 'Debug Area', key: 'Ctrl+Shift+Y', run: () => set((s) => ({ debugOpen: !s.debugOpen })), checked: () => get().debugOpen, enabled: open },
   canvas: { title: 'Canvas', key: 'Ctrl+Alt+Enter', run: () => set((s) => ({ canvasOpen: !s.canvasOpen })), checked: () => get().canvasOpen, enabled: () => Boolean(get().project?.usesSwiftUI) },
+  audit: { title: 'Audit Accessibility', run: runAudit, enabled: () => Boolean(get().project?.usesSwiftUI && get().project?.trusted) },
   refreshCanvas: { title: 'Refresh Canvas', key: 'Ctrl+Alt+P', run: restartPreview, enabled: () => Boolean(get().project?.usesSwiftUI) },
   minimap: { title: 'Minimap', key: 'Ctrl+Shift+M', run: () => void updateSettings({ minimap: !get().settings.minimap }), checked: () => get().settings.minimap },
   wrap: { title: 'Wrap Lines', run: () => void updateSettings({ wordWrap: !get().settings.wordWrap }), checked: () => get().settings.wordWrap },
@@ -96,7 +97,7 @@ export const MENUS: [string, (string | null | [string, string[]])[]][] = [
   ['View', ['library', null, ['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
   ['Find', ['findProject', 'find', 'replace']],
   ['Navigate', ['back', 'forward', null, 'definition', 'references', 'line', 'bookmark']],
-  ['Product', ['run', 'test', 'profile', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'refreshCanvas']],
+  ['Product', ['run', 'test', 'profile', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'refreshCanvas', 'audit']],
   ['Debug', ['continue', 'stepOver', 'stepInto', 'stepOut', null, 'breakpoint', 'breakpoints', 'clearConsole']],
   ['Source Control', ['commit', 'pull', 'push']],
   ['Window', ['devices', 'extensions']],

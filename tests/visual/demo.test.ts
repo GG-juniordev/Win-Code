@@ -11,7 +11,7 @@ import type { PreviewConfig, ServerToIde } from '@shared/previewProtocol';
 const ROOT = 'examples/PulseGlassDemo/PulseGlassDemo';
 const names = (readdirSync(ROOT, { recursive: true }) as string[]).filter((f) => f.endsWith('.swift'));
 const files = () => names.map((f) => parseSwift(f, readFileSync(`${ROOT}/${f}`, 'utf8')));
-const config: PreviewConfig = { ios: 26, selected: 'app', colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '' };
+const config: PreviewConfig = { ios: 26, selected: 'app', colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '', accessibility: false };
 const messages: ServerToIde[] = [];
 let server: PreviewServer;
 let browser: Browser;

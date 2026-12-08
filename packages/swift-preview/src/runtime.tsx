@@ -3,6 +3,7 @@
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { PreviewAssets, PreviewConfig, RuntimeToServer, ServerToRuntime } from '@shared/previewProtocol';
+import { audit, elementAt, inspect } from './a11y';
 import { timers } from './builtins';
 import { Interp } from './interp';
 import { isRTL, RTL_PSEUDO } from './localize';
@@ -23,7 +24,9 @@ const override: Partial<PreviewConfig> = {
   ...(params.has('scheme') ? { colorScheme: params.get('scheme') as 'light' | 'dark' } : {}),
   ...(params.has('type') ? { dynamicType: Number(params.get('type')) } : {}),
 };
-let config: PreviewConfig = { selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, ios: 26, language: '' };
+let config: PreviewConfig = { selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, ios: 26, language: '', accessibility: false };
+/** Views carry their source location while selecting, inspecting or auditing. */
+let marking = false;
 let assets: PreviewAssets = { colors: {}, images: {} };
 let loaded = false;
 let scheduled = false;
@@ -96,6 +99,7 @@ function draw() {
   html.dir = rtl ? 'rtl' : 'ltr';
   html.lang = interp.locale;
   html.style.background = dark ? '#000' : '#fff';
+  if (!config.accessibility) focus.remove();
   if (animation) {
     html.style.setProperty('--t', animation);
     html.classList.add('animating');
@@ -112,11 +116,11 @@ function draw() {
     } else {
       const { layout, size, path } = found;
       const safe = layout === 'fit' ? { top: 0, bottom: 0 } : safeArea();
-      const tree = renderer.render(found.nodes, { dark, scale: config.dynamicType, safe, selectable: config.selectable, assets, ios: config.ios, rtl }, path);
+      const tree = renderer.render(found.nodes, { dark, scale: config.dynamicType, safe, selectable: config.selectable || config.accessibility || marking, assets, ios: config.ios, rtl }, path);
       // From here React runs onAppear and onChange handlers, whose changes must count.
       rendering = false;
       const box = layout === 'fit' ? <div className="sw-fit" style={{ width: size?.[0] ?? '100%', height: size?.[1] ?? '100%' }}>{tree}</div> : tree;
-      flushSync(() => root.render(<div className={`sw-screen ${layout}${config.selectable ? ' selecting' : ''}`} key={path} style={{ background: renderer.dark ? '#000' : '#fff' }}>{box}</div>));
+      flushSync(() => root.render(<div className={`sw-screen ${layout}${config.selectable || config.accessibility ? ' selecting' : ''}`} key={path} style={{ background: renderer.dark ? '#000' : '#fff' }}>{box}</div>));
       html.classList.toggle('dark', renderer.dark);
       html.style.background = renderer.dark ? '#000' : '#fff';
     }
@@ -148,7 +152,7 @@ function publishState() {
 function receive(m: ServerToRuntime) {
   switch (m.type) {
     case 'reset':
-      config = { ...m.config, ...override, selectable: desktop && m.config.selectable };
+      config = { ...m.config, ...override, selectable: desktop && m.config.selectable, accessibility: desktop && m.config.accessibility };
       assets = m.assets;
       interp.setStrings(assets.strings ?? {});
       interp.setFiles(m.files);
@@ -167,9 +171,16 @@ function receive(m: ServerToRuntime) {
     case 'removeFile': interp.removeFile(m.path); break;
     case 'config':
       if (!m.config.syncState) sentState = new Map();
-      config = { ...m.config, ...override, selectable: desktop && m.config.selectable };
+      config = { ...m.config, ...override, selectable: desktop && m.config.selectable, accessibility: desktop && m.config.accessibility };
       pendingSentAt = Date.now();
       break;
+    case 'audit': {
+      if (!desktop) return;
+      marking = true;
+      render();
+      try { send({ type: 'audit', ...audit() }); } finally { marking = false; }
+      break;
+    }
     case 'monitor': if (desktop) monitor(m.on); return;
     case 'profile':
       if (!desktop) return;
@@ -240,13 +251,31 @@ document.addEventListener('visibilitychange', () => {
   else if (!desktop && hiddenAt && Date.now() - hiddenAt > 3000) { const old = socket; connect(); old?.close(); }
 });
 
+// Accessibility Inspector: shows what VoiceOver would say about the view under the pointer.
+const focus = document.createElement('div');
+focus.className = 'sw-focus';
+function inspecting(target: Element | null, click: boolean) {
+  const el = elementAt(target);
+  if (!el) { focus.remove(); return; }
+  const info = inspect(el);
+  const r = el.getBoundingClientRect();
+  Object.assign(focus.style, { left: `${r.left - 3}px`, top: `${r.top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px` });
+  focus.classList.toggle('bad', info.problems.length > 0);
+  document.body.append(focus);
+  send({ type: 'a11y', info });
+  if (click && info.at) send({ type: 'select', ...info.at });
+}
+let hovered: Element | null = null;
+addEventListener('pointermove', (e) => { if (config.accessibility && e.target !== hovered) { hovered = e.target as Element; inspecting(hovered, false); } }, true);
+
 // Selectable mode: clicks choose a view in the editor instead of interacting.
 for (const type of ['click', 'pointerdown', 'pointerup'] as const) {
   addEventListener(type, (e) => {
-    if (!config.selectable) return;
+    if (!config.selectable && !config.accessibility) return;
     e.stopPropagation();
     e.preventDefault();
     if (type !== 'click') return;
+    if (config.accessibility) { inspecting(e.target as Element, true); return; }
     const el = (e.target as Element).closest<HTMLElement>('[data-s]');
     document.querySelectorAll('.sw-selected').forEach((x) => x.classList.remove('sw-selected'));
     if (!el) return;
@@ -263,7 +292,7 @@ const track = (e: PointerEvent) => {
   el.style.setProperty('--lg-x', `${e.clientX - r.left}px`);
   el.style.setProperty('--lg-y', `${e.clientY - r.top}px`);
 };
-addEventListener('pointerdown', (e) => { if (config.selectable) return; pressed = (e.target as Element).closest?.<HTMLElement>('.lg-interactive') ?? null; pressed?.setAttribute('data-pressed', ''); track(e); }, true);
+addEventListener('pointerdown', (e) => { if (config.selectable || config.accessibility) return; pressed = (e.target as Element).closest?.<HTMLElement>('.lg-interactive') ?? null; pressed?.setAttribute('data-pressed', ''); track(e); }, true);
 addEventListener('pointermove', track, { capture: true, passive: true });
 for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, () => { pressed?.removeAttribute('data-pressed'); pressed = null; }, true);
 addEventListener('error', (e) => send({ type: 'log', level: 'error', text: e.message }));

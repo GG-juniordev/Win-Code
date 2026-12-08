@@ -10,7 +10,7 @@ import { docFor, listeners } from './editor';
 import { openTab, revealOffsets } from './navigate';
 import type { Catalog } from './stringCatalog';
 import ParseWorker from './parse.worker?worker';
-import { activeTab, api, get, log, set, useStore } from './store';
+import { activeTab, api, get, log, set, toast, useStore } from './store';
 
 const worker = new ParseWorker();
 let nextId = 1;
@@ -155,6 +155,10 @@ export function configure(patch: Partial<PreviewConfig>) {
 }
 export const restartPreview = () => { set({ previewError: '' }); void api.invoke('preview:send', { type: 'restart' }).then(resetPreview); };
 
+/** Accessibility results sit beside lint warnings, which are also about source files. */
+const AUDIT = 'accessibility:';
+export const runAudit = () => void api.invoke('preview:send', { type: 'audit' });
+
 export function showProfile(profile: ProfileResult) { set({ profile, recording: false, activity: 'Recording Finished' }); openTab('profile:'); }
 
 function received(m: ServerToIde) {
@@ -165,6 +169,13 @@ function received(m: ServerToIde) {
   } else if (m.type === 'select') {
     set({ selection: { file: m.file, start: m.start, end: m.end, kind: m.kind }, inspector: 'attributes', inspectorOpen: true });
     void revealOffsets(m.file, m.start, m.end);
+  } else if (m.type === 'a11y') {
+    if (m.desktop) set({ spoken: m.info });
+  } else if (m.type === 'audit') {
+    if (!m.desktop) return;
+    const issues: Issue[] = m.issues.map(({ message, at }) => ({ severity: 'warning', message, file: at.file, ...lineAt(sources.get(at.file) ?? '', at.start), source: 'accessibility' }));
+    set((s) => ({ lintIssues: { ...s.lintIssues, [AUDIT]: issues }, ...(issues.length ? { navigator: 'issues' as const, navigatorOpen: true } : {}) }));
+    toast(`${m.checked} elements checked, ${issues.length || 'no'} ${issues.length === 1 ? 'problem' : 'problems'} found${m.manual ? `. ${m.manual} on images, gradients or glass need a look by eye` : ''}`);
   } else if (m.type === 'perf') {
     if (m.desktop) set((s) => ({ frames: [...s.frames, { fps: m.fps, render: m.render }].slice(-40) }));
   } else if (m.type === 'profile') {
@@ -197,6 +208,8 @@ export function setupPreview() {
   let timer = 0;
   let strings = 0;
   listeners.changed.add((path, model) => {
+    // Edits move lines, so older accessibility results for this file no longer point anywhere useful.
+    if (get().lintIssues[AUDIT]?.some((i) => i.file === path)) set((s) => ({ lintIssues: { ...s.lintIssues, [AUDIT]: s.lintIssues[AUDIT].filter((i) => i.file !== path) } }));
     if (path.endsWith('.xcstrings')) { clearTimeout(strings); strings = window.setTimeout(() => void loadStrings().then((s) => api.invoke('preview:send', { type: 'strings', ...s })), 150); }
     if (!path.endsWith('.swift') || !get().project?.usesSwiftUI || /\\[^\\]*Tests\\/.test(path)) return;
     const sentAt = Date.now();

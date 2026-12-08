@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, CirclePlay, Grid2x2, Link2, MousePointer2, RefreshCw, Smartphone, SunMoon } from 'lucide-react';
+import { Accessibility, ChevronDown, CirclePlay, Grid2x2, Link2, MousePointer2, RefreshCw, Smartphone, SunMoon } from 'lucide-react';
 import { IOS_VERSIONS, iosLabel, type IOSVersion } from '@shared/previewProtocol';
 import { isRTL, RTL_PSEUDO } from '@preview/localize';
 import { previewOnDevice, simulator } from './actions';
 import { languageName } from './stringCatalog';
-import { configure, restartPreview } from './preview';
+import { configure, restartPreview, runAudit } from './preview';
 import { activeTab, FRAMES, get, set, toast, useStore, type DeviceFrame } from './store';
 import { contextMenu, Empty, Icon, IssueIcon, MenuButton, Segmented, Tool } from './ui';
 
@@ -102,9 +102,11 @@ export function Canvas() {
       <div ref={stage} className="canvas-stage" onWheel={(e) => { if (e.ctrlKey) step(e.deltaY < 0 ? 0.05 : -0.05); }}>
         {!trusted ? <Empty title="Preview Off">Trust this project to preview it.</Empty> : server && list.map((v) => <Phone key={`${frame.id}${v.key}`} frame={frame} scale={variants === 'type' ? scale * 0.7 : scale} variant={v} url={server.localUrl} />)}
       </div>
+      {preview.accessibility && <Spoken />}
       <div className="canvas-bar">
-        <Tool icon={CirclePlay} label="Live" on={!preview.selectable} onClick={() => configure({ selectable: false })} />
-        <Tool icon={MousePointer2} label="Selectable" on={preview.selectable} disabled={Boolean(running)} onClick={() => { configure({ selectable: true }); set({ inspector: 'attributes', inspectorOpen: true }); }} />
+        <Tool icon={CirclePlay} label="Live" on={!preview.selectable && !preview.accessibility} onClick={() => configure({ selectable: false, accessibility: false })} />
+        <Tool icon={MousePointer2} label="Selectable" on={preview.selectable} disabled={Boolean(running)} onClick={() => { configure({ selectable: true, accessibility: false }); set({ inspector: 'attributes', inspectorOpen: true }); }} />
+        <Tool icon={Accessibility} label="Accessibility Inspector" on={preview.accessibility} onClick={() => { set({ spoken: null }); configure({ accessibility: !preview.accessibility, selectable: false }); }} />
         <i className="bar-sep" />
         <MenuButton title="Variants" className={`tool ${variants !== 'none' ? 'on' : ''}`} items={() => [{ label: 'Single Device', checked: variants === 'none', run: () => setVariants('none') }, { label: 'Color Scheme Variants', checked: variants === 'scheme', run: () => setVariants('scheme') }, { label: 'Dynamic Type Variants', checked: variants === 'type', run: () => setVariants('type') }]}><Icon as={Grid2x2} size={15} /></MenuButton>
         <MenuButton title="Device Settings" className={`tool ${preview.language ? 'on' : ''}`} content={() => <DeviceSettings />}><Icon as={SunMoon} size={15} /></MenuButton>
@@ -125,6 +127,24 @@ export function Canvas() {
 export function IOSPicker({ className = 'field w-full' }: { className?: string }) {
   const ios = useStore((s) => s.preview.ios);
   return <select className={className} aria-label="Preview iOS" value={ios} onChange={(e) => configure({ ios: Number(e.target.value) as IOSVersion })}>{IOS_VERSIONS.map((v) => <option key={v} value={v}>{iosLabel(v)}</option>)}</select>;
+}
+
+/** What VoiceOver would say about the view under the pointer. */
+function Spoken() {
+  const s = useStore((x) => x.spoken);
+  const row = (name: string, value: React.ReactNode) => <><dt>{name}</dt><dd>{value}</dd></>;
+  return (
+    <section className="spoken" aria-label="Accessibility">
+      <div className="flex items-center gap-2"><b className="flex-1 truncate">{s ? s.label || 'No Label' : 'Point at a view'}</b><button type="button" className="button" onClick={runAudit}>Audit Screen</button></div>
+      {s && <dl>
+        {row('Traits', s.traits.join(', '))}
+        {s.value && row('Value', s.value)}{s.hint && row('Hint', s.hint)}
+        {row('Size', `${s.width} × ${s.height}`)}
+        {s.contrast && row('Contrast', s.contrast.ratio === null ? 'Check by eye: the background is not a solid color' : `${s.contrast.ratio.toFixed(1)} to 1 (needs ${s.contrast.needed})`)}
+      </dl>}
+      {s?.problems.map((p) => <p key={p} className="flex gap-1.5"><IssueIcon severity="warning" /><span>{p}</span></p>)}
+    </section>
+  );
 }
 
 function DeviceSettings() {

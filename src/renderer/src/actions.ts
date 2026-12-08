@@ -21,7 +21,7 @@ export async function openProject(path: string) {
   set({
     project, tree: await api.invoke('fs:tree'), dialog: project.trusted ? null : 'trust', groups: [{ tabs: [], active: null }], activeGroup: 0, buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, reports: [], tests: null, coverage: [], testError: '', console: [],
     running: null, recording: false, profile: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: project.usesSwiftUI, destination: project.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC,
-    preview: { ...get().preview, selected: 0, selectable: false, language: '', ios: savedIOS(project.root) },
+    preview: { ...get().preview, selected: 0, selectable: false, accessibility: false, language: '', ios: savedIOS(project.root) },
   });
   void refreshGit();
   if (project.trusted) await ready(project);
@@ -109,7 +109,7 @@ export async function runApp() {
   // SwiftUI apps run in the preview engine, on the canvas and any connected phone.
   set({ running: { name: project.name, debug: false, preview: true, pid: 0 }, canvasOpen: true, activity: `Running ${project.name} on ${destination.name}` });
   await api.invoke('preview:send', { type: 'restart' });
-  configure({ selected: 'app', selectable: false });
+  configure({ selected: 'app', selectable: false, accessibility: false });
   if (destination.kind === 'device') await previewOnDevice(destination.id);
 }
 

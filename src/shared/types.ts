@@ -44,7 +44,7 @@ export interface Issue {
   file?: string;
   line?: number;
   column?: number;
-  source: 'build' | 'lsp' | 'preview' | 'lint' | 'test';
+  source: 'build' | 'lsp' | 'preview' | 'lint' | 'test' | 'accessibility';
 }
 
 export interface BuildReport {
