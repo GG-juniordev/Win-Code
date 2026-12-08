@@ -9,7 +9,7 @@ import { createOnigScanner, createOnigString, loadWASM } from 'vscode-oniguruma'
 import onigUrl from 'vscode-oniguruma/release/onig.wasm?url';
 import { INITIAL, Registry, type IGrammar, type StateStack } from 'vscode-textmate';
 import swiftGrammar from 'tm-grammars/grammars/swift.json';
-import { api, get, set } from './store';
+import { api, get, set, toast } from './store';
 import { monacoTheme, palette, THEMES } from './themes';
 
 const workers: Record<string, new () => Worker> = { css: CssWorker, html: HtmlWorker, json: JsonWorker, javascript: TsWorker, typescript: TsWorker };
@@ -93,7 +93,7 @@ export function editorOptions(): monaco.editor.IStandaloneEditorConstructionOpti
     wordWrap: s.wordWrap ? 'on' : 'off', lineNumbers: s.lineNumbers ? 'on' : 'off', automaticLayout: true, scrollBeyondLastLine: true, smoothScrolling: true, glyphMargin: true, lineDecorationsWidth: 10, lineNumbersMinChars: 4,
     renderLineHighlight: 'all', roundedSelection: false, renderWhitespace: 'none', cursorBlinking: 'blink', 'semanticHighlighting.enabled': true, occurrencesHighlight: 'singleFile', stickyScroll: { enabled: false }, guides: { indentation: false, bracketPairs: false },
     bracketPairColorization: { enabled: false }, overviewRulerBorder: false, hideCursorInOverviewRuler: true, scrollbar: { verticalScrollbarSize: 6, horizontalScrollbarSize: 6, useShadows: false }, padding: { top: 4 }, fixedOverflowWidgets: true, folding: true, showFoldingControls: 'mouseover',
-    suggest: { showStatusBar: false, preview: false }, unicodeHighlight: { ambiguousCharacters: false }, contextmenu: true, tabSize: s.tabWidth,
+    suggest: { showStatusBar: false, preview: false }, unicodeHighlight: { ambiguousCharacters: false }, contextmenu: true, dropIntoEditor: { enabled: false }, tabSize: s.tabWidth,
   };
 }
 
@@ -181,3 +181,49 @@ export async function reloadDoc(path: string) {
 /** The focused editor, used by menu commands. */
 export const active: { editor: monaco.editor.IStandaloneCodeEditor | null } = { editor: null };
 export const trigger = (action: string) => { active.editor?.focus(); active.editor?.trigger('menu', action, null); };
+
+// MARK: Library snippets
+
+export const LIBRARY_MIME = 'application/x-wincode-library';
+
+/** Inserts a view or modifier from the Library near a line without splitting the code around it. */
+export function insertSnippet(editor: monaco.editor.IStandaloneCodeEditor, code: string, line: number) {
+  const model = editor.getModel()!;
+  const unit = ' '.repeat(get().settings.tabWidth);
+  const text = (n: number) => model.getLineContent(n);
+  const indent = (n: number) => /^\s*/.exec(text(n))![0];
+  const depth = (n: number) => { let d = 0; for (const c of text(n).replace(/\/\/.*|"(?:\\.|[^"\\])*"/g, '')) d += '([{'.includes(c) ? 1 : ')]}'.includes(c) ? -1 : 0; return d; };
+  const chained = (n: number) => n >= 1 && n <= model.getLineCount() && /^\s*\./.test(text(n));
+  let outside = 0;
+  for (let n = 1; n < line; n++) outside += depth(n);
+  if (!text(line).trim() && outside <= 0 || line === 1 || /^\s*import\b/.test(text(line))) { toast('Click or drop inside a view’s body', true); return; }
+
+  const isModifier = code.startsWith('.');
+  const blank = !text(line).trim();
+  let start = line;
+  while (start > 1 && !text(start).trim()) start--;
+  while (chained(start) && start > 1) start--;
+  const opens = /(\{|\bin)\s*$/.test(text(start));
+  let end = start;
+  let lead = indent(start);
+  if (opens && !isModifier) lead += unit;
+  else {
+    // Step over the whole statement and the modifiers that follow it.
+    const finish = (n: number) => { for (let d = depth(n); d > 0 && n < model.getLineCount();) d += depth(++n); return n; };
+    end = finish(start);
+    const closes = /^\s*[})]/.test(text(end));
+    while (chained(end + 1)) end = finish(end + 1);
+    if (isModifier && !closes) lead += unit;
+  }
+  const body = code.split('\n').map((l) => lead + l.replace(/^( {4})+/, (x) => unit.repeat(x.length / 4))).join('\n');
+  const fills = blank && !isModifier;
+  const range = fills ? new monaco.Range(line, 1, line, model.getLineMaxColumn(line)) : new monaco.Range(end, model.getLineMaxColumn(end), end, model.getLineMaxColumn(end));
+  editor.pushUndoStop();
+  editor.executeEdits('library', [{ range, text: fills ? body : `\n${body}` }]);
+  editor.pushUndoStop();
+  const first = fills ? line : end + 1;
+  const last = first + body.split('\n').length - 1;
+  editor.setSelection(new monaco.Range(first, lead.length + 1, last, model.getLineMaxColumn(last)));
+  editor.revealLineInCenterIfOutsideViewport(first);
+  editor.focus();
+}

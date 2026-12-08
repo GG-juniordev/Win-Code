@@ -143,17 +143,20 @@ export function SwipeRow({ style, children, actions }: Div & { actions: { label:
 export function Switch({ on, tint, disabled, onChange, label }: { on: boolean; tint: string; disabled: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} className="sw-switch" style={{ background: on ? tint : 'var(--sw-track)' }} onClick={(e) => { e.stopPropagation(); onChange(!on); }}>
-      <span style={{ transform: `translateX(${on ? 20 : 0}px)` }} />
+      <span />
     </button>
   );
 }
 
-export function Sheet({ onClose, detent, background, children, full, handle }: { onClose: () => void; detent: string; background: string; children: ReactNode; full: boolean; handle: boolean }) {
+export const LARGE_SHEET = '92%';
+export function Sheet({ onClose, detent, background, children, full, handle, glass }: { onClose: () => void; detent: string; background: string; children: ReactNode; full: boolean; handle: boolean; glass: boolean }) {
   const [dy, setDy] = useState(0);
   const from = useRef<number | null>(null);
+  // On iOS 26, partial sheets are glass panels that float clear of the screen edges.
+  const floating = glass && !full && detent !== LARGE_SHEET;
   return (
     <div className="sw-overlay" style={{ background: full ? 'none' : 'rgba(0,0,0,.2)' }} onClick={(e) => e.target === e.currentTarget && !full && onClose()}>
-      <div className="sw-sheet" style={{ height: full ? '100%' : detent, background, borderRadius: full ? 0 : '12px 12px 0 0', transform: `translateY(${dy}px)` }}>
+      <div className="sw-sheet" data-floating={floating || undefined} style={{ height: full ? '100%' : detent, background: floating ? undefined : background, borderRadius: full ? 0 : floating ? 36 : glass ? '36px 36px 0 0' : '12px 12px 0 0', transform: `translateY(${dy}px)` }}>
         {!full && (
           <div className="sw-grab"
             onPointerDown={(e) => { from.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }}

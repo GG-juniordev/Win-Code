@@ -1,6 +1,8 @@
 // Keeps preview runtimes in sync with the editor.
 import type { SourceFile } from '@preview/ast';
-import type { PreviewAssets, PreviewConfig, ServerToIde } from '@shared/previewProtocol';
+import { unguarded } from '@preview/availability';
+import { parseSwift } from '@preview/parser';
+import { IOS_VERSIONS, type IOSVersion, type PreviewAssets, type PreviewConfig, type ServerToIde } from '@shared/previewProtocol';
 import type { FileNode, Issue } from '@shared/types';
 import { docFor, listeners } from './editor';
 import { revealOffsets } from './navigate';
@@ -20,6 +22,18 @@ const parse = (path: string, source: string) => new Promise<{ file?: SourceFile;
 /** Latest successful parse of each file, also used by the Attributes inspector. */
 export const parsed = new Map<string, SourceFile>();
 const sources = new Map<string, string>();
+const parsedFrom = new Map<string, string>();
+let direct: { path: string; source: string; ast: SourceFile | undefined } | null = null;
+/** Parse of exactly this text. The worker can be an edit behind, and its offsets would then be wrong. */
+export function astOf(path: string, source: string): SourceFile | undefined {
+  if (parsedFrom.get(path) === source) return parsed.get(path);
+  if (direct?.path !== path || direct.source !== source) {
+    let ast: SourceFile | undefined;
+    try { ast = parseSwift(path, source); } catch { /* The code has a syntax error. */ }
+    direct = { path, source, ast };
+  }
+  return direct!.ast;
+}
 const latest = new Map<string, number>();
 let edits = 0;
 
@@ -42,18 +56,35 @@ async function update(path: string, source: string): Promise<boolean> {
   });
   if (!r.file) { set({ previewError: r.error ?? '' }); return false; }
   parsed.set(path, r.file);
+  parsedFrom.set(path, source);
   return true;
 }
 
 const swiftPaths = (n: FileNode | null): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? (/Tests$/.test(c.name) ? [] : swiftPaths(c)) : c.name.endsWith('.swift') && c.name !== 'Package.swift' ? [c.path] : []));
 
+/** iOS version previewed for a project, remembered between launches. */
+export const savedIOS = (root: string): IOSVersion => IOS_VERSIONS.find((v) => String(v) === localStorage.getItem(`ios:${root}`)) ?? 26;
+
+let minimumIOS = 26;
+/** Real builds reject newer APIs without an #available check; the Windows compiler cannot. */
+const tooNew = (): Issue[] => minimumIOS >= 26 ? [] : [...parsed].flatMap(([file, ast]) => unguarded(ast, minimumIOS).map((u): Issue => ({ severity: 'warning', message: `${u.name} needs iOS ${u.ios}, but this project supports iOS ${minimumIOS}. Add an #available check or raise Minimum iOS in the project settings.`, file, ...lineAt(sources.get(file) ?? '', u.offset), source: 'preview' })));
+export async function loadMinimumIOS() {
+  const before = minimumIOS;
+  const settings: Record<string, Record<string, string>> = get().project?.projectFile ? await api.invoke('project:settings').catch(() => ({})) : {};
+  const target = parseFloat(Object.values(settings)[0]?.IPHONEOS_DEPLOYMENT_TARGET ?? '');
+  minimumIOS = Number.isFinite(target) ? target : 26;
+  if (minimumIOS !== before) set((s) => ({ previewIssues: [...s.previewIssues.filter((i) => !/ needs iOS \d+, but /.test(i.message)), ...tooNew()] }));
+}
+
 /** Loads every source file and the asset catalog into the preview server. */
 export async function resetPreview() {
   const project = get().project;
   parsed.clear();
+  parsedFrom.clear();
   sources.clear();
   set({ previews: [], previewError: '', unsupported: [], previewIssues: [] });
   if (!project?.usesSwiftUI) { void api.invoke('preview:send', { type: 'reset', files: [], config: get().preview, assets: { colors: {}, images: {} } }); return; }
+  await loadMinimumIOS();
   const paths = swiftPaths(get().tree);
   await Promise.all(paths.map(async (p) => update(p, docFor(p)?.model.getValue() ?? (await api.invoke('fs:read', p).catch(() => '')))));
   if (get().project?.root !== project.root) return;
@@ -93,6 +124,7 @@ export function colorCss(contents: any): { light: string; dark: string } | null 
 
 export function configure(patch: Partial<PreviewConfig>) {
   const preview = { ...get().preview, ...patch };
+  if (patch.ios && get().project) localStorage.setItem(`ios:${get().project!.root}`, String(patch.ios));
   set({ preview });
   void api.invoke('preview:send', { type: 'config', config: preview });
 }
@@ -111,9 +143,9 @@ function received(m: ServerToIde) {
     if (!m.desktop) return;
     const runtime = /^(.*\.swift):(\d+): ([\s\S]*)$/.exec(m.error ?? '');
     const issues: Issue[] = runtime ? [{ severity: 'error', message: runtime[3], file: runtime[1], ...lineAt(sources.get(runtime[1]) ?? '', Number(runtime[2])), source: 'preview' }] : m.error ? [{ severity: 'error', message: m.error, source: 'preview' }] : [];
-    const missing: Issue[] = m.unsupported.map((u) => ({ severity: 'warning', message: `${u.replace(/^\./, 'The modifier .')} isn’t supported in previews`, source: 'preview' }));
+    const missing: Issue[] = m.unsupported.map((u) => ({ severity: 'warning', message: / requires iOS /.test(u) ? `${u}, so it isn’t shown while previewing iOS ${get().preview.ios}` : `${u.replace(/^\./, 'The modifier .')} isn’t supported in previews`, source: 'preview' }));
     const changed = JSON.stringify(get().previews) !== JSON.stringify(m.previews);
-    set({ previewError: runtime?.[3] ?? m.error ?? '', unsupported: m.unsupported, previewIssues: [...issues, ...missing], ...(changed ? { previews: m.previews } : {}) });
+    set({ previewError: runtime?.[3] ?? m.error ?? '', unsupported: m.unsupported, previewIssues: [...issues, ...missing, ...tooNew()], ...(changed ? { previews: m.previews } : {}) });
     if (changed) followEditor();
   }
 }

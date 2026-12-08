@@ -58,3 +58,36 @@ export function setModifier(c: Chain, source: string, name: string, args: string
   const at = ['font', 'fontWeight', 'bold', 'italic', 'lineLimit', 'multilineTextAlignment'].includes(name) ? c.baseEnd : c.end;
   return { start: at, end: at, text: `${lead}.${name}(${args})` };
 }
+
+// MARK: Glass and materials
+
+export interface GlassArgs { clear: boolean; tint: string; interactive: boolean; /** Shape as written, or '' for the default capsule. */ shape: string }
+
+/** Reads the arguments of `.glassEffect(…)`. */
+export function parseGlass(args: string): GlassArgs {
+  // The shape is the last argument, so everything after a top-level `in:` belongs to it.
+  let depth = 0;
+  let at = -1;
+  for (let i = 0; i < args.length && at < 0; i++) {
+    if (args[i] === '(') depth++;
+    else if (args[i] === ')') depth--;
+    else if (!depth && /^in\s*:/.test(args.slice(i)) && !/\w/.test(args[i - 1] ?? '')) at = i;
+  }
+  const glass = (at < 0 ? args : args.slice(0, at)).replace(/,\s*$/, '').trim();
+  const shape = at < 0 ? '' : args.slice(at).replace(/^in\s*:\s*/, '').trim();
+  return { clear: /^(Glass)?\s*\.clear\b/.test(glass), tint: /\.tint\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/.exec(glass)?.[1].trim() ?? '', interactive: /\.interactive\(\s*(true\s*)?\)/.test(glass), shape: /^(\.capsule|Capsule\(\))$/.test(shape) ? '' : shape };
+}
+export function formatGlass(g: GlassArgs): string {
+  const glass = `${g.clear ? '.clear' : '.regular'}${g.tint ? `.tint(${g.tint})` : ''}${g.interactive ? '.interactive()' : ''}`;
+  return [...(glass === '.regular' ? [] : [glass]), ...(g.shape ? [`in: ${g.shape}`] : [])].join(', ');
+}
+
+const MATERIAL = /^\.(ultraThin|thin|regular|thick|ultraThick)Material\b/;
+/** The material behind a view. Other backgrounds, such as colours, are left alone. */
+export const materialOf = (c: Chain) => [...c.modifiers].reverse().find((m) => m.name === 'background' && MATERIAL.test(m.args));
+export function setMaterial(c: Chain, source: string, name: string): Edit | null {
+  const now = materialOf(c);
+  if (!name) return now ? { start: now.start, end: now.end, text: '' } : null;
+  if (now) return { start: now.start, end: now.end, text: source.slice(now.start, now.end).replace(/\.(ultraThin|thin|regular|thick|ultraThick)Material\b/, `.${name}`) };
+  return setModifier({ ...c, modifiers: c.modifiers.map((m) => (m.name === 'background' ? { ...m, name: '' } : m)) }, source, 'background', `.${name}, in: .rect(cornerRadius: 16)`);
+}

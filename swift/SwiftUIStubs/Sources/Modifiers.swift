@@ -1,12 +1,13 @@
 // MARK: - Styles
 
-public enum _ButtonStyle: Sendable { case automatic, plain, bordered, borderedProminent, borderless }
+public enum _ButtonStyle: Sendable { case automatic, plain, bordered, borderedProminent, borderless, glass, glassProminent }
 public enum _ListStyle: Sendable { case automatic, plain, inset, grouped, insetGrouped, sidebar }
 public enum _PickerStyle: Sendable { case automatic, segmented, menu, wheel, inline, navigationLink }
 public enum _TextFieldStyle: Sendable { case automatic, plain, roundedBorder }
 public enum _ToggleStyle: Sendable { case automatic, `switch`, button }
 public enum _ProgressStyle: Sendable { case automatic, linear, circular }
 public enum _TabStyle: Sendable { case automatic, page }
+public enum _LabelStyle: Sendable { case automatic, iconOnly, titleOnly, titleAndIcon }
 public enum ControlSize: Sendable { case mini, small, regular, large, extraLarge }
 public enum ButtonBorderShape: Sendable { case automatic, capsule, roundedRectangle, circle }
 public enum _TitleDisplayMode: Sendable { case automatic, inline, large }
@@ -95,6 +96,37 @@ extension View {
     public func transition(_ transition: AnyTransition) -> some View { _StubView() }
 }
 
+// MARK: - Liquid Glass (iOS 26)
+
+public struct Glass: Equatable, Sendable {
+    public static var regular: Glass { _stub() }
+    public static var clear: Glass { _stub() }
+    public static var identity: Glass { _stub() }
+    public func tint(_ color: Color?) -> Glass { _stub() }
+    public func interactive(_ isEnabled: Bool = true) -> Glass { _stub() }
+}
+public struct GlassEffectTransition: Sendable {
+    public static var identity: GlassEffectTransition { _stub() }
+    public static var matchedGeometry: GlassEffectTransition { _stub() }
+    public static var materialize: GlassEffectTransition { _stub() }
+}
+public struct GlassEffectContainer<Content: View>: View {
+    public typealias Body = Never
+    public init(spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {}
+}
+@propertyWrapper public struct Namespace {
+    public struct ID: Hashable, Sendable {}
+    public init() {}
+    public var wrappedValue: ID { _stub() }
+}
+extension View {
+    /// Places Liquid Glass behind the view, shaped as a capsule unless you pass another shape. Requires iOS 26.
+    public func glassEffect<S: Shape>(_ glass: Glass = .regular, in shape: S = Capsule()) -> some View { _StubView() }
+    public func glassEffectID<ID: Hashable & Sendable>(_ id: ID?, in namespace: Namespace.ID) -> some View { _StubView() }
+    public func glassEffectUnion<ID: Hashable & Sendable>(id: ID?, namespace: Namespace.ID) -> some View { _StubView() }
+    public func glassEffectTransition(_ transition: GlassEffectTransition) -> some View { _StubView() }
+}
+
 // MARK: - Text
 
 extension View {
@@ -168,6 +200,7 @@ extension View {
 extension View {
     public func buttonStyle(_ style: _ButtonStyle) -> some View { _StubView() }
     public func buttonStyle<S: ButtonStyle>(_ style: S) -> some View { _StubView() }
+    public func labelStyle(_ style: _LabelStyle) -> some View { _StubView() }
     public func buttonBorderShape(_ shape: ButtonBorderShape) -> some View { _StubView() }
     public func controlSize(_ size: ControlSize) -> some View { _StubView() }
     public func listStyle(_ style: _ListStyle) -> some View { _StubView() }

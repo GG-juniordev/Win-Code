@@ -1,0 +1,144 @@
+/* Liquid Glass (iOS 26). A surface is a sibling behind the content, never a parent of it, because
+   an element with a backdrop filter stops glass inside it from seeing the page. */
+
+.lg, .lg-host {
+  --lg-fill: rgba(255, 255, 255, .42);
+  --lg-sheen: rgba(255, 255, 255, .38);
+  --lg-rim: rgba(255, 255, 255, .95);
+  --lg-rim-far: rgba(255, 255, 255, .55);
+  --lg-top: rgba(255, 255, 255, .45);
+  --lg-bottom: rgba(0, 0, 0, .15);
+  --lg-shadow: 0 8px 28px rgba(0, 0, 0, .13), 0 1px 4px rgba(0, 0, 0, .08);
+  --lg-filter: blur(24px) saturate(180%) brightness(1.08);
+  --lg-lens: saturate(112%) brightness(1.06);
+}
+.lg.lg-dark, .lg-host.lg-dark {
+  --lg-fill: rgba(44, 44, 48, .48);
+  --lg-sheen: rgba(255, 255, 255, .1);
+  --lg-rim: rgba(255, 255, 255, .5);
+  --lg-rim-far: rgba(255, 255, 255, .22);
+  --lg-top: rgba(255, 255, 255, .28);
+  --lg-bottom: rgba(0, 0, 0, .35);
+  --lg-shadow: 0 8px 28px rgba(0, 0, 0, .4), 0 1px 4px rgba(0, 0, 0, .3);
+  --lg-lens: saturate(120%) brightness(1.18);
+}
+.lg { position: relative; isolation: isolate; }
+
+.lg-surface { position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: 9999px; }
+.lg-surface > i { position: absolute; inset: 0; border-radius: inherit; }
+/* A circle keeps its shape inside content that is not square. */
+.lg-circle { container-type: size; }
+.lg-circle > i { inset: auto; left: 50%; top: 50%; width: min(100cqw, 100cqh); aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; }
+
+/* The body: blurred backdrop, tint, a sheen from above and specular edges. */
+.lg-body {
+  -webkit-backdrop-filter: var(--lg-filter); backdrop-filter: var(--lg-filter);
+  background: linear-gradient(to bottom, var(--lg-sheen), transparent 55%), linear-gradient(var(--lg-tint, transparent), var(--lg-tint, transparent)), var(--lg-fill);
+  box-shadow: inset 0 1px 0 var(--lg-top), inset 0 -1px 0 var(--lg-bottom), inset 0 0 14px rgba(255, 255, 255, .1), var(--lg-shadow);
+  overflow: hidden;
+}
+/* The lens: a ring that brightens whatever colour is behind it, like light bending at the rim. */
+.lg-lens {
+  padding: 3px;
+  -webkit-backdrop-filter: var(--lg-lens); backdrop-filter: var(--lg-lens);
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* The rim: a hairline lit from the top left, with a softer reflection opposite. */
+.lg-rim::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; background: linear-gradient(135deg, var(--lg-rim), transparent 38%, transparent 62%, var(--lg-rim-far)); pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.lg-clear { --lg-fill: rgba(255, 255, 255, .08); --lg-sheen: rgba(255, 255, 255, .16); --lg-filter: blur(4px) saturate(140%) brightness(1.06); }
+.lg-dark .lg-clear { --lg-fill: rgba(0, 0, 0, .12); --lg-sheen: rgba(255, 255, 255, .08); }
+
+/* Interactive glass swells under the finger and glows where it is touched. */
+.lg-interactive { transition: scale .5s cubic-bezier(.3, 1.9, .5, 1); }
+.lg-interactive .lg-body::after { content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity .4s; background: radial-gradient(circle 90px at var(--lg-x, 50%) var(--lg-y, 50%), rgba(255, 255, 255, .6), transparent); }
+.lg-interactive[data-pressed] { scale: 1.06; transition: scale .18s ease-out; }
+.lg-interactive[data-pressed] .lg-body::after { opacity: 1; transition: opacity .1s; }
+@media (hover: hover) {
+  .lg-interactive:hover:not([data-pressed]) { scale: 1.015; }
+  .lg-interactive:hover:not([data-pressed]) .lg-body::after { opacity: .35; }
+}
+
+/* GlassEffectContainer: nearby surfaces are replaced by one shape that flows between them. */
+.lg-surface[data-merged] { visibility: hidden; }
+.lg-union { position: absolute; inset: 0; z-index: -1; pointer-events: none; -webkit-backdrop-filter: var(--lg-filter); backdrop-filter: var(--lg-filter); background: var(--lg-fill); }
+.lg-union-art { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; overflow: visible; pointer-events: none; }
+
+/* MARK: Navigation bar, toolbar and search */
+
+.lg-nav { position: relative; }
+.lg-header { position: absolute; left: 0; right: 0; top: 0; z-index: 2; pointer-events: none; }
+.lg-header > div { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 54px; padding: 0 16px; gap: 8px; }
+.lg-header > div > div { display: flex; gap: 8px; }
+.lg-header > div > div:last-child { justify-content: flex-end; }
+.lg-header button, .lg-header input, .lg-header select, .lg-footer > * { pointer-events: auto; }
+.lg-header strong { font-weight: 600; white-space: nowrap; }
+.lg-header strong[data-collapsed] { opacity: 0; transition: opacity .2s; }
+.lg-nav[data-scrolled] .lg-header strong[data-collapsed] { opacity: 1; }
+/* Content fades and blurs as it slides under the bars. */
+.lg-header::before, .lg-footer::before { content: ''; position: absolute; inset: 0 0 -14px; pointer-events: none; opacity: 0; transition: opacity .2s; background: linear-gradient(var(--lg-page), transparent); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); -webkit-mask: linear-gradient(#000 45%, transparent); mask: linear-gradient(#000 45%, transparent); }
+.lg-nav[data-scrolled] .lg-header::before { opacity: .9; }
+.lg-footer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; justify-content: center; align-items: center; gap: 8px; padding: 0 21px; pointer-events: none; }
+.lg-footer::before { content: none; }
+.lg-bar { display: flex; align-items: center; justify-content: center; gap: 18px; height: 44px; min-width: 44px; padding: 0 13px; border-radius: 22px; }
+.lg-bar.lg-back { padding: 0; width: 44px; }
+.lg-footer .lg-bar { height: 48px; min-width: 48px; border-radius: 24px; }
+.lg-search { flex: 1; justify-content: flex-start; gap: 8px; padding: 0 16px; }
+
+/* MARK: Tab bar */
+
+.lg-tabs { position: absolute; left: 21px; right: 21px; z-index: 3; display: flex; justify-content: center; gap: 8px; pointer-events: none; }
+.lg-tabs[data-split] { justify-content: space-between; }
+.lg-tabbar { display: flex; height: 62px; padding: 4px; border-radius: 31px; min-width: 0; pointer-events: auto; }
+.lg-tabbar > button { position: relative; flex: 0 1 94px; width: 94px; min-width: 0; height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 27px; transition: color .2s; }
+.lg-tabbar > button.lg-tabsearch { width: 54px; flex: none; }
+.lg-tabbar > .lg-pill { position: absolute; left: 4px; top: 4px; height: 54px; border-radius: 27px; background: rgba(118, 118, 128, .16); transition: translate .45s cubic-bezier(.3, 1.35, .5, 1); z-index: -1; }
+.lg-dark .lg-pill { background: rgba(255, 255, 255, .14); }
+.lg-tabbar b { position: absolute; top: 3px; left: calc(50% + 6px); min-width: 18px; padding: 0 5px; border-radius: 9px; background: #ff383c; color: #fff; font-size: 12px; line-height: 18px; font-weight: 400; }
+
+/* MARK: Standard controls */
+
+.ios26 .sw-switch { width: 64px; height: 28px; border-radius: 14px; }
+.ios26 .sw-switch span { width: 39px; height: 24px; border-radius: 12px; }
+.ios26 .sw-switch[aria-checked='true'] span { transform: translateX(21px); }
+.ios26 .sw-switch span, .ios26 .sw-slider::-webkit-slider-thumb { transition: transform .35s cubic-bezier(.3, 1.35, .5, 1), scale .3s cubic-bezier(.3, 1.6, .5, 1), background .2s; }
+.ios26 .sw-switch:active span { scale: 1.3 1.4; background: rgba(255, 255, 255, .35); box-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 rgba(0, 0, 0, .15), inset 0 0 6px rgba(255, 255, 255, .6), 0 3px 10px rgba(0, 0, 0, .18); }
+.ios26 .sw-slider { height: 6px; border-radius: 3px; }
+.ios26 .sw-slider::-webkit-slider-thumb { width: 38px; height: 24px; border-radius: 12px; }
+.ios26 .sw-slider:active::-webkit-slider-thumb { scale: 1.25; background: rgba(255, 255, 255, .4); box-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 rgba(0, 0, 0, .15), inset 0 0 6px rgba(255, 255, 255, .6), 0 3px 10px rgba(0, 0, 0, .18); }
+.ios26 .sw-stepper { border-radius: 16px; }
+.ios26 .sw-segments { height: 36px; border-radius: 18px; }
+.ios26 .sw-segments > i { border-radius: 16px; }
+.ios26 .sw-row { min-height: 52px; }
+.ios26 .sw-search { border-radius: 22px; padding: 11px 14px; }
+.ios26 .sw-date { border-radius: 18px; }
+/* Bordered buttons stay flat on iOS 26, with a capsule shape and a faint specular edge. */
+.lg-edge { box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .45), inset 0 -.5px 0 rgba(0, 0, 0, .08); }
+
+/* Panels hold only their own content, so the filter can sit on the panel itself. */
+.ios26 .sw-menu, .ios26 .sw-alert, .ios26 .sw-actions, .ios26 .sw-sheet[data-floating] {
+  background: rgba(250, 250, 252, .66); -webkit-backdrop-filter: blur(30px) saturate(180%) brightness(1.08); backdrop-filter: blur(30px) saturate(180%) brightness(1.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), inset 0 0 0 .5px rgba(255, 255, 255, .5), inset 0 -1px 0 rgba(0, 0, 0, .1), 0 14px 50px rgba(0, 0, 0, .22);
+}
+.ios26.dark .sw-menu, .ios26.dark .sw-alert, .ios26.dark .sw-actions, .ios26.dark .sw-sheet[data-floating] {
+  background: rgba(38, 38, 42, .66);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), inset 0 0 0 .5px rgba(255, 255, 255, .14), inset 0 -1px 0 rgba(0, 0, 0, .3), 0 14px 50px rgba(0, 0, 0, .5);
+}
+.ios26 .sw-menu { border-radius: 26px; padding: 8px 0; }
+.ios26 .sw-menuitem { border: 0; padding: 11px 20px; }
+.ios26 .sw-alert, .ios26 .sw-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 14px; text-align: left; border-radius: 34px; }
+.ios26 .sw-alert { width: 300px; }
+.ios26 .sw-alert > *, .ios26 .sw-actions > * { grid-column: span 2; }
+.ios26 .sw-alert[data-pair] > button { grid-column: span 1; }
+.ios26 .sw-alert header, .ios26 .sw-actions header { padding: 8px 10px 12px; justify-items: start; font-size: 15px; }
+.ios26 .sw-alert > button, .ios26 .sw-actions > button { border: 0; min-height: 48px; border-radius: 24px; font-size: 17px; text-align: center; }
+.ios26 .sw-sheet[data-floating] { width: calc(100% - 16px); margin-bottom: 8px; }
+
+@media (prefers-reduced-transparency: reduce) {
+  .lg, .lg-host { --lg-fill: rgba(246, 246, 248, .97); --lg-filter: none; }
+  .lg.lg-dark, .lg-host.lg-dark { --lg-fill: rgba(44, 44, 46, .97); }
+  .lg-lens { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .lg-interactive, .lg-interactive[data-pressed] { scale: none; transition: none; } }

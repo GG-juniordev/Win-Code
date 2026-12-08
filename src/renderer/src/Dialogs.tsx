@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Cloud, FolderOpen, Package, Plus, Smartphone, SquareTerminal, Download, ExternalLink } from 'lucide-react';
 import type { CloudRun, CloudStatus, DriverHealth, FileNode, RecentProject, TemplateId, ToolchainInfo } from '@shared/types';
 import { closeProject, debugEnabled, openProject, previewOnDevice, refreshTree, runArgs, trustProject, updateSettings } from './actions';
+import { IOSPicker } from './Canvas';
 import { commands } from './commands';
 import { workspaceSymbols } from './lsp';
 import { openFile } from './navigate';
@@ -163,7 +164,7 @@ function Scheme() {
   const [args, setArgs] = useState(runArgs().join('\n'));
   const [debug, setDebug] = useState(debugEnabled());
   const save = () => { localStorage.setItem(`args:${root}`, JSON.stringify(args.split('\n').map((a) => a.trim()).filter(Boolean))); localStorage.setItem(`debug:${root}`, String(debug)); close(); };
-  return <Modal title={`Edit Scheme: ${get().project!.name}`} width={440} footer={<><button type="button" className="button" onClick={close}>Cancel</button><button type="button" className="button primary" onClick={save}>Save</button></>}><Section title="Run"><Check checked={debug} onChange={setDebug}>Debug executable</Check></Section><Section title="Arguments Passed on Launch"><textarea className="field" rows={5} aria-label="Launch arguments" placeholder="One argument per line" value={args} onChange={(e) => setArgs(e.target.value)} /></Section>{get().project!.usesSwiftUI && <p className="p-3 text-secondary">SwiftUI apps run in the preview engine, so these options apply only to command line programs.</p>}</Modal>;
+  return <Modal title={`Edit Scheme: ${get().project!.name}`} width={440} footer={<><button type="button" className="button" onClick={close}>Cancel</button><button type="button" className="button primary" onClick={save}>Save</button></>}><Section title="Run"><Check checked={debug} onChange={setDebug}>Debug executable</Check></Section>{get().project!.usesSwiftUI && <Section title="Preview"><Row name="iOS Version"><IOSPicker /></Row></Section>}<Section title="Arguments Passed on Launch"><textarea className="field" rows={5} aria-label="Launch arguments" placeholder="One argument per line" value={args} onChange={(e) => setArgs(e.target.value)} /></Section>{get().project!.usesSwiftUI && <p className="p-3 text-secondary">SwiftUI apps run in the preview engine, so the debug and argument options apply only to command line programs.</p>}</Modal>;
 }
 
 const Shortcuts = () => <Modal title="Keyboard Shortcuts" width={460} height={520}><div className="grid gap-0.5 p-3">{Object.values(commands).filter((c) => c.key).map((c) => <div key={c.title + c.key} className="flex h-6 items-center"><span className="flex-1">{c.title}</span><kbd className="text-secondary">{c.key}</kbd></div>)}</div></Modal>;

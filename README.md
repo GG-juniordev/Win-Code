@@ -25,6 +25,14 @@ pnpm start
 
 SwiftUI does not exist on Windows. The preview engine is an interpreter for a subset of Swift that draws SwiftUI look-alikes in HTML. Most views and modifiers it cannot draw are listed in the Issue navigator; a few with no visible effect in a preview are ignored. Code completion for SwiftUI covers what `swift/SwiftUIStubs` declares.
 
+## iOS versions and Liquid Glass
+
+Pick iOS 17, 18 or 26 in the canvas toolbar, the scheme editor or the project settings. The canvas and connected phones switch together and keep their state, and `#available(iOS …)` follows the choice. iOS 17 and 18 look the same, because their standard controls do.
+
+Liquid Glass is an approximation in CSS and SVG (`packages/swift-preview/src/liquid-glass.css`): it blurs, tints and lights what is behind it, but does not bend it like the real material. Real builds of glass code need Xcode 26, which the cloud workflow uses. WinCode warns when code uses an iOS 26 API that the project's minimum iOS does not allow.
+
+The Library (`Ctrl+Shift+L`) has views, modifiers and glass templates to click or drag into the editor.
+
 ## Preview on a phone
 
 - **Android:** turn on USB debugging and connect the cable. WinCode forwards the port and opens the preview. Needs `winget install Google.PlatformTools`.

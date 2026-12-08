@@ -1,7 +1,13 @@
 // Messages between the IDE, the preview server and preview runtimes (canvas or phone).
 import type { SourceFile } from '@preview/ast';
 
+/** iOS releases the preview can imitate, newest first. */
+export const IOS_VERSIONS = [26, 18, 17] as const;
+export type IOSVersion = (typeof IOS_VERSIONS)[number];
+export const iosLabel = (v: IOSVersion) => (v === 26 ? 'iOS 26 (Liquid Glass)' : `iOS ${v}`);
+
 export interface PreviewConfig {
+  ios: IOSVersion;
   /** Index into the list of previews, or 'app' to run the @main scene. */
   selected: number | 'app';
   colorScheme: 'light' | 'dark';

@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Clock, FileText, HelpCircle, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { GitCommit } from '@shared/types';
-import { findChain, setModifier, setText, type Edit } from './attributes';
+import { findChain, formatGlass, materialOf, parseGlass, setMaterial, setModifier, setText, type Chain, type Edit, type GlassArgs } from './attributes';
 import { docFor } from './editor';
 import { hoverAt } from './lsp';
 import { openTab } from './navigate';
-import { parsed } from './preview';
+import { astOf } from './preview';
 import { activeTab, api, baseName, isFile, set, useStore, type InspectorTab } from './store';
-import { ago, Commit, Empty, FileIcon, Icon, MenuButton, NumberField, Row, Section } from './ui';
+import { ago, Check, Commit, Empty, FileIcon, Icon, MenuButton, NumberField, Row, Section } from './ui';
 
 const TABS: [InspectorTab, typeof Clock, string][] = [['file', FileText, 'File'], ['history', Clock, 'History'], ['help', HelpCircle, 'Quick Help'], ['attributes', SlidersHorizontal, 'Attributes']];
 
@@ -80,28 +80,40 @@ const EXTRA: [string, string, string][] = [
   ['Fill Width', 'frame', 'maxWidth: .infinity'], ['Rotation', 'rotationEffect', '.degrees(45)'], ['Scale', 'scaleEffect', '1.2'], ['Offset', 'offset', 'x: 0, y: 8'], ['Line Limit', 'lineLimit', '1'], ['Tint', 'tint', '.orange'], ['Disabled', 'disabled', 'true'], ['Accessibility Label', 'accessibilityLabel', '"Label"'],
 ];
 
+const BUTTON_STYLES = ['plain', 'bordered', 'borderedProminent', 'borderless', 'glass', 'glassProminent'];
+const MATERIALS = ['ultraThinMaterial', 'thinMaterial', 'regularMaterial', 'thickMaterial', 'ultraThickMaterial'];
+const shapeKind = (s: string) => (!s ? 'capsule' : /^(\.circle|Circle\(\))$/.test(s) ? 'circle' : /^(\.rect|RoundedRectangle)\(cornerRadius:/.test(s) ? 'rounded' : 'custom');
+
 function AttributesInspector() {
   const selection = useStore((s) => s.selection);
   const previews = useStore((s) => s.previews);
   const latency = useStore((s) => s.latency);
   void previews;
   void latency;
+  const [, redraw] = useState(0);
   const doc = selection && docFor(selection.file);
-  const ast = selection && parsed.get(selection.file);
-  const source = doc?.model.getValue() ?? '';
-  const chain = ast && doc ? findChain(ast, source, selection!.start) : null;
+  const read = () => {
+    const source = doc?.model.getValue() ?? '';
+    const ast = doc && astOf(selection!.file, source);
+    return { source, chain: ast ? findChain(ast, source, selection!.start) : null };
+  };
+  const { chain } = read();
   if (!chain || !doc) return <Empty>Turn on Selectable mode in the canvas, then click a view to edit it.</Empty>;
 
-  const apply = (e: Edit | null) => {
+  // Edits are worked out when they happen, because the code may have changed since this was drawn.
+  const apply = (make: (c: Chain, source: string) => Edit | null) => {
+    const now = read();
+    const e = now.chain && make(now.chain, now.source);
     if (!e) return;
     const from = doc.model.getPositionAt(e.start);
     const to = doc.model.getPositionAt(e.end);
     doc.model.pushStackElement();
     doc.model.pushEditOperations([], [{ range: { startLineNumber: from.lineNumber, startColumn: from.column, endLineNumber: to.lineNumber, endColumn: to.column }, text: e.text }], () => null);
     doc.model.pushStackElement();
+    redraw((n) => n + 1);
   };
   const mod = (name: string) => [...chain.modifiers].reverse().find((m) => m.name === name)?.args;
-  const put = (name: string, args: string | null) => apply(setModifier(chain, source, name, args));
+  const put = (name: string, args: string | null) => apply((c, s) => setModifier(c, s, name, args));
   const choice = (label: string, name: string, options: string[]) => {
     const now = mod(name);
     const value = now?.replace(/^\.|^Color\./, '') ?? '';
@@ -115,17 +127,35 @@ function AttributesInspector() {
     put('frame', args || null);
   };
   const pad = mod('padding');
+  const glassArgs = mod('glassEffect');
+  const glass = parseGlass(glassArgs ?? '');
+  const setGlass = (patch: Partial<GlassArgs>) => apply((c, s) => setModifier(c, s, 'glassEffect', formatGlass({ ...parseGlass([...c.modifiers].reverse().find((m) => m.name === 'glassEffect')?.args ?? ''), ...patch })));
+  const tint = glass.tint.replace(/^\.|^Color\./, '');
+  const shape = shapeKind(glass.shape);
+  const radius = /cornerRadius:\s*([\d.]+)/.exec(glass.shape)?.[1] ?? '';
   return (
     <>
       <Section title={chain.base}>
-        {chain.text && <Row name="Text"><Commit value={chain.text.value} label="Text" className="field w-full" onCommit={(v) => apply(setText(chain, v))} /></Row>}
+        {chain.text && <Row name="Text"><Commit value={chain.text.value} label="Text" className="field w-full" onCommit={(v) => apply((c) => setText(c, v))} /></Row>}
         {choice('Font', 'font', FONTS)}{choice('Weight', 'fontWeight', WEIGHTS)}{choice('Color', mod('foregroundColor') !== undefined ? 'foregroundColor' : 'foregroundStyle', COLORS)}
+        {chain.base === 'Button' && choice('Button Style', 'buttonStyle', BUTTON_STYLES)}
+      </Section>
+      <Section title="Glass / Material">
+        <Row name="Liquid Glass"><Check checked={glassArgs !== undefined} onChange={(on) => put('glassEffect', on ? '' : null)}>Glass Effect</Check></Row>
+        {glassArgs !== undefined && <>
+          <Row name="Style"><select className="field w-full" aria-label="Glass Style" value={glass.clear ? 'clear' : 'regular'} onChange={(e) => setGlass({ clear: e.target.value === 'clear' })}><option value="regular">Regular</option><option value="clear">Clear</option></select></Row>
+          <Row name="Tint"><select className="field w-full" aria-label="Glass Tint" value={tint} onChange={(e) => setGlass({ tint: e.target.value && `.${e.target.value}` })}><option value="">None</option>{tint && !COLORS.includes(tint) && <option value={tint}>{glass.tint}</option>}{COLORS.map((c) => <option key={c}>{c}</option>)}</select></Row>
+          <Row name="Shape"><select className="field w-full" aria-label="Glass Shape" value={shape} onChange={(e) => setGlass({ shape: { capsule: '', circle: '.circle', rounded: `.rect(cornerRadius: ${radius || 16})` }[e.target.value] ?? glass.shape })}><option value="capsule">Capsule</option><option value="circle">Circle</option><option value="rounded">Rounded Rectangle</option>{shape === 'custom' && <option value="custom">{glass.shape}</option>}</select></Row>
+          {shape === 'rounded' && radius && <Row name="Radius"><NumberField value={radius} label="Glass Radius" onCommit={(v) => { if (/^\d+(\.\d+)?$/.test(v)) setGlass({ shape: glass.shape.replace(/cornerRadius:\s*[\d.]+/, `cornerRadius: ${v}`) }); }} /></Row>}
+          <Row name="Touch"><Check checked={glass.interactive} onChange={(interactive) => setGlass({ interactive })}>Interactive</Check></Row>
+        </>}
+        <Row name="Material"><select className="field w-full" aria-label="Material" value={materialOf(chain)?.args.match(/^\.(\w+)/)?.[1] ?? ''} onChange={(e) => apply((c, s) => setMaterial(c, s, e.target.value))}><option value="">None</option>{MATERIALS.map((m) => <option key={m}>{m}</option>)}</select></Row>
       </Section>
       <Section title="Padding"><Row name="Amount"><NumberField value={pad === undefined ? '' : pad || '16'} label="Padding" onCommit={(v) => put('padding', v === '' ? null : /^\d+(\.\d+)?$/.test(v) ? v : pad ?? '')} /></Row></Section>
       <Section title="Frame"><Row name="Width"><NumberField value={dimension('width')} label="Width" onCommit={(v) => setFrame('width', v)} /></Row><Row name="Height"><NumberField value={dimension('height')} label="Height" onCommit={(v) => setFrame('height', v)} /></Row></Section>
       <Section title="Modifiers">
-        {chain.modifiers.map((m, i) => <div key={i} className="flex items-center gap-1.5 font-mono text-[11px]"><span className="flex-1 truncate" title={`.${m.name}(${m.args})`}>.{m.name}({m.args})</span><button type="button" aria-label={`Remove ${m.name}`} className="text-tertiary hover:text-error" onClick={() => apply({ start: m.start, end: m.end, text: '' })}><Trash2 size={11} /></button></div>)}
-        <MenuButton className="button" items={() => EXTRA.map(([label, name, args]) => ({ label, run: () => apply({ start: chain.end, end: chain.end, text: setModifier({ ...chain, modifiers: chain.modifiers.filter((m) => m.name !== name) }, source, name, args)!.text }) }))}>Add Modifier</MenuButton>
+        {chain.modifiers.map((m, i) => <div key={i} className="flex items-center gap-1.5 font-mono text-[11px]"><span className="flex-1 truncate" title={`.${m.name}(${m.args})`}>.{m.name}({m.args})</span><button type="button" aria-label={`Remove ${m.name}`} className="text-tertiary hover:text-error" onClick={() => apply((c) => { const x = c.modifiers[i]; return x?.name === m.name ? { start: x.start, end: x.end, text: '' } : null; })}><Trash2 size={11} /></button></div>)}
+        <MenuButton className="button" items={() => EXTRA.map(([label, name, args]) => ({ label, run: () => apply((c, s) => ({ start: c.end, end: c.end, text: setModifier({ ...c, modifiers: c.modifiers.filter((m) => m.name !== name) }, s, name, args)!.text })) }))}>Add Modifier</MenuButton>
       </Section>
     </>
   );

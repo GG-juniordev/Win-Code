@@ -6,9 +6,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'vite';
 import { PreviewServer } from '../../src/main/services/previewServer';
 import { parseSwift } from '@preview/parser';
+import { LIBRARY } from '../../src/renderer/src/libraryItems';
 import type { PreviewConfig, ServerToIde } from '@shared/previewProtocol';
 
-const config: PreviewConfig = { selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false };
+const config: PreviewConfig = { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false };
 const read = (f: string) => readFileSync(`tests/fixtures/${f}`, 'utf8');
 const messages: ServerToIde[] = [];
 let server: PreviewServer;
@@ -135,6 +136,85 @@ describe('preview runtime', () => {
     await page.mouse.up();
     await page.getByText('dropped').waitFor();
     await expect.poll(() => logs('print')).toEqual(['log 0 -> 1\n']);
+    expect(logs('error')).toEqual([]);
+  });
+
+  it('draws Liquid Glass and switches iOS version without losing state', async () => {
+    const r = await show(['Glass.swift']);
+    expect(r.unsupported).toEqual([]);
+    await page.getByText('New look').waitFor();
+    await page.getByRole('button', { name: 'Glass', exact: true }).click();
+    await page.getByText('Taps 1').waitFor();
+    expect(await page.locator('.lg-union').count()).toBe(1);
+    expect(await page.locator('.lg-surface[data-merged]').count()).toBe(3);
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(600);
+    await shot('glass');
+    for (const [ios, look] of [[18, 'Middle look'], [17, 'Old look']] as const) {
+      messages.length = 0;
+      server.send({ type: 'config', config: { ...config, ios } });
+      await page.getByText(look).waitFor();
+      expect(await page.getByText('Taps 1').count()).toBe(1);
+      expect(await page.locator('.lg-surface').count()).toBe(0);
+      const last = messages.findLast((m) => m.type === 'rendered') as Extract<ServerToIde, { type: 'rendered' }>;
+      expect(last.unsupported).toContain('.glassEffect requires iOS 26');
+    }
+    await shot('glass-ios17');
+    server.send({ type: 'config', config: { ...config, colorScheme: 'dark' } });
+    await page.getByText('New look').waitFor();
+    expect(await page.getByText('Taps 1').count()).toBe(1);
+    await page.waitForTimeout(400);
+    await shot('glass-dark');
+  });
+
+  it('renders every Library item', async () => {
+    messages.length = 0;
+    const code = LIBRARY.map((i) => (i.code.startsWith('.') ? `Text("x")\n${i.code}` : i.code)).map((c) => `Group {\n${c}\n}`).join('\n');
+    server.send({ type: 'reset', files: [parseSwift('L.swift', `import SwiftUI\n#Preview { ScrollView { VStack { ${code} } } }`)], config, assets: { colors: {}, images: {} } });
+    await expect.poll(() => messages.some((m) => m.type === 'rendered')).toBe(true);
+    const last = messages.findLast((m) => m.type === 'rendered') as Extract<ServerToIde, { type: 'rendered' }>;
+    expect(last.error).toBeUndefined();
+    expect(last.unsupported).toEqual([]);
+    await page.waitForTimeout(300);
+    await shot('library-items');
+  });
+
+  it('morphs tab bars, navigation bars, sheets and alerts for iOS 26', async () => {
+    for (const scheme of ['light', 'dark'] as const) {
+      const r = await show(['Glass.swift'], { selected: 1, colorScheme: scheme });
+      expect(r.unsupported).toEqual([]);
+      await page.waitForTimeout(300);
+      await shot(`glass-app-${scheme}`);
+    }
+    await show(['Glass.swift'], { selected: 1 });
+    const bar = (await page.locator('.lg-tabbar').first().boundingBox())!;
+    expect(bar.x).toBeGreaterThan(15);
+    expect(bar.y + bar.height).toBeLessThan(840);
+    await page.mouse.move(200, 400);
+    await page.mouse.wheel(0, 260);
+    await page.waitForTimeout(400);
+    await shot('glass-app-scrolled');
+    await page.getByRole('button', { name: 'Alert' }).click();
+    await page.waitForTimeout(300);
+    await shot('glass-alert');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'OK' }).click();
+    expect(logs('print')).toEqual(['ok\n']);
+    await page.getByRole('button', { name: 'Sheet' }).click();
+    await page.waitForTimeout(500);
+    await shot('glass-sheet');
+    await page.mouse.click(200, 100);
+    await page.getByRole('tab', { name: 'Settings' }).click();
+    await page.waitForTimeout(500);
+    await shot('glass-settings');
+    await page.getByText('Details').click();
+    await page.getByText('Detail page').waitFor();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('switch').click();
+    server.send({ type: 'config', config: { ...config, selected: 1, ios: 17 } });
+    await page.locator('.sw-tabs').waitFor();
+    expect(await page.getByRole('switch').getAttribute('aria-checked')).toBe('false');
+    await page.waitForTimeout(300);
+    await shot('glass-app-ios17');
     expect(logs('error')).toEqual([]);
   });
 

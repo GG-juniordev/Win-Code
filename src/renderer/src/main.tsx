@@ -7,6 +7,7 @@ import { Dialogs, Welcome } from './Dialogs';
 import { applySettings, setupEditor } from './editor';
 import { EditorGroup } from './EditorArea';
 import { Inspectors } from './Inspectors';
+import { registerSnippets } from './Library';
 import { setupLanguageServer } from './lsp';
 import { Navigators } from './Navigators';
 import { setupPreview } from './preview';
@@ -49,6 +50,7 @@ function App() {
 
 setupEditor();
 setupLanguageServer();
+registerSnippets();
 setupPreview();
 setupEvents();
 setupKeys();

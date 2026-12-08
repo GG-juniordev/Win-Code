@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Plus } from 'lucide-react';
 import { editorOptions, monaco } from './editor';
 import { openFile } from './navigate';
-import { colorCss, readCatalog, resetPreview, type CatalogItem } from './preview';
+import { IOSPicker } from './Canvas';
+import { loadMinimumIOS, colorCss, readCatalog, resetPreview, type CatalogItem } from './preview';
 import { api, attempt, baseName, useStore } from './store';
 import { Check, Commit, Empty, FilterField, IssueIcon, MenuButton, Row, Section, Segmented } from './ui';
 
@@ -34,8 +35,8 @@ function ProjectSettings() {
   const load = () => void attempt(api.invoke('project:settings')).then((s) => s && setAll(s));
   useEffect(load, [project]);
   const configs = Object.keys(all);
-  const put = async (config: string, key: string, value: string) => { await attempt(api.invoke('project:setSetting', config, key, value === '' ? null : value)); load(); };
-  const both = async (key: string, value: string) => { for (const c of configs) await attempt(api.invoke('project:setSetting', c, key, value === '' ? null : value)); load(); };
+  const put = async (config: string, key: string, value: string) => { await attempt(api.invoke('project:setSetting', config, key, value === '' ? null : value)); load(); void loadMinimumIOS(); };
+  const both = async (key: string, value: string) => { for (const c of configs) await attempt(api.invoke('project:setSetting', c, key, value === '' ? null : value)); load(); void loadMinimumIOS(); };
   const simple = (key: string) => <Row key={key} name={TITLES[key] ?? key}><Commit value={all[configs[0]]?.[key] ?? ''} label={TITLES[key] ?? key} className="field w-72" onCommit={(v) => void both(key, v)} /></Row>;
   const families = (all[configs[0]]?.TARGETED_DEVICE_FAMILY ?? '').split(',').filter(Boolean);
   const keys = [...new Set([...Object.values(COMMON).flat(), ...configs.flatMap((c) => Object.keys(all[c]))])].filter((k) => k.toLowerCase().includes(filter.toLowerCase().replace(/ /g, '_')));
@@ -43,7 +44,7 @@ function ProjectSettings() {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-center gap-3 border-b border-divider p-2"><Segmented value={tab} onChange={setTab} options={[['general', 'General'], ['signing', 'Signing & Capabilities'], ['build', 'Build Settings']]} /></div>
       <div className="scroll min-h-0 flex-1">
-        {tab === 'general' && <><Section title="Identity">{COMMON.Identity.map(simple)}</Section><Section title="Supported Destinations"><Row name="Devices"><span className="flex gap-4">{[['1', 'iPhone'], ['2', 'iPad']].map(([id, label]) => <Check key={id} checked={families.includes(id)} onChange={(v) => void both('TARGETED_DEVICE_FAMILY', (v ? [...families, id] : families.filter((f) => f !== id)).sort().join(','))}>{label}</Check>)}</span></Row>{simple('IPHONEOS_DEPLOYMENT_TARGET')}</Section>
+        {tab === 'general' && <><Section title="Identity">{COMMON.Identity.map(simple)}</Section><Section title="Supported Destinations"><Row name="Devices"><span className="flex gap-4">{[['1', 'iPhone'], ['2', 'iPad']].map(([id, label]) => <Check key={id} checked={families.includes(id)} onChange={(v) => void both('TARGETED_DEVICE_FAMILY', (v ? [...families, id] : families.filter((f) => f !== id)).sort().join(','))}>{label}</Check>)}</span></Row>{simple('IPHONEOS_DEPLOYMENT_TARGET')}{project.usesSwiftUI && <Row name="Preview iOS"><IOSPicker className="field w-72" /></Row>}</Section>
           <Section title="Targets">{project.targets.map((t) => <Row key={t.name} name={t.type}>{t.name}</Row>)}</Section></>}
         {tab === 'signing' && <><Section title="Signing">{COMMON.Signing.map(simple)}</Section><p className="max-w-xl p-3 leading-relaxed text-secondary">Signed builds run in the cloud. Add your certificate and provisioning profile as secrets in the GitHub repository; they are never stored on this PC by WinCode.</p></>}
         {tab === 'build' && (

@@ -3,6 +3,7 @@ import type { PreviewServerInfo } from '@shared/types';
 import { ChevronDown, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, TabletSmartphone, X } from 'lucide-react';
 import { issueCounts, qr, refreshGit, simulator } from './actions';
 import { commands, mainMenu } from './commands';
+import { Library } from './Library';
 import { api, attempt, FRAMES, get, set, THIS_PC, useStore, type Destination } from './store';
 import { ErrorIcon, Icon, MenuButton, Popover, Tool, WarningIcon, type MenuItem } from './ui';
 
@@ -110,6 +111,16 @@ function QrButton() {
   );
 }
 
+function LibraryButton() {
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  return (
+    <>
+      <button id="library-button" type="button" className="tool" title="Library (Ctrl+Shift+L)" aria-label="Library" onClick={(e) => setRect(e.currentTarget.getBoundingClientRect())}><Icon as={Plus} size={15} /></button>
+      {rect && <Library anchor={rect} onClose={() => setRect(null)} />}
+    </>
+  );
+}
+
 function Activity() {
   const activity = useStore((s) => s.activity);
   const busy = useStore((s) => s.busy);
@@ -165,7 +176,7 @@ export function Toolbar() {
       {project && (
         <>
           {project.usesSwiftUI && <QrButton />}
-          <Tool icon={Plus} label="New File" onClick={run('newFile')} />
+          <LibraryButton />
           <Tool icon={PanelBottom} label="Hide or Show the Debug Area" on={debug} onClick={run('debugArea')} />
           <Tool icon={PanelRight} label="Hide or Show the Inspectors" on={insp} onClick={run('inspector')} />
         </>

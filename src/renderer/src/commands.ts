@@ -20,6 +20,7 @@ export const commands: Record<string, Command> = {
   newFile: { title: 'New File…', key: 'Ctrl+N', run: () => set({ dialog: 'new-file' }), enabled: open },
   openProject: { title: 'Open…', key: 'Ctrl+O', run: () => void api.invoke('project:pick').then(async (p) => { if (p) (await import('./actions')).openProject(p); }) },
   quickOpen: { title: 'Open Quickly…', key: 'Ctrl+Shift+O', run: () => set({ dialog: 'quick-open' }), enabled: open },
+  library: { title: 'Show Library', key: 'Ctrl+Shift+L', run: () => document.getElementById('library-button')?.click(), enabled: open },
   save: { title: 'Save', key: 'Ctrl+S', run: () => { const t = activeTab(get()); if (t) void attempt(saveDoc(t)); }, enabled: editing },
   saveAll: { title: 'Save All', key: 'Ctrl+Alt+S', run: () => void attempt(saveAll()), enabled: open },
   closeTab: { title: 'Close Tab', key: 'Ctrl+W', run: () => { const t = activeTab(get()); if (t) closeTab(t); }, enabled: () => Boolean(activeTab(get())) },
@@ -88,7 +89,7 @@ export const commands: Record<string, Command> = {
 export const MENUS: [string, (string | null | [string, string[]])[]][] = [
   ['File', ['newProject', 'newFile', 'openProject', 'quickOpen', null, 'save', 'saveAll', 'closeTab', 'closeProject', null, 'settings', 'quit']],
   ['Edit', ['undo', 'redo', null, 'format', 'comment', 'moveUp', 'moveDown', null, 'rename', 'actions']],
-  ['View', [['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
+  ['View', ['library', null, ['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
   ['Find', ['findProject', 'find', 'replace']],
   ['Navigate', ['back', 'forward', null, 'definition', 'references', 'line', 'bookmark']],
   ['Product', ['run', 'test', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'refreshCanvas']],

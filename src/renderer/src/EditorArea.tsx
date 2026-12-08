@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Columns2, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { FileNode, Issue } from '@shared/types';
 import { toggleBreakpoint } from './actions';
-import { active, docFor, editorOptions, ensureDoc, monaco } from './editor';
+import { active, docFor, editorOptions, ensureDoc, monaco, insertSnippet, LIBRARY_MIME } from './editor';
 import { symbols, type SymbolNode } from './lsp';
 import { closeTab, go, openFile, openTab, reveal, splitEditor } from './navigate';
 import { Pane } from './Panes';
@@ -212,7 +212,23 @@ function CodeEditor({ path }: { path: string }) {
     <>
       <div className="editor-body">
         <div className="monaco">
-          <div ref={host} style={{ position: 'absolute', inset: 0 }} />
+          <div ref={host} style={{ position: 'absolute', inset: 0 }}
+            onDragOverCapture={(e) => {
+              if (!e.dataTransfer.types.includes(LIBRARY_MIME) || !path.endsWith('.swift')) return;
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'copy';
+              const at = ref.current?.getTargetAtClientPoint(e.clientX, e.clientY)?.position;
+              if (at) { ref.current!.setPosition(at); ref.current!.focus(); }
+            }}
+            onDropCapture={(e) => {
+              const code = e.dataTransfer.getData(LIBRARY_MIME);
+              const at = ref.current?.getTargetAtClientPoint(e.clientX, e.clientY)?.position;
+              if (!code || !at) return;
+              e.preventDefault();
+              e.stopPropagation();
+              insertSnippet(ref.current!, code, at.lineNumber);
+            }} />
           {pills.map((p) => <button key={p.issue.line} type="button" className={`pill ${p.issue.severity}`} style={{ top: p.top, right: p.right, maxWidth: Math.min(420, p.width) }} aria-label={`${p.issue.severity}: ${p.issue.message}`} onClick={(e) => setDetail({ rect: e.currentTarget.getBoundingClientRect(), issues: issues.filter((i) => i.line === p.issue.line) })}><IssueIcon severity={p.issue.severity} size={11} /><span>{p.issue.message}</span>{p.more > 0 && <b>+{p.more}</b>}</button>)}
         </div>
       </div>

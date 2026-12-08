@@ -1016,8 +1016,13 @@ export class Interp {
 
   // MARK: Statements
 
+  /** iOS release being previewed. Each one stands for its latest update, so 18 passes a check for 18.4. */
+  ios = 26;
+  private available(c: Condition & { k: 'avail' }): boolean { return (c.ios === undefined || Math.floor(c.ios) <= this.ios) !== c.not; }
+
   private conds(list: Condition[], scope: Scope): boolean {
     for (const c of list) {
+      if (c.k === 'avail') { if (!this.available(c)) return false; continue; }
       if (c.k === 'expr') { if (!this.ev(c.e, scope)) return false; }
       else if (c.k === 'let') {
         const v = this.ev(c.e, scope);
@@ -1215,6 +1220,7 @@ export class Interp {
 
   private async condsAsync(list: Condition[], scope: Scope): Promise<boolean> {
     for (const c of list) {
+      if (c.k === 'avail') { if (!this.available(c)) return false; continue; }
       const v = await this.evAsync(c.e, scope);
       if (c.k === 'expr' ? !v : c.k === 'let' ? v === null || v === undefined : !this.match(c.p, v, scope)) return false;
       if (c.k === 'let') scope.def(c.name, v);

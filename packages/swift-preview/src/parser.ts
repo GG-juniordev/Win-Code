@@ -211,10 +211,10 @@ class Parser {
     return this.withTrailing(false, () => {
       const out: Condition[] = [];
       do {
-        if (this.is('#') && this.peek().v === 'available') {
+        if (this.is('#') && (this.peek().v === 'available' || this.peek().v === 'unavailable')) {
+          const not = this.peek().v === 'unavailable';
           this.p += 2;
-          this.skipBalanced();
-          out.push({ k: 'expr', e: { k: 'bool', v: true, s: this.end, z: this.end } });
+          out.push({ k: 'avail', ios: this.iosVersion(), not });
         } else if (this.is('let') || this.is('var')) {
           this.p++;
           const s = this.t.s;
@@ -326,6 +326,15 @@ class Parser {
     return next.t === 'id' || ((tok.v === 'let' || tok.v === 'var') && this.is('(', next)) || (tok.v === 'func' && next.t === 'op');
   }
 
+  /** Skips an availability list such as `(iOS 26.0, macOS 26, *)` and returns its iOS version. */
+  private iosVersion(): number | undefined {
+    const from = this.p;
+    this.skipBalanced();
+    const at = this.toks.slice(from, this.p).findIndex((t) => t.v === 'iOS');
+    const v = at < 0 ? NaN : parseFloat(this.toks[from + at + 1].v);
+    return Number.isNaN(v) ? undefined : v;
+  }
+
   private attrs(): Attr[] {
     const out: Attr[] = [];
     while (this.eat('@')) {
@@ -333,11 +342,13 @@ class Parser {
       while (this.eat('.')) name = this.ident();
       if (this.is('<')) this.generics();
       let args: Arg[] | undefined;
+      let ios: number | undefined;
       if (this.is('(') && !this.t.wsL) {
-        if (['available', 'objc', 'convention', 'attached', 'freestanding'].includes(name)) this.skipBalanced();
+        if (name === 'available') ios = this.iosVersion();
+        else if (['objc', 'convention', 'attached', 'freestanding'].includes(name)) this.skipBalanced();
         else args = this.args();
       }
-      out.push({ name, args });
+      out.push({ name, args, ios });
     }
     return out;
   }

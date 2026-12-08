@@ -269,7 +269,13 @@ public struct Tab<Content: View>: View {
     public typealias Body = Never
     public init(_ title: String, systemImage: String, @ViewBuilder content: () -> Content) {}
     public init<V: Hashable>(_ title: String, systemImage: String, value: V, @ViewBuilder content: () -> Content) {}
+    public init(role: TabRole?, @ViewBuilder content: () -> Content) {}
+    public init<V: Hashable>(value: V, role: TabRole?, @ViewBuilder content: () -> Content) {}
+    public init(_ title: String, systemImage: String, role: TabRole?, @ViewBuilder content: () -> Content) {}
 }
+public enum TabRole: Sendable { case search }
+public enum SpacerSizing: Sendable { case fixed, flexible }
+public struct ToolbarSpacer: View { public typealias Body = Never; public init(_ sizing: SpacerSizing = .flexible, placement: ToolbarItemPlacement = .automatic) {} }
 public enum ToolbarItemPlacement: Sendable {
     case automatic, principal, navigation, primaryAction, confirmationAction, cancellationAction
     case topBarLeading, topBarTrailing, navigationBarLeading, navigationBarTrailing, bottomBar, keyboard

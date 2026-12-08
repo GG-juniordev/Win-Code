@@ -43,6 +43,7 @@ iframe { border: 0; display: block; }
 .tool:active:not(:disabled), .tool[aria-expanded='true'] { background: var(--control-active); }
 .tool:disabled { opacity: 0.35; }
 .tool.on { color: var(--accent); }
+.tool.ios-version { width: auto; padding: 0 5px; font-size: 11px; font-weight: 500; white-space: nowrap; }
 .toolbar-title { min-width: 0; line-height: 1.15; padding: 0 6px; }
 .toolbar-title b { font-weight: 600; font-size: 12.5px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toolbar-title button { color: var(--text-secondary); font-size: 10.5px; display: flex; align-items: center; gap: 3px; white-space: nowrap; }

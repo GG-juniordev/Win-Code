@@ -48,7 +48,7 @@ export const IssueIcon = ({ severity, size }: { severity: string; size?: number 
 
 // MARK: Popovers and menus
 
-export function Popover({ anchor, onClose, children, align = 'start', className = '' }: { anchor: DOMRect; onClose: () => void; children: ReactNode; align?: 'start' | 'center' | 'end'; className?: string }) {
+export function Popover({ anchor, onClose, children, align = 'start', className = '', hidden = false }: { hidden?: boolean; anchor: DOMRect; onClose: () => void; children: ReactNode; align?: 'start' | 'center' | 'end'; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState({ left: anchor.left, top: anchor.bottom + 4 });
   useLayoutEffect(() => {
@@ -65,8 +65,8 @@ export function Popover({ anchor, onClose, children, align = 'start', className 
   }, [onClose]);
   return createPortal(
     <>
-      <div className="scrim" onMouseDown={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
-      <div ref={ref} className={`popover ${className}`} style={at}>{children}</div>
+      <div className="scrim" style={hidden ? { display: 'none' } : undefined} onMouseDown={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
+      <div ref={ref} className={`popover ${className}`} style={{ ...at, ...(hidden ? { opacity: 0, pointerEvents: 'none' } : {}) }}>{children}</div>
     </>,
     document.body,
   );

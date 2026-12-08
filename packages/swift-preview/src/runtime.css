@@ -28,6 +28,7 @@ p, h1 { margin: 0; }
 
 .sw-switch { position: relative; width: 51px; height: 31px; border-radius: 16px; flex: none; transition: background .25s; }
 .sw-switch span { position: absolute; left: 2px; top: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 3px 8px rgba(0, 0, 0, .15), 0 1px 1px rgba(0, 0, 0, .16); transition: transform .25s cubic-bezier(.3, 1.2, .5, 1); }
+.sw-switch[aria-checked='true'] span { transform: translateX(20px); }
 .sw-slider { appearance: none; width: 100%; height: 4px; margin: 0; border-radius: 2px; background: linear-gradient(to right, var(--tint) var(--p), var(--sw-track) var(--p)); }
 .sw-slider::-webkit-slider-thumb { appearance: none; width: 28px; height: 28px; border-radius: 50%; background: #fff; box-shadow: 0 .5px 4px rgba(0, 0, 0, .12), 0 6px 13px rgba(0, 0, 0, .12); }
 .sw-stepper { display: flex; align-items: center; height: 32px; border-radius: 8px; flex: none; }

@@ -83,7 +83,7 @@ env:
 jobs:
   simulator:
     if: \${{ !inputs.signed }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -109,7 +109,7 @@ jobs:
           path: output
   signed:
     if: \${{ inputs.signed }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       # Add these in the repository settings under Secrets and variables > Actions.

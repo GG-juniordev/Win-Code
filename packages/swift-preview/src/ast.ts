@@ -72,7 +72,9 @@ export type Pattern =
 export type Condition =
   | { k: 'expr'; e: Expr }
   | { k: 'let'; name: string; e: Expr }
-  | { k: 'case'; p: Pattern; e: Expr };
+  | { k: 'case'; p: Pattern; e: Expr }
+  /** `#available` or, with `not`, `#unavailable`. No `ios` means the check does not mention iOS. */
+  | { k: 'avail'; ios?: number; not: boolean };
 
 export interface SwitchCase {
   patterns: { p: Pattern; where?: Expr }[] | null;
@@ -101,6 +103,8 @@ export type Stmt = Span &
 export interface Attr {
   name: string;
   args?: Arg[];
+  /** Version from `@available(iOS …)`. */
+  ios?: number;
 }
 
 export interface VarDecl extends Span {

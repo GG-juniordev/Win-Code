@@ -6,9 +6,10 @@ import type { PreviewAssets, PreviewConfig, RuntimeToServer, ServerToRuntime } f
 import { timers } from './builtins';
 import { Interp } from './interp';
 import { Renderer } from './render';
-import { takeAnimation } from './style';
+import { takeAnimation, usePaletteFor } from './style';
 import { Node, SwiftError } from './values';
 import './runtime.css';
+import './liquid-glass.css';
 
 const params = new URLSearchParams(location.search);
 const desktop = params.has('canvas');
@@ -20,7 +21,7 @@ const override: Partial<PreviewConfig> = {
   ...(params.has('scheme') ? { colorScheme: params.get('scheme') as 'light' | 'dark' } : {}),
   ...(params.has('type') ? { dynamicType: Number(params.get('type')) } : {}),
 };
-let config: PreviewConfig = { selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false };
+let config: PreviewConfig = { selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, ios: 26 };
 let assets: PreviewAssets = { colors: {}, images: {} };
 let loaded = false;
 let scheduled = false;
@@ -72,6 +73,9 @@ function render() {
   const html = document.documentElement;
   const dark = config.colorScheme === 'dark';
   html.classList.toggle('dark', dark);
+  html.classList.toggle('ios26', config.ios >= 26);
+  usePaletteFor(config.ios);
+  interp.ios = config.ios;
   html.style.background = dark ? '#000' : '#fff';
   if (animation) {
     html.style.setProperty('--t', animation);
@@ -89,7 +93,7 @@ function render() {
     } else {
       const { layout, size, path } = found;
       const safe = layout === 'fit' ? { top: 0, bottom: 0 } : safeArea();
-      const tree = renderer.render(found.nodes, { dark, scale: config.dynamicType, safe, selectable: config.selectable, assets }, path);
+      const tree = renderer.render(found.nodes, { dark, scale: config.dynamicType, safe, selectable: config.selectable, assets, ios: config.ios }, path);
       const box = layout === 'fit' ? <div className="sw-fit" style={{ width: size?.[0] ?? '100%', height: size?.[1] ?? '100%' }}>{tree}</div> : tree;
       flushSync(() => root.render(<div className={`sw-screen ${layout}${config.selectable ? ' selecting' : ''}`} key={path} style={{ background: dark ? '#000' : '#fff' }}>{box}</div>));
     }
@@ -121,7 +125,7 @@ function publishState() {
 function receive(m: ServerToRuntime) {
   switch (m.type) {
     case 'reset':
-      config = { ...m.config, ...override };
+      config = { ...m.config, ...override, selectable: desktop && m.config.selectable };
       assets = m.assets;
       interp.setFiles(m.files);
       loaded = true;
@@ -134,7 +138,7 @@ function receive(m: ServerToRuntime) {
     case 'removeFile': interp.removeFile(m.path); break;
     case 'config':
       if (!m.config.syncState) sentState = new Map();
-      config = { ...m.config, ...override };
+      config = { ...m.config, ...override, selectable: desktop && m.config.selectable };
       pendingSentAt = Date.now();
       break;
     case 'restart':
@@ -201,6 +205,18 @@ for (const type of ['click', 'pointerdown', 'pointerup'] as const) {
     send({ type: 'select', file: el.dataset.file!, start: Number(el.dataset.s), end: Number(el.dataset.z), kind: el.dataset.kind! });
   }, true);
 }
+// Interactive glass reacts where it is touched. Safari only reports :active on some elements, so track it here.
+let pressed: HTMLElement | null = null;
+const track = (e: PointerEvent) => {
+  const el = pressed ?? (e.target as Element).closest?.<HTMLElement>('.lg-interactive');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  el.style.setProperty('--lg-x', `${e.clientX - r.left}px`);
+  el.style.setProperty('--lg-y', `${e.clientY - r.top}px`);
+};
+addEventListener('pointerdown', (e) => { if (config.selectable) return; pressed = (e.target as Element).closest?.<HTMLElement>('.lg-interactive') ?? null; pressed?.setAttribute('data-pressed', ''); track(e); }, true);
+addEventListener('pointermove', track, { capture: true, passive: true });
+for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, () => { pressed?.removeAttribute('data-pressed'); pressed = null; }, true);
 addEventListener('error', (e) => send({ type: 'log', level: 'error', text: e.message }));
 addEventListener('unhandledrejection', (e) => interp.report(e.reason));
 addEventListener('resize', schedule);

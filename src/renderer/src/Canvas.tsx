@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CirclePlay, Grid2x2, Maximize, MousePointer2, RefreshCw, Smartphone, SunMoon, ZoomIn, ZoomOut, Link2 } from 'lucide-react';
+import { IOS_VERSIONS, iosLabel, type IOSVersion } from '@shared/previewProtocol';
 import { previewOnDevice, simulator } from './actions';
 import { configure, restartPreview } from './preview';
 import { activeTab, FRAMES, get, set, toast, useStore, type DeviceFrame } from './store';
@@ -91,6 +92,7 @@ export function Canvas() {
       <div className="canvas-chips">
         {running ? <span className="chip" style={{ background: 'var(--success)', color: '#fff' }}>Running</span> : here.map((p) => <button key={p.i} type="button" className="chip" aria-pressed={preview.selected === p.i} onClick={() => configure({ selected: p.i })}>{p.name}</button>)}
         {!running && !here.length && previews.length > 0 && typeof preview.selected === 'number' && previews[preview.selected] && <span className="text-[11px] text-tertiary">{previews[preview.selected].name} · no previews in this file</span>}
+        {latency !== null && <span className="ml-auto px-1 text-[10px] whitespace-nowrap text-tertiary tabular-nums" title="Time from the last edit to the updated preview">{latency} ms</span>}
       </div>
       {error && <div className="canvas-notice" role="alert"><IssueIcon severity="error" /><span className="flex-1">Preview paused: {error}</span><button type="button" className="button" onClick={restartPreview}>Resume</button></div>}
       {!error && unsupported.length > 0 && <div className="canvas-notice"><IssueIcon severity="warning" /><button type="button" className="flex-1 text-left" onClick={() => set({ navigator: 'issues', navigatorOpen: true })}>Not shown: {unsupported.slice(0, 3).join(', ')}{unsupported.length > 3 ? ` and ${unsupported.length - 3} more` : ''}</button></div>}
@@ -102,11 +104,11 @@ export function Canvas() {
         <Tool icon={MousePointer2} label="Selectable" on={preview.selectable} disabled={Boolean(running)} onClick={() => { configure({ selectable: true }); set({ inspector: 'attributes', inspectorOpen: true }); }} />
         <MenuButton title="Variants" className={`tool ${variants !== 'none' ? 'on' : ''}`} items={() => [{ label: 'Single Device', checked: variants === 'none', run: () => setVariants('none') }, { label: 'Color Scheme Variants', checked: variants === 'scheme', run: () => setVariants('scheme') }, { label: 'Dynamic Type Variants', checked: variants === 'type', run: () => setVariants('type') }]}><Icon as={Grid2x2} size={15} /></MenuButton>
         <MenuButton title="Device Settings" content={() => <DeviceSettings />}><Icon as={SunMoon} size={15} /></MenuButton>
+        <MenuButton title="iOS Version" className="tool ios-version" items={() => IOS_VERSIONS.map((v) => ({ label: iosLabel(v), checked: v === preview.ios, run: () => configure({ ios: v }) }))}>iOS {preview.ios}</MenuButton>
         <button type="button" className="tool" title="Preview on Device" aria-label="Preview on device" onClick={onDevice} onContextMenu={(e) => contextMenu(e, phones().map((d) => ({ label: d.name, run: () => void previewOnDevice(d.id) })))}><Icon as={Smartphone} size={15} /></button>
         <Tool icon={Link2} label="Sync Device State" on={preview.syncState} onClick={() => { configure({ syncState: !preview.syncState }); toast(preview.syncState ? 'Devices now keep their own state' : 'Canvas and phone now mirror each other'); }} />
         <Tool icon={RefreshCw} size={13} label="Refresh Canvas" onClick={restartPreview} />
         <span className="flex-1" />
-        {latency !== null && <span className="px-1 text-[10px] whitespace-nowrap text-tertiary tabular-nums" title="Time from the last edit to the updated preview">{latency} ms</span>}
         <MenuButton className="px-1.5 text-[11px] text-secondary whitespace-nowrap overflow-hidden text-ellipsis" title="Preview device" align="end" items={() => FRAMES.map((f) => ({ label: f.name, checked: f.id === frame.id, run: () => set({ destination: simulator(f.id) }) }))}>{frame.name}</MenuButton>
         <Tool icon={ZoomOut} size={14} label="Zoom Out" onClick={() => step(-0.1)} />
         <Tool icon={Maximize} size={12} label="Zoom to Fit" on={zoom === null} onClick={() => setZoom(null)} />
@@ -114,6 +116,12 @@ export function Canvas() {
       </div>
     </aside>
   );
+}
+
+/** Chooses the iOS version the canvas and connected phones imitate. */
+export function IOSPicker({ className = 'field w-full' }: { className?: string }) {
+  const ios = useStore((s) => s.preview.ios);
+  return <select className={className} aria-label="Preview iOS" value={ios} onChange={(e) => configure({ ios: Number(e.target.value) as IOSVersion })}>{IOS_VERSIONS.map((v) => <option key={v} value={v}>{iosLabel(v)}</option>)}</select>;
 }
 
 function DeviceSettings() {

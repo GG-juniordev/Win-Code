@@ -8,6 +8,7 @@ import { Git } from '../../src/main/services/git';
 import { XcodeProject } from '../../src/main/services/pbxproj';
 import { run, Toolchain } from '../../src/main/services/toolchain';
 import { createProject, Workspace } from '../../src/main/services/workspace';
+import { LIBRARY } from '../../src/renderer/src/libraryItems';
 
 const toolchain = new Toolchain(resolve('resources/swiftui'));
 const events: [string, any][] = [];
@@ -18,6 +19,17 @@ let dir = '';
 
 beforeAll(async () => { dir = await mkdtemp(join(tmpdir(), 'wincode-test-')); });
 afterAll(async () => { builder.dispose(); workspace.close(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {}); });
+
+describe('SwiftUI stubs', () => {
+  it('type-check the Liquid Glass fixture and every Library item', async () => {
+    const file = join(dir, 'Library.swift');
+    const items = LIBRARY.map((i, n) => `struct Item${n}: View {\n    var body: some View {\n${i.code.startsWith('.') ? `Text("x")\n${i.code}` : i.code}\n    }\n}`);
+    await writeFile(file, `import SwiftUI\n${items.join('\n')}\n`);
+    const r = await toolchain.run('swiftc', ['-typecheck', '-parse-as-library', '-swift-version', '5', ...toolchain.stubFlags(), file, resolve('tests/fixtures/Glass.swift')]);
+    expect(r.stderr).not.toContain('error:');
+    expect(r.code).toBe(0);
+  });
+});
 
 describe('command line tool', () => {
   it('builds, runs and streams output while the program is alive', async () => {

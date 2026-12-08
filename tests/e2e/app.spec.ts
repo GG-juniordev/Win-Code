@@ -142,6 +142,15 @@ test('previews in Safari as an iPhone 14 Pro over the network', async () => {
   await expect(page.getByLabel('Connected clients')).toContainText('Connected: iPhone (');
   expect(await health()).toMatchObject({ clients: 1 });
   await shot('device-popover');
+  // Changing the iOS version restyles the phone too, and keeps its state.
+  await page.keyboard.press('Escape');
+  for (const [label, glassy] of [['iOS 17', false], ['iOS 26 (Liquid Glass)', true]] as const) {
+    await page.getByRole('button', { name: 'iOS Version' }).click();
+    await page.getByRole('menuitem', { name: label }).click();
+    await expect.poll(() => mobile.evaluate(() => document.documentElement.classList.contains('ios26'))).toBe(glassy);
+    await expect(mobile.getByText('Total 1')).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Preview on Device', exact: true }).first().click();
   await mobile.screenshot({ path: 'out/shots/iphone-safari.png' });
   expect(errors).toEqual([]);
   // Resetting the link disconnects the phone and says why.
@@ -153,6 +162,46 @@ test('previews in Safari as an iPhone 14 Pro over the network', async () => {
   await expect(page.getByRole('log')).toContainText(/GET \/preview → 200/);
   await expect(page.getByRole('log')).toContainText('iPhone connected from');
   await expect(page.getByRole('log')).toContainText('iPhone disconnected');
+});
+
+test('adds Liquid Glass from the inspector and the Library', async () => {
+  const code = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.view-line')].sort((a, b) => a.offsetTop - b.offsetTop).map((l) => l.textContent).join('\n').replace(/ /g, ' '));
+  await page.getByRole('button', { name: 'Selectable' }).click();
+  await tap(phone().getByText(/^Total/));
+  await page.getByLabel('Glass Effect').click();
+  await expect.poll(code).toContain('.glassEffect()');
+  await expect(phone().locator('.lg-surface')).toHaveCount(1);
+  await page.getByLabel('Glass Tint').selectOption('green');
+  await page.getByLabel('Glass Shape').selectOption('rounded');
+  await page.getByLabel('Interactive').click();
+  await expect.poll(code).toContain('.glassEffect(.regular.tint(.green).interactive(), in: .rect(cornerRadius: 16))');
+  await page.waitForTimeout(400);
+  await shot('ide-glass');
+  await page.getByLabel('Glass Effect').click();
+  await expect.poll(code).not.toContain('glassEffect');
+  await page.getByRole('button', { name: 'Live' }).click();
+
+  // Drag a template onto the button; it must land after the button's own modifiers.
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.waitForTimeout(200);
+  await shot('ide-library');
+  // Windows runs real drags outside the page and ignores simulated mouse moves, so send the drag events directly.
+  const data = await page.evaluateHandle(() => new DataTransfer());
+  const card = page.getByRole('button', { name: /^Glass Card/ });
+  await card.dispatchEvent('dragstart', { dataTransfer: data });
+  const line = page.locator('.view-line', { hasText: 'Button(' }).first();
+  const to = (await line.boundingBox())!;
+  const at = { dataTransfer: data, clientX: to.x + 60, clientY: to.y + 8 };
+  await line.dispatchEvent('dragover', at);
+  await line.dispatchEvent('drop', at);
+  await card.dispatchEvent('dragend', { dataTransfer: data });
+  await expect(phone().getByText('Description')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Library' })).toHaveCount(0);
+  await expect(page.locator('.pill.error')).toHaveCount(0);
+  await page.waitForTimeout(600);
+  await shot('ide-library-dropped');
+  await page.keyboard.press('Control+Z');
+  await expect(phone().getByText('Description')).toHaveCount(0);
 });
 
 test('matches the specified sizes and colours', async () => {
