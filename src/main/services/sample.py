@@ -69,12 +69,11 @@ def sample(process, listener, end, result, stop):
             if not frames or frames[0]['name'].startswith(WAITING) or any(f['name'] == 'DbgUiRemoteBreakin' for f in frames[:4]):
                 continue
             node = result['root']
-            caller = None
-            for f in reversed(frames):
-                # Swift's specialized copy of a function is called by the original. Show them as one.
-                if caller and f['name'] == caller['name'] and f['copy'] != caller['copy']:
+            stack = frames[::-1]
+            for f, callee in zip(stack, stack[1:] + [None]):
+                # Swift's specialized copy of a function is called by the original, which has no source. Show only the copy.
+                if callee and f['name'] == callee['name'] and f['copy'] != callee['copy']:
                     continue
-                caller = f
                 node = node['children'].setdefault(f['key'], {'name': f['name'], 'file': f['file'], 'line': f['line'], 'weight': 0, 'children': {}})
             node['weight'] += 1
 
