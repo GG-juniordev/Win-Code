@@ -279,6 +279,8 @@ test('uses a real terminal and light mode', async () => {
 test('debugs a command line tool', async () => {
   await page.evaluate(() => (window as any).wincode.invoke('settings:set', { appearance: 'dark' }));
   await create('Command Line Tool', 'Tool');
+  // The last project still has unsaved edits, so opening another asks first.
+  await page.getByRole('alertdialog', { name: 'Save changes to ContentView.swift?' }).getByRole('button', { name: 'Don’t Save' }).click();
   await page.getByText('"Hello, world!"').first().click();
   await page.keyboard.press('Control+\\');
   await expect(page.locator('.breakpoint')).toHaveCount(1);
