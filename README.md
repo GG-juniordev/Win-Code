@@ -23,15 +23,17 @@ pnpm start
 | SwiftUI app | Type-checks it with `swiftc`, then runs it in the preview engine |
 | SwiftUI app, real iOS binary | Product > iOS Cloud Builds, on a GitHub Actions Mac |
 
-SwiftUI does not exist on Windows. The preview engine is an interpreter for a subset of Swift that draws SwiftUI look-alikes in HTML. Anything it cannot draw is listed in the Issue navigator. Code completion for SwiftUI covers what `swift/SwiftUIStubs` declares.
+SwiftUI does not exist on Windows. The preview engine is an interpreter for a subset of Swift that draws SwiftUI look-alikes in HTML. Most views and modifiers it cannot draw are listed in the Issue navigator; a few with no visible effect in a preview are ignored. Code completion for SwiftUI covers what `swift/SwiftUIStubs` declares.
 
 ## Preview on a phone
 
 - **Android:** turn on USB debugging and connect the cable. WinCode forwards the port and opens the preview. Needs `winget install Google.PlatformTools`.
-- **iPhone over USB-C:** install Apple Devices from the Microsoft Store, connect the cable, turn on Personal Hotspot, then scan the QR code once. Add it to the Home Screen for one-tap launches.
-- **Any phone on the same network:** use the QR button in the toolbar.
+- **Any phone on the same Wi-Fi:** click the QR button in the toolbar and scan the code. No Apple software is needed.
+- **iPhone over the cable (Lightning or USB-C):** turn on Personal Hotspot, choose USB Tethering next to the QR code, then scan it. If USB Tethering does not appear, install Apple Devices from the Microsoft Store and tap Trust on the phone.
 
-The preview server only listens on this PC until you share it, and phones need the private link. The link changes each time WinCode starts.
+Add the page to the Home Screen for one-tap launches. The icon keeps working after a restart while the PC keeps the same address.
+
+The preview server listens on every network while WinCode is open (port 5179, or the next free one). Opening your preview needs the private link in the QR code; anyone with that link can see the project's code, so use Reset Link if it leaks. Traffic is not encrypted. `http://<address>:5179/health` shows whether the server is reachable, and requests from phones appear in the debug console.
 
 ## Layout
 

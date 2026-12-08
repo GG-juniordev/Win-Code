@@ -108,16 +108,16 @@ export async function runApp() {
 }
 
 /** Phones waiting for a QR scan show it in the toolbar popover. */
-export const qr: { show: ((url: string, message: string) => void) | null } = { show: null };
+export const qr: { show: ((message: string) => void) | null } = { show: null };
 export async function previewOnDevice(id: string) {
   const device = get().devices.find((d) => d.id === id);
   if (!device) { toast('That device is no longer connected', true); return; }
   const r = await attempt(api.invoke('devices:launch', id));
   if (!r) return;
-  const usb = device.connection === 'usb' ? ' (USB-C)' : '';
+  const usb = device.connection === 'usb' ? ' (USB)' : '';
   if (r.opened) { set({ activity: `Running ${name()} on ${device.name}${usb}` }); return; }
   set({ activity: `Waiting for ${device.name}${usb}` });
-  qr.show?.(r.url, r.message);
+  qr.show?.(r.message);
 }
 
 export async function stopApp() {

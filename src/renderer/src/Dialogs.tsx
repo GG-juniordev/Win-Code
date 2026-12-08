@@ -184,20 +184,20 @@ function Devices() {
   useEffect(() => { const off = api.on('devices:log', ({ text }) => setLog((l) => (l + text).slice(-60_000))); return () => { off(); void api.invoke('devices:stopLog'); }; }, []);
   useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [log]);
   const toggleLog = async () => { if (logging) { await api.invoke('devices:stopLog'); setLogging(false); } else { setLog(''); if (await attempt(api.invoke('devices:startLog', d!.id).then(() => true))) setLogging(true); } };
-  const state = { ready: 'Connected', unauthorized: 'Allow USB debugging on the phone', offline: 'Offline', untrusted: 'Unlock the iPhone and tap Trust' };
+  const state = { ready: 'Connected', unauthorized: 'Allow USB debugging on the phone', offline: 'Offline', untrusted: 'Unlock the iPhone and tap Trust', limited: 'Detected by Windows; Apple Devices isn’t connected to it' };
   return (
     <Modal title="Devices and Simulators" width={820} height={560}>
-      <div className="grid h-full grid-cols-[220px_1fr]">
+      <div className="grid h-full grid-cols-[220px_minmax(0,1fr)]">
         <div className="scroll list border-r border-divider py-1">
           <div className="heading">Connected</div>
           {devices.map((x) => <button key={x.id} type="button" className={`row ${x.id === d?.id ? 'selected' : ''}`} style={{ paddingLeft: 10, height: 34 }} onClick={() => { setSelected(x.id); setLogging(false); void api.invoke('devices:stopLog'); }}><Icon as={Smartphone} size={18} /><span className="label">{x.name}<br /><span className="meta">{x.platform === 'ios' ? 'iOS' : 'Android'} {x.osVersion}</span></span><i className={`dot ${x.state === 'ready' ? 'ok' : 'warn'}`} /></button>)}
-          {!devices.length && <p className="px-3 py-1 text-tertiary">Connect a phone with USB-C</p>}
+          {!devices.length && <p className="px-3 py-1 text-tertiary">Connect a phone with a USB cable</p>}
           <div className="heading">Preview Clients</div>
-          {server?.clients.filter((c) => !c.desktop).map((c) => <div key={c.id} className="row" style={{ paddingLeft: 10 }}><i className="dot ok" /><span className="label">{c.name}</span></div>)}
+          {server?.clients.filter((c) => !c.desktop).map((c) => <div key={c.id} className="row" style={{ paddingLeft: 10 }}><i className="dot ok" /><span className="label">{c.name} <span className="meta">{c.address}</span></span></div>)}
         </div>
         <div className="flex min-h-0 flex-col">
-          {d && <Section title={d.name}><Row name="Model">{d.model}</Row><Row name="System">{d.platform === 'ios' ? 'iOS' : 'Android'} {d.osVersion || '—'}</Row><Row name="Identifier">{d.id}</Row><Row name="Status">{state[d.state]} <b className="usb">{d.connection === 'usb' ? 'USB-C' : 'Wi-Fi'}</b></Row><Row name="Tunnel"><span className="inline-flex items-center gap-1.5"><i className={`dot ${d.tunnel === 'active' ? 'ok' : d.tunnel === 'error' ? 'bad' : ''}`} />{d.tunnelDetail ?? 'Not started'}</span></Row><div className="flex gap-2 pl-[86px]"><button type="button" className="button primary" disabled={!ui || d.state !== 'ready'} onClick={() => { close(); void previewOnDevice(d.id); }}>Preview on Device</button><button type="button" className="button" onClick={() => void toggleLog()}>{logging ? 'Stop Log' : 'Open Console'}</button></div></Section>}
-          <Section title="Driver Health">{health.map((h) => <div key={h.id} className="flex items-start gap-2"><i className={`dot mt-1 ${h.ok ? 'ok' : h.id === 'pymobiledevice3' ? '' : 'warn'}`} /><span><b className="font-medium">{h.label}</b><br /><span className="select-text text-[11px] text-secondary">{h.detail}</span></span></div>)}</Section>
+          {d && <Section title={d.name}><Row name="Model">{d.model}</Row><Row name="System">{d.platform === 'ios' ? 'iOS' : 'Android'} {d.osVersion || '—'}</Row><Row name="Identifier">{d.id}</Row><Row name="Status">{state[d.state]} <b className="usb">{d.connection === 'usb' ? 'USB' : 'Wi-Fi'}</b></Row><Row name="Tunnel"><span className="inline-flex items-center gap-1.5"><i className={`dot ${d.tunnel === 'active' ? 'ok' : d.tunnel === 'error' ? 'bad' : ''}`} />{d.tunnelDetail ?? 'Not started'}</span></Row><div className="flex gap-2 pl-[86px]"><button type="button" className="button primary" disabled={!ui || (d.platform === 'android' && d.state !== 'ready')} onClick={() => { close(); void previewOnDevice(d.id); }}>Preview on Device</button><button type="button" className="button" onClick={() => void toggleLog()}>{logging ? 'Stop Log' : 'Open Console'}</button></div></Section>}
+          <Section title="Driver Health">{health.map((h) => <div key={h.id} className="flex items-start gap-2"><i className={`dot mt-1 ${h.ok ? 'ok' : h.id === 'pymobiledevice3' ? '' : 'warn'}`} /><span className="min-w-0"><b className="font-medium">{h.label}</b><br /><span className="select-text break-words text-[11px] text-secondary">{h.detail}</span></span></div>)}</Section>
           <pre ref={ref} className="console scroll m-0" style={{ fontSize: 11 }} aria-label="Device log">{log || (logging ? 'Waiting for log messages…' : '')}</pre>
         </div>
       </div>

@@ -138,6 +138,7 @@ export function setupPreview() {
   });
   api.on('preview:message', received);
   api.on('preview:info', (server) => set({ server }));
+  api.on('preview:log', ({ text, error }) => log(`${text}\n`, error ? 'error' : 'event', 'Preview Server'));
   void api.invoke('preview:info').then((server) => set({ server }));
   let tab: string | null = null;
   useStore.subscribe((s) => { const t = activeTab(s); if (t !== tab) { tab = t; followEditor(); } });

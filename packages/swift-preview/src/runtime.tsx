@@ -72,6 +72,7 @@ function render() {
   const html = document.documentElement;
   const dark = config.colorScheme === 'dark';
   html.classList.toggle('dark', dark);
+  html.style.background = dark ? '#000' : '#fff';
   if (animation) {
     html.style.setProperty('--t', animation);
     html.classList.add('animating');
@@ -163,18 +164,28 @@ function deviceName() {
   return /Android [\d.]+; ([^;)]+)/.exec(ua)?.[1] ?? 'Browser';
 }
 
+let retry = 0;
 function connect() {
-  const url = new URL('/socket', location.href);
-  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.search = `?token=${encodeURIComponent(params.get('token') ?? '')}`;
-  socket = new WebSocket(url);
-  socket.onopen = () => send({ type: 'hello', name: deviceName(), desktop });
-  socket.onmessage = (e) => receive(JSON.parse(e.data));
-  socket.onclose = () => {
-    if (!loaded) root.render(<div className="sw-message">Waiting for WinCode…</div>);
-    setTimeout(connect, 800);
+  clearTimeout(retry);
+  // Always the host that served this page: the PC's address on the phone, loopback in the canvas.
+  const url = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/socket?token=${encodeURIComponent(params.get('token') ?? '')}`;
+  const ws = new WebSocket(url);
+  socket = ws;
+  ws.onopen = () => send({ type: 'hello', name: deviceName(), desktop });
+  ws.onmessage = (e) => receive(JSON.parse(e.data));
+  ws.onclose = (e) => {
+    if (socket !== ws) return;
+    if (e.code === 4401) { root.render(<div className="sw-message"><b>This link no longer works</b>Scan the QR code in WinCode again.</div>); return; }
+    if (!loaded) root.render(<div className="sw-message"><b>Waiting for WinCode…</b>Keep WinCode open and stay on the same network as {location.hostname}.</div>);
+    retry = window.setTimeout(connect, 800);
   };
 }
+// iOS freezes background pages and can leave a dead socket that still looks open.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (!desktop && hiddenAt && Date.now() - hiddenAt > 3000) { const old = socket; connect(); old?.close(); }
+});
 
 // Selectable mode: clicks choose a view in the editor instead of interacting.
 for (const type of ['click', 'pointerdown', 'pointerup'] as const) {

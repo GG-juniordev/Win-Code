@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { PreviewServerInfo } from '@shared/types';
 import { ChevronDown, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, TabletSmartphone, X } from 'lucide-react';
 import { issueCounts, qr, refreshGit, simulator } from './actions';
 import { commands, mainMenu } from './commands';
@@ -16,7 +17,7 @@ function destinations(): MenuItem[] {
     ...(s.devices.length
       ? s.devices.map((d) => ({
           ...pick({ kind: 'device', id: d.id, name: d.name }), icon: <Icon as={Smartphone} />, disabled: !ui,
-          note: <span className="flex items-center gap-1.5" style={{ flex: 'none' }}>{d.state !== 'ready' && <em className="not-italic text-tertiary">{d.state === 'untrusted' ? 'Not trusted' : d.state}</em>}<i className={`dot ${d.state === 'ready' ? 'ok' : 'warn'}`} /><b className="usb">{d.connection === 'usb' ? 'USB-C' : 'Wi-Fi'}</b></span>,
+          note: <span className="flex items-center gap-1.5" style={{ flex: 'none' }}>{d.state !== 'ready' && <em className="not-italic text-tertiary">{d.state === 'untrusted' ? 'Not trusted' : d.state === 'limited' ? 'Network preview' : d.state}</em>}<i className={`dot ${d.state === 'ready' ? 'ok' : 'warn'}`} /><b className="usb">{d.connection === 'usb' ? 'USB' : 'Wi-Fi'}</b></span>,
         }))
       : [{ label: 'No devices connected', disabled: true }]),
     ...(ui ? [{}, { title: 'Preview Simulators' }, ...FRAMES.map((f) => ({ ...pick(simulator(f.id)), icon: <Icon as={f.id.startsWith('ipad') ? TabletSmartphone : Smartphone} /> }))] : [{}, { title: 'This Computer' }, { ...pick(THIS_PC), icon: <Icon as={Laptop} /> }]),
@@ -42,48 +43,69 @@ function Branches({ close }: { close: () => void }) {
   );
 }
 
-/** QR code for opening the preview on a phone. */
-function QrContent({ url, message }: { url?: string; message?: string }) {
+const PROFILES: Record<number, string> = { 1: 'Domain', 2: 'Private', 4: 'Public' };
+
+/** What stands between the phone and the server, most serious first. */
+function serverStatus(n: PreviewServerInfo['urls'][number] | undefined, port: number): { level: 'ok' | 'warn' | 'bad'; text: string } {
+  if (!n) return { level: 'bad', text: 'This PC isn’t on a network. Join the same Wi-Fi as the phone, or connect the iPhone’s cable and turn on Personal Hotspot.' };
+  const at = `http://${n.address}:${port}`;
+  const kind = PROFILES[n.profile] ?? 'Private';
+  if (!n.reachable) return { level: 'bad', text: `The server isn’t answering on ${at}. Another program may be using port ${port}. Close it and restart WinCode.` };
+  if (n.firewall === 'blocked') return { level: 'bad', text: `Windows Firewall is blocking WinCode on ${kind} networks. In Windows Security, choose Firewall & network protection > Allow an app through firewall, then tick ${kind} for WinCode.` };
+  if (n.firewall === 'allowed') return { level: 'ok', text: `Server running on ${at}. Windows Firewall allows it on this network.` };
+  return { level: 'warn', text: `Server running on ${at}. Make sure Windows Firewall allows WinCode on ${kind} networks.` };
+}
+
+/** QR code, address and connection status for opening the preview on a phone. */
+function QrContent({ message }: { message?: string }) {
   const server = useStore((s) => s.server);
-  const [pick, setPick] = useState(0);
+  const iphone = useStore((s) => s.devices.find((d) => d.platform === 'ios' && d.connection === 'usb'));
+  const [pick, setPick] = useState('');
   const [image, setImage] = useState('');
-  const options = url ? [{ label: 'iPhone USB', url, usb: true }] : server?.urls ?? [];
-  const shown = options[pick] ?? options[0];
-  useEffect(() => { setImage(''); if (shown) void api.invoke('preview:qr', shown.url).then(setImage); }, [shown?.url]);
+  const [copied, setCopied] = useState(false);
+  const options = server?.urls ?? [];
+  const shown = options.find((o) => o.address === pick) ?? options[0];
+  const url = shown?.url;
+  useEffect(() => { void api.invoke('preview:check'); }, []);
+  useEffect(() => {
+    let live = true;
+    setImage('');
+    setCopied(false);
+    if (url) void api.invoke('preview:qr', url).then((i) => { if (live) setImage(i); });
+    return () => { live = false; };
+  }, [url]);
   const phones = server?.clients.filter((c) => !c.desktop) ?? [];
+  const status = serverStatus(shown, server?.port ?? 0);
+  const copy = async () => { if (await attempt(navigator.clipboard.writeText(url!).then(() => true))) setCopied(true); };
   return (
-    <div className="grid gap-2 p-2 text-center" style={{ width: 236 }}>
-      <b>Preview on Device</b>
-      {shown ? (
+    <div className="grid gap-2 p-2 text-[11px]" style={{ width: 268 }}>
+      <b className="text-center text-[13px]">Preview on Device</b>
+      {shown && (
         <>
           <div className="grid place-items-center rounded-md bg-white" style={{ height: 220 }}>{image && <img src={image} width={208} height={208} alt="QR code for the preview address" />}</div>
-          {options.length > 1 && <select className="field" aria-label="Network" value={pick} onChange={(e) => setPick(Number(e.target.value))}>{options.map((o, i) => <option key={o.url} value={i}>{o.label}</option>)}</select>}
-          <p className="text-[11px] text-secondary">{message ?? 'Scan with your phone’s camera. It must be on the same network as this PC.'}</p>
-          {shown.usb && <p className="text-[11px] text-warning">While the hotspot is on, Windows may use the phone’s mobile data.</p>}
-          {phones.length > 0 && <p className="flex items-center justify-center gap-1.5 text-[11px]"><i className="dot ok" />{phones.map((p) => p.name).join(', ')} connected</p>}
-          <button type="button" className="button" onClick={() => void api.invoke('preview:enableLan', false)}>Stop Sharing</button>
-        </>
-      ) : (
-        <>
-          <p className="text-[11px] text-secondary">{message ?? 'Sharing lets phones on your network open this preview using a private link. Windows may ask to allow access.'}</p>
-          {server?.lanEnabled ? <p className="text-[11px] text-warning">No network connection was found.</p> : <button type="button" className="button primary" onClick={() => void attempt(api.invoke('preview:enableLan', true))}>Share on Network</button>}
+          <select className="field" aria-label="Network" value={shown.address} onChange={(e) => setPick(e.target.value)}>{options.map((o) => <option key={o.address} value={o.address}>{o.label} ({o.address})</option>)}</select>
+          <div className="flex items-center gap-1"><input className="field min-w-0 flex-1" readOnly aria-label="Preview address" value={url} onFocus={(e) => e.target.select()} /><button type="button" className="button" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy URL'}</button></div>
+          <p className="text-secondary">{message ?? 'Scan with the phone’s camera.'} {shown.usb ? 'While the hotspot is on, Windows may use the phone’s mobile data.' : <>The phone must be on {shown.network ? <b className="font-medium">{shown.network}</b> : 'the same network as this PC'}.</>}</p>
         </>
       )}
+      <p role="status" aria-label="Server status" className="flex items-start gap-1.5 rounded-md border border-divider p-1.5"><i className={`dot mt-1 ${status.level}`} style={{ flex: 'none' }} /><span className="min-w-0 select-text break-words">{status.text}</span></p>
+      {iphone && !options.some((o) => o.usb) && <p className="flex items-start gap-1.5 rounded-md border border-divider p-1.5"><i className="dot warn mt-1" style={{ flex: 'none' }} /><span>{iphone.name} is plugged in. To preview over the cable, turn on Personal Hotspot.{iphone.state === 'limited' && ' If USB Tethering doesn’t appear, install Apple Devices from the Microsoft Store and tap Trust on the phone.'}</span></p>}
+      <p aria-label="Connected clients" className="flex items-center gap-1.5"><i className={`dot ${phones.length ? 'ok' : ''}`} style={{ flex: 'none' }} /><span className="flex-1">{phones.length ? `Connected: ${phones.map((p) => `${p.name} (${p.address})`).join(', ')}` : 'No phones connected yet'}</span><button type="button" className="button" title="Disconnect phones and make old links stop working" onClick={() => void api.invoke('preview:resetLink')}>Reset Link</button></p>
     </div>
   );
 }
 
 function QrButton() {
-  const [state, setState] = useState<{ rect: DOMRect; url?: string; message?: string } | null>(null);
+  const [state, setState] = useState<{ rect: DOMRect; message?: string } | null>(null);
   const phones = useStore((s) => s.server?.clients.filter((c) => !c.desktop).length ?? 0);
   useEffect(() => {
-    qr.show = (url, message) => setState({ rect: document.getElementById('qr-button')!.getBoundingClientRect(), url: url || undefined, message });
+    qr.show = (message) => setState({ rect: document.getElementById('qr-button')!.getBoundingClientRect(), message });
     return () => { qr.show = null; };
   }, []);
   return (
     <>
       <button id="qr-button" type="button" className={`tool ${phones ? 'on' : ''}`} title="Preview on Device" aria-label="Preview on Device" onClick={(e) => setState({ rect: e.currentTarget.getBoundingClientRect() })}><Icon as={QrCode} size={15} /></button>
-      {state && <Popover anchor={state.rect} align="end" onClose={() => setState(null)}><QrContent url={state.url} message={state.message} /></Popover>}
+      {state && <Popover anchor={state.rect} align="end" onClose={() => setState(null)}><QrContent message={state.message} /></Popover>}
     </>
   );
 }

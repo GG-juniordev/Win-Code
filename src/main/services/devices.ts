@@ -4,9 +4,10 @@ import { existsSync, readdirSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { Device, DriverHealth } from '@shared/types';
-import { lanAddresses, type PreviewServer } from './previewServer';
+import type { PreviewServer } from './previewServer';
 import { findOnPath, killTree, run } from './toolchain';
-import { Usbmux } from './usbmux';
+import { modelName, Usbmux } from './usbmux';
+import { applePhones, WindowsProbe, type WindowsState } from './windows';
 
 export function findAdb(): string | null {
   const local = process.env.LOCALAPPDATA ?? '';
@@ -36,7 +37,7 @@ const portOpen = (port: number) => new Promise<boolean>((resolve) => {
 export class DeviceManager {
   devices: Device[] = [];
   private timer: NodeJS.Timeout | null = null;
-  private busy = false;
+  private polling: Promise<void> | null = null;
   private stopped = false;
   private details = new Map<string, { name: string; osVersion: string }>();
   private tunnels = new Map<string, Pick<Device, 'tunnel' | 'tunnelDetail'>>();
@@ -44,28 +45,27 @@ export class DeviceManager {
   /** True when no adb server was running, so the one we start is ours to stop. */
   private ownsAdb: boolean | null = null;
 
-  constructor(private server: PreviewServer, private tools: string, private onChange: (d: Device[]) => void, private onLog: (text: string) => void, private mux = new Usbmux()) {}
+  constructor(private server: PreviewServer, private tools: string, private onChange: (d: Device[]) => void, private onLog: (text: string) => void, private mux = new Usbmux(), private probe = new WindowsProbe()) {}
 
-  start() { void this.poll(); this.timer = setInterval(() => void this.poll(), 2500); }
+  start() { void this.refresh(); this.timer = setInterval(() => void this.refresh(), 2500); }
   stop() {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.stopLog();
+    this.probe.stop();
     const adb = this.ownsAdb && findAdb();
     if (adb) spawn(adb, ['kill-server'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   }
 
+  refresh(): Promise<void> { return (this.polling ??= this.poll().catch(() => {}).finally(() => { this.polling = null; })); }
   private async poll() {
-    if (this.busy) return;
-    this.busy = true;
-    try {
-      const next = [...(await this.android()), ...(await this.apple())];
-      for (const id of this.tunnels.keys()) if (!next.some((d) => d.id === id)) this.tunnels.delete(id);
-      for (const d of next) Object.assign(d, this.tunnels.get(d.id));
-      if (!this.stopped && JSON.stringify(next) !== JSON.stringify(this.devices)) { this.devices = next; this.onChange(next); }
-    } finally {
-      this.busy = false;
-    }
+    // Each source reports on its own, so a slow adb cannot hide an iPhone's network.
+    const windows = this.probe.query(this.server.port).then(async (w) => { if (!this.stopped) await this.server.setNetworks(w); return w; });
+    const [android, apple] = await Promise.all([this.android(), windows.then((w) => this.apple(w))]);
+    const next = [...android, ...apple];
+    for (const id of this.tunnels.keys()) if (!next.some((d) => d.id === id)) this.tunnels.delete(id);
+    for (const d of next) Object.assign(d, this.tunnels.get(d.id));
+    if (!this.stopped && JSON.stringify(next) !== JSON.stringify(this.devices)) { this.devices = next; this.onChange(next); }
   }
 
   private async android(): Promise<Device[]> {
@@ -87,9 +87,29 @@ export class DeviceManager {
     return list;
   }
 
-  private async apple(): Promise<Device[]> {
+  /** Apple's service knows the most, then libimobiledevice, then Windows' own USB list, which needs no Apple software. */
+  private async apple(windows: WindowsState | null): Promise<Device[]> {
     const list = await this.mux.devices().catch(() => []);
-    return list.map((d) => ({ id: d.udid, platform: 'ios', name: d.name, model: d.model, osVersion: d.osVersion, state: d.paired ? 'ready' : 'untrusted', connection: d.usb ? 'usb' : 'wifi', tunnel: 'none' }));
+    const out: Device[] = list.map((d) => ({ id: d.udid, platform: 'ios', name: d.name, model: d.model, osVersion: d.osVersion, state: d.paired ? 'ready' : 'untrusted', connection: d.usb ? 'usb' : 'wifi', tunnel: 'none' }));
+    if (!out.length) out.push(...(await this.libimobiledevice()));
+    const key = (id: string) => id.replace(/-/g, '').toLowerCase();
+    for (const p of applePhones(windows?.usb ?? [])) {
+      if (out.some((d) => key(d.id) === key(p.udid))) continue;
+      const model = p.productType ? modelName(p.productType) : p.family;
+      out.push({ id: p.udid, platform: 'ios', name: model, model, osVersion: '', state: 'limited', connection: 'usb', tunnel: 'none' });
+    }
+    return out;
+  }
+  private async libimobiledevice(): Promise<Device[]> {
+    const ids = findOnPath('idevice_id.exe');
+    const info = findOnPath('ideviceinfo.exe');
+    if (!ids) return [];
+    const r = await run(ids, ['-l'], { timeout: 5000 });
+    return Promise.all(r.stdout.split(/\s+/).filter((l) => /^[\da-f-]{25,40}$/i.test(l)).map(async (id): Promise<Device> => {
+      const out = info ? await run(info, ['-u', id], { timeout: 5000 }) : null;
+      const value = (k: string) => new RegExp(`^${k}: (.*?)\\r?$`, 'm').exec(out?.stdout ?? '')?.[1] ?? '';
+      return { id, platform: 'ios', name: value('DeviceName') || 'iPhone', model: modelName(value('ProductType')), osVersion: value('ProductVersion'), state: out?.code === 0 ? 'ready' : 'untrusted', connection: 'usb', tunnel: 'none' };
+    }));
   }
 
   private setTunnel(id: string, tunnel: Device['tunnel'], tunnelDetail?: string) {
@@ -99,7 +119,7 @@ export class DeviceManager {
   }
 
   /** Connects a phone to the preview server and opens it where the platform allows. */
-  async launch(id: string): Promise<{ opened: boolean; url: string; message: string }> {
+  async launch(id: string): Promise<{ opened: boolean; message: string }> {
     const d = this.devices.find((x) => x.id === id);
     if (!d) throw new Error('That device is no longer connected');
     if (d.platform === 'android') {
@@ -112,27 +132,26 @@ export class DeviceManager {
       const url = this.server.url('127.0.0.1');
       const open = await run(adb, ['-s', id, 'shell', `am start -a android.intent.action.VIEW -d '${url}'`], { timeout: 8000 });
       const ok = open.code === 0 && !/Error/.test(open.stdout + open.stderr);
-      return { opened: ok, url, message: ok ? `Opened on ${d.name}` : 'Open the link on the phone to start the preview' };
+      return { opened: ok, message: ok ? `Opened on ${d.name}` : 'Scan this with the phone to open the preview' };
     }
     // iOS cannot be told to open a link over USB, so the first launch is a QR scan.
-    const usb = lanAddresses().find((a) => a.usb);
-    if (!usb) {
-      this.setTunnel(id, 'none', 'Personal Hotspot is off');
-      return { opened: false, url: '', message: `Turn on Personal Hotspot on ${d.name} to preview over the cable, or use the network QR code` };
-    }
-    await this.server.expose('usb');
-    this.setTunnel(id, 'active', `USB hotspot ${usb.address}`);
-    return { opened: false, url: this.server.url(usb.address), message: `Scan this with ${d.name}. Add it to the Home Screen to open it with one tap next time.` };
+    await this.refresh();
+    const best = this.server.networks[0];
+    if (!best) return { opened: false, message: `Turn on Personal Hotspot on ${d.name}, or connect this PC and the phone to the same Wi-Fi.` };
+    this.setTunnel(id, best.usb ? 'active' : 'none', `${best.label} ${best.address}`);
+    return { opened: false, message: `Scan this with ${d.name}. Add it to the Home Screen to open it with one tap next time.` };
   }
 
   async health(): Promise<DriverHealth[]> {
     const adb = findAdb();
     const mux = await this.mux.available();
-    const usb = lanAddresses().find((a) => a.usb);
+    const best = this.server.networks[0];
+    const usb = this.server.networks.find((a) => a.usb);
     const py = this.pymobiledevice();
     return [
+      { id: 'server', label: 'Preview server', ok: Boolean(best?.reachable) && best?.firewall !== 'blocked', detail: !best ? 'This PC is not connected to a network' : `${best.reachable ? 'Running' : 'Not answering'} on http://${best.address}:${this.server.port}${best.firewall === 'blocked' ? ', but Windows Firewall blocks it' : ''}` },
       { id: 'adb', label: 'Android Debug Bridge', ok: Boolean(adb), detail: adb ?? 'Install with: winget install Google.PlatformTools' },
-      { id: 'usbmuxd', label: 'Apple device service (usbmuxd)', ok: mux, detail: mux ? 'Listening on 127.0.0.1:27015' : 'Install “Apple Devices” from the Microsoft Store and open it once' },
+      { id: 'usbmuxd', label: 'Apple device service (usbmuxd)', ok: mux, detail: mux ? 'Listening on 127.0.0.1:27015' : 'Previews work without it. For the phone’s name, iOS version and logs, install “Apple Devices” from the Microsoft Store and open it once' },
       { id: 'hotspot', label: 'iPhone USB network', ok: Boolean(usb), detail: usb ? usb.address : 'Connect an iPhone and turn on Personal Hotspot' },
       { id: 'pymobiledevice3', label: 'iPhone device logs', ok: Boolean(py), detail: py ?? 'Optional: install pymobiledevice3 to see iPhone system logs' },
     ];
@@ -146,6 +165,7 @@ export class DeviceManager {
     this.stopLog();
     const d = this.devices.find((x) => x.id === id);
     if (!d) throw new Error('That device is no longer connected');
+    if (d.state === 'limited') throw new Error('iPhone logs need Apple Devices from the Microsoft Store. Open it once, then tap Trust on the phone');
     const tool = d.platform === 'android' ? findAdb() : this.pymobiledevice();
     if (!tool) throw new Error('Device logs need pymobiledevice3, which is not installed');
     const child = spawn(tool, d.platform === 'android' ? ['-s', id, 'logcat', '-T', '100', '-v', 'time'] : ['syslog', 'live', '--udid', id], { windowsHide: true });

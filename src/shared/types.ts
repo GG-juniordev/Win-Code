@@ -116,28 +116,41 @@ export interface Device {
   name: string;
   model: string;
   osVersion: string;
-  /** Connected and usable, or why it is not. */
-  state: 'ready' | 'unauthorized' | 'offline' | 'untrusted';
+  /** `limited`: Windows sees the iPhone, but Apple's device service does not. Previews still work over a network. */
+  state: 'ready' | 'unauthorized' | 'offline' | 'untrusted' | 'limited';
   connection: 'usb' | 'wifi';
   tunnel: 'none' | 'active' | 'error';
   tunnelDetail?: string;
 }
 
 export interface DriverHealth {
-  id: 'adb' | 'usbmuxd' | 'hotspot' | 'pymobiledevice3';
+  id: 'server' | 'adb' | 'usbmuxd' | 'hotspot' | 'pymobiledevice3';
   label: string;
   ok: boolean;
   detail: string;
+}
+
+/** A network address phones can use to open the preview. */
+export interface PreviewNetwork {
+  address: string;
+  label: string;
+  usb: boolean;
+  /** Network name shown by Windows, usually the Wi-Fi name. */
+  network: string;
+  /** Windows network profile: 1 Domain, 2 Private, 4 Public, 0 unknown. */
+  profile: number;
+  firewall: 'allowed' | 'blocked' | 'no-rule' | 'unknown';
+  /** Whether the server answered its own health check at this address. */
+  reachable: boolean;
 }
 
 export interface PreviewServerInfo {
   port: number;
   /** URL for the desktop canvas; always loopback. */
   localUrl: string;
-  lanEnabled: boolean;
   /** Phone-reachable URLs, most preferred first. */
-  urls: { label: string; url: string; usb: boolean }[];
-  clients: { id: string; name: string; desktop: boolean }[];
+  urls: (PreviewNetwork & { url: string })[];
+  clients: { id: string; name: string; desktop: boolean; address: string }[];
 }
 
 export interface CloudRun {

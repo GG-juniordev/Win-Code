@@ -31,11 +31,11 @@ const TODO = ['TodoApp/TodoApp/ContentView.swift', 'TodoApp/TodoApp/TodoApp.swif
 beforeAll(async () => {
   mkdirSync('out/shots', { recursive: true });
   await build({ configFile: resolve('tests/visual/vite.preview.config.ts'), logLevel: 'error' });
-  server = new PreviewServer({ assets: resolve('out/preview-test'), port: 5279, onMessage: (m) => messages.push(m), onInfo: () => {} });
+  server = new PreviewServer({ assets: resolve('out/preview-test'), port: 5279, onMessage: (m) => messages.push(m), onLog: () => {}, onInfo: () => {} });
   await server.start();
   browser = await chromium.launch();
   page = await (await browser.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, hasTouch: true })).newPage();
-  await page.goto(server.url('127.0.0.1', '&canvas&top=59&bottom=34'));
+  await page.goto(`${server.url('127.0.0.1')}&canvas&top=59&bottom=34`);
 });
 afterAll(async () => { await browser?.close(); server?.stop(); });
 
@@ -138,8 +138,8 @@ describe('preview runtime', () => {
     expect(logs('error')).toEqual([]);
   });
 
-  it('rejects sockets without the token', async () => {
-    const ok = await page.evaluate((port) => new Promise((r) => { const s = new WebSocket(`ws://127.0.0.1:${port}/socket?token=nope`); s.onopen = () => r(true); s.onerror = () => r(false); }), server.port);
-    expect(ok).toBe(false);
+  it('sends nothing to sockets without the token', async () => {
+    const got = await page.evaluate((port) => new Promise((r) => { const s = new WebSocket(`ws://127.0.0.1:${port}/socket?token=nope`); s.onmessage = () => r('project data'); s.onclose = (e) => r(e.code); }), server.port);
+    expect(got).toBe(4401);
   });
 });

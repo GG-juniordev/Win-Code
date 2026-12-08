@@ -22,7 +22,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 if (process.env.WINCODE_USER_DATA) app.setPath('userData', process.env.WINCODE_USER_DATA);
 
-interface Saved { settings: Settings; recent: RecentProject[]; trusted: string[]; bounds?: Electron.Rectangle }
+interface Saved { settings: Settings; recent: RecentProject[]; trusted: string[]; previewToken?: string; bounds?: Electron.Rectangle }
 const storePath = join(app.getPath('userData'), 'wincode.json');
 const saved: Saved = { settings: DEFAULT_SETTINGS, recent: [], trusted: [] };
 try { const s = JSON.parse(readFileSync(storePath, 'utf8')); Object.assign(saved, s, { settings: { ...DEFAULT_SETTINGS, ...s.settings } }); } catch { /* First launch. */ }
@@ -37,7 +37,7 @@ const workspace = new Workspace(toolchain, (paths) => emit('fs:changed', { paths
 const builder = new Builder(toolchain, workspace, emit);
 const git = new Git(() => workspace.root);
 const cloud = new GitHubActions(() => { if (!workspace.project) throw new Error('No project is open'); return workspace.project; });
-const preview = new PreviewServer({ assets: join(__dirname, '../renderer'), port: 5179, onMessage: (m) => emit('preview:message', m), onInfo: (i) => emit('preview:info', i) });
+const preview = new PreviewServer({ assets: join(__dirname, '../renderer'), port: 5179, token: saved.previewToken, onLog: (text, error = false) => emit('preview:log', { text, error }), onMessage: (m) => emit('preview:message', m), onInfo: (i) => emit('preview:info', i) });
 const devices = new DeviceManager(preview, join(app.getPath('userData'), 'tools'), (d) => emit('devices:changed', d), (text) => emit('devices:log', { text }));
 
 let lsp: Framed | null = null;
@@ -192,7 +192,8 @@ const handlers: Handlers = {
   'git:blame': (p) => git.blame(p),
 
   'preview:info': () => preview.info(),
-  'preview:enableLan': async (on) => { await preview.expose(on ? 'all' : 'none'); return preview.info(); },
+  'preview:check': () => devices.refresh(),
+  'preview:resetLink': () => { saved.previewToken = preview.resetLink(); save(); },
   'preview:qr': (url) => QRCode.toDataURL(url, { margin: 1, width: 360 }),
   'preview:send': (m) => preview.send(m),
 
@@ -250,6 +251,7 @@ else {
       return file.startsWith(ui + sep) ? net.fetch(pathToFileURL(file).href) : new Response(null, { status: 404 });
     });
     await preview.start();
+    if (saved.previewToken !== preview.token) { saved.previewToken = preview.token; save(); }
     devices.start();
     createWindow();
   });

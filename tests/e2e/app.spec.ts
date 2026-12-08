@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { _electron, chromium, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { _electron, chromium, devices, expect, test, webkit, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 
 let app: ElectronApplication;
 let page: Page;
@@ -120,6 +120,39 @@ test('runs the app and mirrors it to a phone browser', async () => {
   await expect(page.getByRole('log')).toContainText('[Browser]');
   await browser.close();
   await page.keyboard.press('Control+.');
+});
+
+test('previews in Safari as an iPhone 14 Pro over the network', async () => {
+  const address = page.getByLabel('Preview address');
+  await page.getByRole('button', { name: 'Preview on Device', exact: true }).first().click();
+  await expect(address).toHaveValue(/^http:\/\/(?!127\.|192\.168\.56\.)[\d.]+:\d+\/preview\?token=/);
+  await expect(page.getByRole('status', { name: 'Server status' })).toContainText(/Server running|Firewall/);
+  const url = await address.inputValue();
+  const health = async () => (await fetch(new URL('/health', url))).json();
+  expect(await health()).toMatchObject({ status: 'ok', clients: 0 });
+  const browser = await webkit.launch();
+  const context = await browser.newContext({ ...devices['iPhone 14 Pro'] });
+  const mobile = await context.newPage();
+  const errors: string[] = [];
+  mobile.on('pageerror', (e) => errors.push(e.message));
+  mobile.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await mobile.goto(url);
+  await mobile.getByRole('button', { name: 'Tap me' }).tap();
+  await expect(mobile.getByText('Total 1')).toBeVisible();
+  await expect(page.getByLabel('Connected clients')).toContainText('Connected: iPhone (');
+  expect(await health()).toMatchObject({ clients: 1 });
+  await shot('device-popover');
+  await mobile.screenshot({ path: 'out/shots/iphone-safari.png' });
+  expect(errors).toEqual([]);
+  // Resetting the link disconnects the phone and says why.
+  await page.getByRole('button', { name: 'Reset Link' }).click();
+  await expect(mobile.getByText('This link no longer works')).toBeVisible();
+  await expect(page.getByLabel('Connected clients')).toContainText('No phones connected yet');
+  await browser.close();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('log')).toContainText(/GET \/preview → 200/);
+  await expect(page.getByRole('log')).toContainText('iPhone connected from');
+  await expect(page.getByRole('log')).toContainText('iPhone disconnected');
 });
 
 test('matches the specified sizes and colours', async () => {

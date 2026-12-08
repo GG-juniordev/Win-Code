@@ -75,13 +75,15 @@ export interface Api {
   'git:blame': (path: string) => BlameLine[];
 
   'preview:info': () => PreviewServerInfo;
-  'preview:enableLan': (enabled: boolean) => PreviewServerInfo;
+  /** Looks at the networks, firewall and USB devices again. */
+  'preview:check': () => void;
+  'preview:resetLink': () => void;
   'preview:qr': (url: string) => string;
   'preview:send': (message: IdeToServer) => void;
 
   'devices:list': () => Device[];
   'devices:health': () => DriverHealth[];
-  'devices:launch': (id: string) => { opened: boolean; url: string; message: string };
+  'devices:launch': (id: string) => { opened: boolean; message: string };
   'devices:startLog': (id: string) => void;
   'devices:stopLog': () => void;
 
@@ -111,6 +113,7 @@ export interface Events {
   'pty:exit': { id: number };
   'preview:message': ServerToIde;
   'preview:info': PreviewServerInfo;
+  'preview:log': { text: string; error: boolean };
   'devices:changed': Device[];
   'devices:log': { text: string };
 }
