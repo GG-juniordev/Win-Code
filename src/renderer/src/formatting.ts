@@ -92,9 +92,11 @@ async function lint(path: string, model: monaco.editor.ITextModel) {
   const text = model.getValue();
   const issues: Issue[] = (await api.invoke('tools:lint', text, path).catch(() => null)) ?? lintBasic(text, path);
   if (model.isDisposed() || model.getVersionId() !== version || get().project?.root !== project.root) return;
+  // Editors indent blank lines as you type, so space there is not worth a warning. Formatting removes it.
   // Space after the caret is usually about to be typed on.
   const caret = active.editor?.getModel() === model ? active.editor.getPosition()?.lineNumber : 0;
-  set((s) => ({ lintIssues: { ...s.lintIssues, [path]: issues.filter((i) => i.line !== caret || !i.message.endsWith('(trailing_whitespace)')) } }));
+  const quiet = (i: Issue) => i.message.endsWith('(trailing_whitespace)') && (i.line === caret || !i.line || i.line > model.getLineCount() || !model.getLineContent(i.line).trim());
+  set((s) => ({ lintIssues: { ...s.lintIssues, [path]: issues.filter((i) => !quiet(i)) } }));
 }
 const soon = (path: string, model: monaco.editor.ITextModel, ms: number) => {
   if (!path.endsWith('.swift')) return;

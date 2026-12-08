@@ -165,10 +165,15 @@ export class Renderer {
     const data = positional(n.args)[0];
     const build = named(n.args, 'content') ?? named(n.args, '{}') ?? named(n.args, 'rowContent');
     const id = named(n.args, 'id');
+    // Repeated ids, such as two equal notes or an `id` still being typed, would leave ghost views behind.
+    const seen = new Map<string, number>();
     return iterate(this.interp, data).flatMap((v, i) => {
       const raw = v instanceof Binding ? v.get() : v;
       const key = id instanceof KeyPath ? id.path.filter((x) => x !== 'self').reduce((x, p) => this.interp.getMember(x, p), raw) : raw !== null && typeof raw === 'object' && !(raw instanceof Dbl) ? this.interp.getMember(raw, 'id', true) ?? raw : raw;
-      return this.flat(this.interp.build(build, [v]), `${path}[${hash(key)}]`).map((it) => ({ ...it, node: withIndex(it.node, i) }));
+      const name = hash(key);
+      const copies = seen.get(name) ?? 0;
+      seen.set(name, copies + 1);
+      return this.flat(this.interp.build(build, [v]), `${path}[${name}${copies ? `#${copies}` : ''}]`).map((it) => ({ ...it, node: withIndex(it.node, i) }));
     });
   }
 

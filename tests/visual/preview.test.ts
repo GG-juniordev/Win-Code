@@ -327,4 +327,17 @@ describe('preview runtime', () => {
     await page.getByLabel('Purchased').waitFor();
     await shot('shop-store');
   });
+
+  it('leaves no ghosts behind when ids repeat', async () => {
+    const app = (cases: string) => parseSwift('ids.swift', `enum T: CaseIterable, Identifiable { case ${cases}; var id: Self { self }; var name: String { String(describing: self) } }
+struct A: View { @State var t: T = .b; var body: some View { Picker("T", selection: $t) { ForEach(T.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented) } }
+#Preview { A() }`);
+    const shown = () => page.getByRole('radio').allTextContents();
+    server.send({ type: 'restart' });
+    // An enum being edited can list a case twice for a moment.
+    server.send({ type: 'reset', files: [app('a, b, c, d, b, c, d, e')], config, assets: { colors: {}, images: {} } });
+    await expect.poll(shown).toHaveLength(8);
+    server.send({ type: 'file', file: app('b, c, d, e'), sentAt: Date.now() });
+    await expect.poll(shown).toEqual(['b', 'c', 'd', 'e']);
+  });
 });

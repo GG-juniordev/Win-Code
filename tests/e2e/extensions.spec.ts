@@ -70,8 +70,10 @@ test('formats on save from the status bar toggle, and undoes in one step', async
 test('warns about style while typing, and completes symbols with pictures', async () => {
   await page.locator('.view-line').first().click();
   await page.keyboard.press('Control+A');
-  await page.keyboard.insertText('import SwiftUI\n\nstruct ContentView: View {\n    let a = [1,2]\n    var body: some View {\n        Image(systemName: "star.fill")\n    }\n}\n');
+  await page.keyboard.insertText('import SwiftUI\n\nstruct ContentView: View {\n    \n    let a = [1,2]\n    var body: some View {\n        Image(systemName: "star.fill")\n    }\n}\n');
   await expect(page.locator('.pill.warning').first()).toContainText('comma');
+  // Pasted code often has indented blank lines. Those are not worth a warning.
+  await expect(page.locator('.pill.warning')).toHaveCount(1);
   await expect(page.locator('.sf-star-fill')).toBeVisible();
   await page.screenshot({ path: 'out/shots/ext-inline.png', clip: { x: 250, y: 90, width: 520, height: 160 } });
   await page.getByText('star.fill').first().click();
