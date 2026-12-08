@@ -8,5 +8,5 @@ export default defineConfig({
       '@preview': resolve(import.meta.dirname, 'packages/swift-preview/src'),
     },
   },
-  test: { include: ['tests/unit/**/*.test.ts', 'tests/integration/**/*.test.ts'], testTimeout: 120_000 },
+  test: { include: ['tests/unit/**/*.test.ts', 'tests/integration/**/*.test.ts', 'tests/visual/**/*.test.ts'], testTimeout: 120_000, hookTimeout: 120_000 },
 });

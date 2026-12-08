@@ -1,0 +1,1195 @@
+// Turns evaluated SwiftUI nodes into HTML. Each view becomes a Box that reports which axes
+// it expands along, so parents can reproduce SwiftUI's layout with flexbox and grid.
+import { cloneElement, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { describe, iterate, makeRect } from './builtins';
+import type { Interp } from './interp';
+import { ContextMenu, Field, Gestures, Lifecycle, Measured, Popup, Pressable, Sheet, SwipeRow, Switch, Watch, type DragInfo } from './parts';
+import { alignment, angle, color, design, edges, fill, font, isMaterial, named, nameOf, positional, side, sizeOf, systemColor, textStyle, transition, unitPoint, weight, type Align, type FontSpec, type StyleContext } from './style';
+import { Symbol } from './symbols';
+import { Binding, Closure, copy, DateVal, Dbl, eq, hash, Implicit, InOut, isNum, KeyPath, native, Node, num, PathVal, SetVal, Struct, TypeVal, UrlVal, type CallArg, type Env } from './values';
+
+export interface Box {
+  h: boolean;
+  v: boolean;
+  el: (style: CSSProperties, key?: string) => ReactElement;
+}
+interface Item { node: Node; path: string }
+interface Nav {
+  title?: string;
+  inline?: boolean;
+  hidden?: boolean;
+  hideBack?: boolean;
+  /** Contains a grouped list, which tints the whole page. */
+  grouped?: boolean;
+  toolbar: { place: string; box: Box }[];
+  search?: { text: Binding; prompt: string };
+  destinations: { type: string; build: any }[];
+  links: Map<string, (ctx: Ctx, path: string) => Box>;
+  push: (link: string, value?: any) => void;
+}
+interface Ctx extends StyleContext {
+  env: Env;
+  font: FontSpec;
+  /** Weight, design and slant set outside a `.font`, which still apply to it. */
+  fontOver: Partial<FontSpec>;
+  safe: { top: number; bottom: number };
+  scale: number;
+  disabled: boolean;
+  align?: Align;
+  lines?: number;
+  text: CSSProperties;
+  axis?: 'h' | 'v';
+  /** Still filling the whole screen, so backgrounds extend under the safe area. */
+  edge: boolean;
+  inList?: boolean;
+  nav?: Nav;
+  styles: Record<string, any>;
+  submit?: any;
+  focus?: { get: () => boolean; set: (on: boolean) => void };
+  imageScale: number;
+}
+interface Screen { overlays: ReactElement[] }
+
+export interface RenderOptions {
+  dark: boolean;
+  scale: number;
+  safe: { top: number; bottom: number };
+  selectable: boolean;
+  assets: { colors: StyleContext['assetColors']; images: Record<string, string> };
+}
+
+const SHAPES = new Set(['Rectangle', 'Circle', 'Ellipse', 'Capsule', 'RoundedRectangle', 'UnevenRoundedRectangle', 'Path']);
+const DISTRIBUTE = new Set(['.padding', '.frame', '.font', '.foregroundStyle', '.foregroundColor', '.opacity', '.background', '.tag', '.listRowBackground', '.listRowSeparator', '.listRowInsets', '.transition', '.bold', '.lineLimit', '.disabled', '.onDelete', '.onMove', '.swipeActions', '.id', '.animation']);
+const IGNORED = new Set([
+  '.transition', '.contentShape', '.accessibilityHint', '.accessibilityValue', '.accessibilityAddTraits', '.accessibilityElement', '.presentationDragIndicator', '.presentationDetents', '.submitLabel', '.autocorrectionDisabled',
+  '.textInputAutocapitalization', '.onDelete', '.onMove', '.listRowBackground', '.listRowSeparator', '.listRowInsets', '.tag', '.tabItem', '.badge', '.matchedGeometryEffect', '.sensoryFeedback', '.contentTransition', '.swipeActions',
+  '.scrollContentBackground', '.scrollIndicators', '.textSelection', '.allowsHitTesting', '.symbolRenderingMode', '.previewLayout', '.previewDisplayName', '.toolbarBackground', '.id', '.refreshable', '.renderingMode', '.navigationBarTitle', '.textContentType', '.interactiveDismissDisabled', '.drawingGroup', '.compositingGroup', '.layoutPriority',
+]);
+const flexAlign: Record<Align, string> = { start: 'flex-start', center: 'center', end: 'flex-end' };
+
+export class Renderer {
+  unsupported = new Set<string>();
+  private screen: Screen = { overlays: [] };
+  /** UI-only state such as navigation stacks and unbound tab selections. */
+  private local = new Map<string, any>();
+  private opts!: RenderOptions;
+
+  constructor(readonly interp: Interp, readonly event: (text: string) => void) {}
+
+  resetLocal() { this.local.clear(); }
+
+  render(nodes: Node[], opts: RenderOptions, path: string): ReactNode {
+    this.opts = opts;
+    this.unsupported.clear();
+    this.screen = { overlays: [] };
+    const ctx: Ctx = {
+      dark: opts.dark, tint: systemColor('blue', opts.dark), assetColors: opts.assets.colors, color: systemColor('primary', opts.dark), scale: opts.scale, font: textStyle('body', opts.scale), fontOver: {}, safe: opts.safe,
+      env: { values: { colorScheme: new Implicit(opts.dark ? 'dark' : 'light'), horizontalSizeClass: new Implicit('compact'), verticalSizeClass: new Implicit('regular'), isEnabled: true, scenePhase: new Implicit('active'), dynamicTypeSize: new Implicit('large'), openURL: native((u: UrlVal) => this.open(u)), dismiss: native(() => {}) }, objects: {} },
+      disabled: false, text: {}, edge: true, styles: {}, imageScale: 1,
+    };
+    const box = this.group(nodes, ctx, path);
+    const { top, bottom } = opts.safe;
+    const body = (
+      <div style={{ position: 'absolute', inset: 0, paddingTop: top, paddingBottom: bottom, display: 'grid', gridTemplate: 'minmax(0,1fr)/minmax(0,1fr)', color: ctx.color, ...fontCss(ctx.font) }}>
+        {box.el(place(box, 'center', 'center'), 'root')}
+      </div>
+    );
+    return <>{body}{this.screen.overlays}</>;
+  }
+
+  private open(u: UrlVal) { this.event(`Open URL ${u.s}`); }
+  private act(fn: any, args: any[] = [], label?: string) {
+    if (label) this.event(label);
+    return this.interp.run(() => this.interp.call(fn, args.map((v) => ({ v }))));
+  }
+  private get changed() { return this.interp.host.changed; }
+
+  // MARK: Tree flattening
+
+  /** Expands groups, conditionals and ForEach into a flat list with stable paths. */
+  private flat(nodes: Node[], path: string): Item[] {
+    return nodes.flatMap((n, i): Item[] => {
+      const p = `${path}/${n.key ?? i}`;
+      if (n.kind === 'EmptyView') return [];
+      if (n.kind === 'Group') return this.flat(this.content(n), p);
+      if (n.kind === 'ForEach') return this.forEach(n, p);
+      if (DISTRIBUTE.has(n.kind)) {
+        let base = n.child;
+        while (base && DISTRIBUTE.has(base.kind)) base = base.child;
+        if (base && (base.kind === 'ForEach' || base.kind === 'Group')) {
+          return this.flat([n.child!], p).map((it) => ({ path: it.path, node: new Node(n.kind, n.args, it.node, n.span, n.file) }));
+        }
+      }
+      return [{ node: n, path: p }];
+    });
+  }
+  private content(n: Node, label = 'content'): Node[] {
+    const c = named(n.args, label) ?? (label === 'content' ? n.args.filter((a) => a.label === '{}').at(-1)?.v : undefined);
+    if (c instanceof Closure) return this.interp.build(c);
+    return c !== undefined ? this.interp.toNodes(c) : n.kind === 'Group' ? n.args.map((a) => a.v as Node) : [];
+  }
+  private forEach(n: Node, path: string): Item[] {
+    const data = positional(n.args)[0];
+    const build = named(n.args, 'content') ?? named(n.args, '{}') ?? named(n.args, 'rowContent');
+    const id = named(n.args, 'id');
+    return iterate(this.interp, data).flatMap((v, i) => {
+      const raw = v instanceof Binding ? v.get() : v;
+      const key = id instanceof KeyPath ? id.path.filter((x) => x !== 'self').reduce((x, p) => this.interp.getMember(x, p), raw) : raw !== null && typeof raw === 'object' && !(raw instanceof Dbl) ? this.interp.getMember(raw, 'id', true) ?? raw : raw;
+      return this.flat(this.interp.build(build, [v]), `${path}[${hash(key)}]`).map((it) => ({ ...it, node: withIndex(it.node, i) }));
+    });
+  }
+
+  private group(nodes: Node[], ctx: Ctx, path: string): Box {
+    const items = this.flat(nodes, path);
+    if (items.length === 1) return this.view(items[0].node, ctx, items[0].path);
+    return this.stack('v', items, ctx, 'center', 8);
+  }
+  private closure(fn: any, ctx: Ctx, path: string, args: any[] = []): Box { return this.group(this.interp.build(fn, args), ctx, path); }
+
+  // MARK: Layout primitives
+
+  private stack(axis: 'h' | 'v', items: Item[], ctx: Ctx, align: Align | 'baseline', gap: number): Box {
+    const inner: Ctx = { ...ctx, axis, edge: false, inList: false };
+    const boxes = items.map((it) => ({ it, b: this.view(it.node, inner, it.path) }));
+    const main = axis === 'v' ? 'v' : 'h';
+    const cross = axis === 'v' ? 'h' : 'v';
+    const cell = (b: Box): CSSProperties => ({
+      flex: b[main] ? '1 1 0' : axis === 'h' ? '0 1 auto' : '0 0 auto', alignSelf: b[cross] ? 'stretch' : undefined, minWidth: 0, minHeight: b.v ? 0 : undefined, maxWidth: '100%',
+    });
+    return {
+      h: boxes.some((x) => x.b.h && !isSpacer(x.it.node, axis, 'h')), v: boxes.some((x) => x.b.v && !isSpacer(x.it.node, axis, 'v')),
+      el: (style, key) => (
+        <div key={key} style={{ display: 'flex', flexDirection: axis === 'v' ? 'column' : 'row', alignItems: align === 'baseline' ? 'baseline' : flexAlign[align], justifyContent: 'center', gap, ...style }}>
+          {boxes.map((x) => x.b.el(cell(x.b), x.it.path))}
+        </div>
+      ),
+    };
+  }
+
+  private wrap(b: Box, css: CSSProperties, over: Partial<Pick<Box, 'h' | 'v'>> = {}, at: [Align, Align] = ['center', 'center'], extra?: ReactNode): Box {
+    return {
+      h: over.h ?? b.h, v: over.v ?? b.v,
+      el: (style, key) => <div key={key} style={{ ...cellGrid, ...style, ...css }}>{b.el(place(b, ...at), 'c')}{extra}</div>,
+    };
+  }
+  private leaf(h: boolean, v: boolean, f: (style: CSSProperties) => ReactElement): Box {
+    return { h, v, el: (style, key) => cloneElement(f(style), { key }) };
+  }
+
+  // MARK: Views
+
+  view(n: Node, ctx: Ctx, path: string): Box {
+    const b = n.kind.startsWith('.') ? this.modifier(n, ctx, path) : this.make(n, ctx, path);
+    if (!this.opts.selectable || !n.span || !n.file) return b;
+    return { ...b, el: (style, key) => {
+      const e = b.el(style, key);
+      const mark = { 'data-file': n.file, 'data-s': n.span!.s, 'data-z': n.span!.z, 'data-kind': n.kind };
+      return typeof e.type === 'string' ? cloneElement(e as ReactElement<any>, mark) : <div key={key} style={{ ...cellGrid, ...style }} {...mark}>{b.el(place(b, 'center', 'center'), 'c')}</div>;
+    } };
+  }
+
+  private make(n: Node, ctx: Ctx, path: string): Box {
+    const a = n.args;
+    const [p0] = positional(a);
+    const title = () => (typeof p0 === 'string' ? p0 : '');
+    const bind = (l: string) => named(a, l) as Binding;
+    switch (n.kind) {
+      case '_User': {
+        const s = copy(a[0].v) as Struct;
+        this.interp.attach(s, path, ctx.env);
+        if (this.interp.findMethod([s.t], 'path', null)) return this.shape(n, ctx);
+        return this.group(this.interp.toNodes(this.interp.getMember(s, 'body')), ctx, `${path}:${s.t}`);
+      }
+      case '_Box': return a[0].v(ctx, path);
+      case 'Group': case 'ForEach': case 'WindowGroup': return this.group(n.kind === 'WindowGroup' ? this.content(n) : [n], ctx, path);
+      case 'EmptyView': return this.leaf(false, false, () => <i style={{ display: 'none' }} />);
+      case 'AnyView': return this.view(this.interp.toNode(p0), ctx, path);
+      case 'Text': case '_TextConcat': return this.leaf(false, false, (st) => <span style={{ ...st, ...this.textCss(ctx) }}>{this.textRun(n, ctx)}</span>);
+      case 'Image': return this.image(n, ctx, false);
+      case 'AsyncImage': return this.asyncImage(n, ctx, path);
+      case 'Label': return this.label(n, ctx, path);
+      case 'Spacer': {
+        const min = num(named(a, 'minLength') ?? 8);
+        return this.leaf(ctx.axis !== 'v', ctx.axis !== 'h', (st) => <div style={{ ...st, minWidth: ctx.axis === 'h' ? min : 0, minHeight: ctx.axis === 'v' ? min : 0 }} />);
+      }
+      case 'Divider': return this.leaf(ctx.axis !== 'h', ctx.axis === 'h', (st) => <div style={{ ...st, background: systemColor('separator', ctx.dark), [ctx.axis === 'h' ? 'width' : 'height']: 0.5, flex: 'none' }} />);
+      case 'VStack': case 'LazyVStack': return this.lazy(n.kind, this.stack('v', this.flat(this.content(n), path), ctx, side(named(a, 'alignment')), num(named(a, 'spacing') ?? 8)), 'h');
+      case 'HStack': case 'LazyHStack': return this.lazy(n.kind, this.stack('h', this.flat(this.content(n), path), ctx, /Baseline/.test(nameOf(named(a, 'alignment'))) ? 'baseline' : side(named(a, 'alignment')), num(named(a, 'spacing') ?? 8)), 'v');
+      case 'ZStack': {
+        const boxes = this.flat(this.content(n), path).map((it) => ({ it, b: this.view(it.node, { ...ctx, axis: undefined }, it.path) }));
+        const at = alignment(named(a, 'alignment'));
+        return { h: boxes.some((x) => x.b.h), v: boxes.some((x) => x.b.v), el: (style, key) => <div key={key} style={{ ...cellGrid, ...style }}>{boxes.map((x) => x.b.el({ gridArea: '1/1', zIndex: 0, ...place(x.b, ...at) }, x.it.path))}</div> };
+      }
+      case 'LazyVGrid': case 'LazyHGrid': return this.lazyGrid(n, ctx, path);
+      case 'Grid': return this.grid(n, ctx, path);
+      case 'ScrollView': {
+        const horizontal = nameOf(Array.isArray(p0) ? p0[0] : p0) === 'horizontal';
+        const b = this.group(this.content(n), { ...ctx, edge: false, axis: horizontal ? 'h' : 'v' }, path);
+        return this.leaf(true, !horizontal, (st) => (
+          <div className="sw-scroll" style={{ ...st, overflowX: horizontal ? 'auto' : 'hidden', overflowY: horizontal ? 'hidden' : 'auto', display: 'flex', flexDirection: horizontal ? 'row' : 'column', alignItems: 'center', minHeight: horizontal ? undefined : 0 }}>
+            {b.el({ flex: 'none', alignSelf: !horizontal && b.h ? 'stretch' : undefined, maxWidth: horizontal ? undefined : '100%' }, 'c')}
+          </div>
+        ));
+      }
+      case 'GeometryReader': return this.leaf(true, true, (st) => (
+        <Measured style={{ ...st, position: 'relative', overflow: 'visible' }} render={(w, h) => this.guard(() => {
+          const proxy = new Struct('GeometryProxy', { size: new Struct('CGSize', { width: new Dbl(w), height: new Dbl(h) }) });
+          const b = this.closure(named(a, 'content') ?? named(a, '{}'), { ...ctx, edge: false, axis: undefined }, path, [proxy]);
+          return <div style={{ width: w, height: h, position: 'absolute', ...cellGrid }}>{b.el(place(b, 'start', 'start'))}</div>;
+        })} />
+      ));
+      case 'Color': return this.leaf(true, true, (st) => <div style={{ ...st, background: color(n, ctx) ?? color(p0, ctx) }} />);
+      case 'LinearGradient': case 'RadialGradient': case 'AngularGradient': return this.leaf(true, true, (st) => <div style={{ ...st, background: fill(n, ctx) }} />);
+      case 'List': case 'Form': return this.list(n, ctx, path);
+      case 'Section': return this.group([...this.content(n, 'header'), ...this.content(n)], ctx, path);
+      case 'Button': case 'EditButton': return this.button(n, ctx, path);
+      case 'NavigationLink': {
+        const value = named(a, 'value');
+        const dest = named(a, 'destination') ?? (title() ? named(a, '{}') : undefined) ?? (named(a, 'label') ? named(a, '{}') : undefined);
+        if (value === undefined) ctx.nav?.links.set(path, (c, p) => (dest instanceof Closure ? this.closure(dest, c, p) : this.group(this.interp.toNodes(dest), c, p)));
+        const label = this.labelBox(n, ctx, path, value !== undefined && !named(a, 'label') ? '{}' : 'label');
+        const go = () => { this.event(`Navigate ${title()}`.trim()); ctx.nav?.push(path, value); };
+        return this.pressable(ctx.inList ? this.row(label, ctx, true) : label, ctx, go, ctx.inList ? systemColor('primary', ctx.dark)! : ctx.tint, title());
+      }
+      case 'Link': {
+        const url = named(a, 'destination');
+        return this.pressable(this.labelBox(n, ctx, path), ctx, () => this.open(url), ctx.tint, title());
+      }
+      case 'Toggle': {
+        const b = bind('isOn');
+        const label = this.labelBox(n, ctx, path);
+        const on = Boolean(b.get());
+        if (nameOf(ctx.styles.toggleStyle) === 'button') return this.pressable(this.wrap(label, { padding: '7px 12px', borderRadius: 8, background: on ? ctx.tint : 'transparent', color: on ? '#fff' : ctx.tint }), ctx, () => b.set(!on), ctx.tint, title());
+        const toggle = (v: boolean) => { this.event(`Toggle ${title()} ${v ? 'on' : 'off'}`); this.interp.run(() => b.set(v)); };
+        const sw = <Switch key="s" on={on} tint={ctx.styles.tinted ? ctx.tint : systemColor('green', ctx.dark)} disabled={ctx.disabled} onChange={toggle} label={title()} />;
+        if (ctx.styles.labelsHidden) return this.leaf(false, false, (st) => <div style={st}>{sw}</div>);
+        return this.leaf(true, false, (st) => <div style={{ ...st, ...rowCss, opacity: ctx.disabled ? 0.5 : 1 }}>{label.el({ flex: '1 1 auto', minWidth: 0 }, 'l')}{sw}</div>);
+      }
+      case 'TextField': case 'SecureField': return this.textField(n, ctx, title());
+      case 'TextEditor': return this.leaf(true, true, (st) => <div style={{ ...st, display: 'grid' }}><Field multiline value={String(bind('text').get() ?? '')} onChange={(v) => this.interp.run(() => bind('text').set(v))} disabled={ctx.disabled} style={{ ...this.textCss(ctx), width: '100%', height: '100%', resize: 'none', padding: 8 }} /></div>);
+      case 'Slider': {
+        const b = bind('value');
+        const r = named(a, 'in');
+        const step = named(a, 'step');
+        const [lo, hi] = r ? [num(r.lo), num(r.hi)] : [0, 1];
+        const at = num(b.get());
+        return this.leaf(true, false, (st) => (
+          <div style={{ ...st, display: 'flex', alignItems: 'center', height: 30 }}>
+            <input className="sw-slider" type="range" min={lo} max={hi} step={step !== undefined ? num(step) : 'any'} value={at} disabled={ctx.disabled} aria-label={title() || 'Slider'} style={{ '--p': `${((at - lo) / (hi - lo || 1)) * 100}%`, '--tint': ctx.tint } as CSSProperties} onChange={(e) => this.interp.run(() => b.set(new Dbl(Number(e.target.value))))} />
+          </div>
+        ));
+      }
+      case 'Stepper': return this.stepper(n, ctx, path);
+      case 'Picker': return this.picker(n, ctx, path);
+      case 'DatePicker': {
+        const b = bind('selection');
+        const parts = [named(a, 'displayedComponents') ?? [new Implicit('date'), new Implicit('hourAndMinute')]].flat().map(nameOf);
+        const type = parts.length > 1 ? 'datetime-local' : parts[0] === 'hourAndMinute' ? 'time' : 'date';
+        const d = new Date((b.get() as DateVal).ms);
+        const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
+        const value = type === 'time' ? iso.slice(11, 16) : type === 'date' ? iso.slice(0, 10) : iso.slice(0, 16);
+        const set = (s: string) => { if (s) this.interp.run(() => b.set(new DateVal(new Date(type === 'time' ? `${iso.slice(0, 10)}T${s}` : type === 'date' ? `${s}T${iso.slice(11, 16)}` : s).getTime()))); };
+        return this.labelled(title(), ctx, <input className="sw-date" type={type} value={value} aria-label={title()} style={{ colorScheme: ctx.dark ? 'dark' : 'light' }} onChange={(e) => set(e.target.value)} />);
+      }
+      case 'ColorPicker': return this.labelled(title(), ctx, <input type="color" aria-label={title()} className="sw-color" onChange={(e) => {
+        const [r, g, bl] = [1, 3, 5].map((i) => new Dbl(parseInt(e.target.value.slice(i, i + 2), 16) / 255));
+        this.interp.run(() => bind('selection').set(new Node('Color', [{ label: 'red', v: r }, { label: 'green', v: g }, { label: 'blue', v: bl }])));
+      }} />);
+      case 'ProgressView': case 'Gauge': return this.progress(n, ctx, title());
+      case 'Menu': return this.leaf(false, false, (st) => {
+        const items = this.flat(this.content(n), path);
+        return <Popup style={st} label={this.labelBox(n, { ...ctx, color: ctx.tint }, path).el({ color: ctx.tint })}>{items.map((it) => this.menuItem(it, ctx))}</Popup>;
+      });
+      case 'LabeledContent': {
+        const value = named(a, 'value');
+        if (value !== undefined) return this.labelled(title(), ctx, <span style={{ color: systemColor('secondary', ctx.dark) }}>{value}</span>);
+        const c = this.group(this.content(n), { ...ctx, color: systemColor('secondary', ctx.dark) }, path);
+        return this.labelled(title(), ctx, c.el({ color: systemColor('secondary', ctx.dark) }));
+      }
+      case 'GroupBox': {
+        const items = this.flat(this.content(n), path);
+        const b = this.stack('v', title() ? [{ node: new Node('.bold', [], new Node('Text', [{ v: p0 }])), path: `${path}/t` }, ...items] : items, ctx, 'start', 8);
+        return this.wrap(b, { padding: 16, borderRadius: 12, background: systemColor('secondarySystemBackground', ctx.dark) }, {}, ['start', 'center']);
+      }
+      case 'DisclosureGroup': {
+        const ext = named(a, 'isExpanded') as Binding | undefined;
+        const open = Boolean(ext ? ext.get() : this.local.get(path));
+        const toggle = () => { if (ext) this.interp.run(() => ext.set(!open)); else { this.local.set(path, !open); this.changed(); } };
+        const body = open ? this.stack('v', this.flat(this.content(n), path), ctx, 'start', 8) : null;
+        return this.leaf(true, false, (st) => (
+          <div style={st}>
+            <button type="button" className="sw-button" aria-expanded={open} onClick={toggle} style={{ width: '100%', justifyContent: 'space-between', color: ctx.color, minHeight: 32 }}>
+              {title()}<span style={{ color: ctx.tint, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .2s' }}><Symbol name="chevron.right" size={14} weight={600} /></span>
+            </button>
+            {body?.el({ marginTop: 4 })}
+          </div>
+        ));
+      }
+      case 'ContentUnavailableView': {
+        const t = (kind: string, args: CallArg[], ...mods: [string, any][]) => mods.reduce((x, [m, v]) => new Node(m, v === undefined ? [] : [{ v }], x), new Node(kind, args));
+        const icon = t('Image', [{ label: 'systemName', v: named(a, 'systemImage') ?? 'magnifyingglass' }], ['.font', new Implicit('system', [{ label: 'size', v: 48 }])], ['.foregroundStyle', new Implicit('secondary')]);
+        const desc = named(a, 'description');
+        const parts = [icon, t('Text', [{ v: title() || 'No Results' }], ['.font', new Implicit('title2')], ['.bold', undefined]), ...(desc ? [new Node('.foregroundStyle', [{ v: new Implicit('secondary') }], desc)] : [])];
+        return this.wrap(this.stack('v', parts.map((node, i) => ({ node, path: `${path}/${i}` })), { ...ctx, align: 'center' }, 'center', 10), { padding: 24 }, { h: true, v: true });
+      }
+      case 'NavigationStack': case 'NavigationView': case 'NavigationSplitView': return this.navigation(n, ctx, path);
+      case 'TabView': return this.tabs(n, ctx, path);
+      case 'Tab': return this.group(this.content(n), ctx, path);
+      case 'ToolbarItem': case 'ToolbarItemGroup': return this.stack('h', this.flat(this.content(n), path), ctx, 'center', 16);
+    }
+    if (SHAPES.has(n.kind)) return this.shape(n, ctx);
+    return this.unknown(n.kind, ctx);
+  }
+
+  private unknown(name: string, _ctx: Ctx): Box {
+    this.unsupported.add(name);
+    return this.leaf(false, false, (st) => <div className="sw-unsupported" style={st}>{name} isn’t supported in previews</div>);
+  }
+  /** Lazily rendered content reports its own errors instead of breaking the whole tree. */
+  private guard(f: () => ReactNode): ReactNode {
+    try { return f(); } catch (e) { queueMicrotask(() => this.interp.report(e)); return null; }
+  }
+  private lazy(kind: string, b: Box, axis: 'h' | 'v'): Box { return kind.startsWith('Lazy') ? { ...b, [axis]: true } : b; }
+
+  // MARK: Text and images
+
+  private textCss(ctx: Ctx): CSSProperties {
+    return {
+      ...fontCss(ctx.font), color: ctx.color, textAlign: ctx.align === 'center' ? 'center' : ctx.align === 'end' ? 'right' : 'left', whiteSpace: 'pre-wrap', overflowWrap: 'break-word',
+      ...(ctx.lines === 1 ? { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : ctx.lines ? { display: '-webkit-box', WebkitLineClamp: ctx.lines, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : {}),
+      ...ctx.text,
+    };
+  }
+  private textRun(n: Node, ctx: Ctx): ReactNode {
+    if (n.kind === '_TextConcat') return n.args.map((a, i) => <span key={i}>{this.textRun(a.v, ctx)}</span>);
+    if (n.kind.startsWith('.')) {
+      const c = this.environment(n, ctx) ?? ctx;
+      return <span style={{ ...fontCss(c.font), color: c.color, ...c.text }}>{this.textRun(n.child!, c)}</span>;
+    }
+    const [v] = positional(n.args);
+    if (n.kind === 'Image') return <span style={{ display: 'inline-flex', verticalAlign: '-0.15em' }}><Symbol name={String(named(n.args, 'systemName') ?? '')} size={ctx.font.size} weight={ctx.font.weight} /></span>;
+    const style = named(n.args, 'style') ?? named(n.args, 'format');
+    if (v instanceof DateVal && named(n.args, 'style')) {
+      const s = nameOf(style);
+      if (s === 'time') return new Date(v.ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      if (s === 'date') return new Date(v.ms).toLocaleDateString('en-US', { dateStyle: 'long' });
+      const sec = Math.abs(Math.round((v.ms - Date.now()) / 1000));
+      return s === 'timer' ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : sec < 60 ? `${sec} sec` : `${Math.floor(sec / 60)} min`;
+    }
+    if (style) return this.interp.callMethod(v, 'formatted', [{ v: style }]);
+    const text = describe(this.interp, v ?? named(n.args, 'verbatim') ?? '');
+    return named(n.args, 'verbatim') === undefined ? markdown(text) : text;
+  }
+  private image(n: Node, ctx: Ctx, resizable: boolean, mode?: 'contain' | 'cover'): Box {
+    const sys = named(n.args, 'systemName');
+    const size = ctx.font.size * ctx.imageScale;
+    if (sys !== undefined) {
+      if (resizable) return this.leaf(true, true, (st) => <div style={{ ...st, color: ctx.color, display: 'grid', placeItems: 'center' }}><Symbol name={String(sys)} size={size} weight={ctx.font.weight} fit /></div>);
+      return this.leaf(false, false, (st) => <span style={{ ...st, color: ctx.color, display: 'inline-flex', flex: 'none' }}><Symbol name={String(sys)} size={size} weight={ctx.font.weight} /></span>);
+    }
+    const name = String(positional(n.args)[0] ?? '');
+    const src = this.opts.assets.images[name];
+    if (!src) {
+      this.unsupported.add(`Image “${name}” (not in the asset catalog)`);
+      return this.leaf(resizable, resizable, (st) => <div className="sw-unsupported" style={{ minWidth: 60, minHeight: 60, ...st }}>{name}</div>);
+    }
+    return this.leaf(resizable, resizable, (st) => <img src={src} alt="" draggable={false} style={{ ...st, objectFit: mode ?? 'fill', ...(resizable ? { width: '100%', height: '100%', minHeight: 0 } : {}) }} />);
+  }
+  private asyncImage(n: Node, ctx: Ctx, path: string): Box {
+    const url = named(n.args, 'url') as UrlVal | null;
+    const src = url && /^https:\/\//.test(url.s) ? url.s : undefined;
+    const build = named(n.args, 'content') ?? named(n.args, '{}');
+    const img = new Node('_Box', [{ v: () => this.leaf(true, true, (st) => <img src={src} alt="" draggable={false} style={{ objectFit: 'cover', width: '100%', height: '100%', minHeight: 0, ...st }} />) }]);
+    if (!src) return named(n.args, 'placeholder') ? this.closure(named(n.args, 'placeholder'), ctx, path) : this.leaf(true, true, (st) => <div style={{ ...st, background: systemColor('systemGray5', ctx.dark) }} />);
+    return build instanceof Closure ? this.closure(build, ctx, path, [build.params?.[0]?.name === 'phase' ? new Struct('AsyncImagePhase', { image: img, error: null }) : img]) : this.view(img, ctx, path);
+  }
+  private label(n: Node, ctx: Ctx, path: string): Box {
+    const sym = named(n.args, 'systemImage');
+    const icon = sym !== undefined ? [new Node('Image', [{ label: 'systemName', v: sym }])] : this.content(n, 'icon');
+    const text = sym !== undefined ? [new Node('Text', [{ v: positional(n.args)[0] }])] : this.interp.build(named(n.args, 'title') ?? named(n.args, '{}'));
+    const iconBox = this.group(icon, ctx.inList ? { ...ctx, color: ctx.tint } : ctx, `${path}/i`);
+    if (nameOf(ctx.styles.labelStyle) === 'iconOnly') return iconBox;
+    const titleBox = this.group(text, ctx, `${path}/t`);
+    if (nameOf(ctx.styles.labelStyle) === 'titleOnly') return titleBox;
+    return this.leaf(false, false, (st) => <div style={{ ...st, display: 'flex', alignItems: 'center', gap: ctx.inList ? 14 : 6 }}>{iconBox.el({ flex: 'none' }, 'i')}{titleBox.el({ minWidth: 0 }, 't')}</div>);
+  }
+  /** The label of a control, from a string, a `systemImage:` pair or a builder. */
+  private labelBox(n: Node, ctx: Ctx, path: string, builder = 'label'): Box {
+    const t = positional(n.args)[0];
+    if (typeof t === 'string') return named(n.args, 'systemImage') !== undefined ? this.label(n, ctx, path) : this.view(new Node('Text', [{ v: t }]), ctx, path);
+    const c = named(n.args, builder) ?? named(n.args, '{}');
+    return c ? this.closure(c, ctx, `${path}/label`) : this.view(new Node('EmptyView', []), ctx, path);
+  }
+  private labelled(title: string, ctx: Ctx, control: ReactElement): Box {
+    if (ctx.styles.labelsHidden) return this.leaf(false, false, (st) => <div style={st}>{control}</div>);
+    return this.leaf(true, false, (st) => <div style={{ ...st, ...rowCss, ...fontCss(ctx.font), color: ctx.color }}><span style={{ flex: 1 }}>{title}</span>{control}</div>);
+  }
+
+  // MARK: Shapes
+
+  private shape(n: Node, ctx: Ctx): Box {
+    let trim: [number, number] = [0, 1];
+    let filled: any;
+    let stroke: { style: any; width: number; cap?: string; dash?: string; inset: boolean } | null = null;
+    let base = n;
+    while (base.kind.startsWith('.') && base.child) {
+      const a = base.args;
+      const [s0, s1] = positional(a);
+      if (base.kind === '.trim') trim = [num(named(a, 'from') ?? 0), num(named(a, 'to') ?? 1)];
+      if (base.kind === '.fill') filled = s0;
+      if (base.kind === '.stroke' || base.kind === '.strokeBorder') {
+        const st = [named(a, 'style'), s0, s1].find((x) => x instanceof Node && x.kind === 'StrokeStyle') as Node | undefined;
+        const dash = st && named(st.args, 'dash');
+        stroke = {
+          style: s0 === st ? undefined : s0, width: num(named(st?.args ?? a, 'lineWidth') ?? 1), cap: nameOf(named(st?.args ?? [], 'lineCap')) || undefined,
+          dash: dash?.length ? dash.map(num).join(' ') : undefined, inset: base.kind === '.strokeBorder',
+        };
+      }
+      base = base.child;
+    }
+    const radius = num(named(base.args, 'cornerRadius') ?? 0);
+    const line = color(stroke?.style, ctx) ?? color(firstStop(stroke?.style), ctx) ?? ctx.color;
+    const bg = stroke && filled === undefined ? undefined : fill(filled, ctx) ?? ctx.color;
+
+    return this.leaf(true, true, (st) => (
+      <Measured style={{ position: 'relative', ...st }} render={(w, h) => this.guard(() => {
+        const inset = stroke?.inset ? stroke.width / 2 : 0;
+        const d = this.shapePath(base, w, h, inset, radius);
+        const trimmed = trim[0] > 0 || trim[1] < 1;
+        return (
+          <>
+            {bg && <div style={{ position: 'absolute', inset: 0, background: bg, clipPath: `path("${d}")`, opacity: trimmed && !stroke ? Math.max(0, trim[1] - trim[0]) && 1 : 1 }} />}
+            {stroke && (
+              <svg width={w} height={h} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
+                <path d={d} fill="none" stroke={line} strokeWidth={stroke.width} strokeLinecap={(stroke.cap as 'round') ?? 'butt'} pathLength={trimmed ? 1 : undefined}
+                  strokeDasharray={trimmed ? `${Math.max(0, trim[1] - trim[0])} 2` : stroke.dash} strokeDashoffset={trimmed ? -trim[0] : undefined} />
+              </svg>
+            )}
+          </>
+        );
+      })} />
+    ));
+  }
+  private shapePath(n: Node, w: number, h: number, i: number, radius: number): string {
+    const [x, y, W, H] = [i, i, Math.max(0, w - 2 * i), Math.max(0, h - 2 * i)];
+    const rounded = (r: number) => `M${x + r} ${y}h${W - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${H - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${-(W - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${-r}v${-(H - 2 * r)}a${r} ${r} 0 0 1 ${r} ${-r}Z`;
+    // Start at 3 o'clock so trimmed circles match SwiftUI.
+    const ellipse = (rx: number, ry: number) => `M${w / 2 + rx} ${h / 2}a${rx} ${ry} 0 1 1 ${-2 * rx} 0a${rx} ${ry} 0 1 1 ${2 * rx} 0Z`;
+    switch (n.kind) {
+      case 'Circle': { const r = Math.min(W, H) / 2; return ellipse(r, r); }
+      case 'Ellipse': return ellipse(W / 2, H / 2);
+      case 'Capsule': return rounded(Math.min(W, H) / 2);
+      case 'RoundedRectangle': case 'UnevenRoundedRectangle': return rounded(Math.min(radius, W / 2, H / 2));
+      case '_User': {
+        const p = this.interp.callMethod(n.args[0].v, 'path', [{ label: 'in', v: makeRect(0, 0, w, h) }]);
+        return p instanceof PathVal ? p.d : '';
+      }
+      case 'Path': return (n.args[0]?.v as PathVal)?.d ?? '';
+    }
+    return `M${x} ${y}h${W}v${H}h${-W}Z`;
+  }
+  private clip(v: any): CSSProperties {
+    const kind = v instanceof Node ? v.kind : nameOf(v);
+    const args: CallArg[] = v?.args ?? [];
+    if (/circle/i.test(kind)) return { clipPath: 'circle(closest-side)' };
+    if (/ellipse/i.test(kind)) return { borderRadius: '50%', overflow: 'hidden' };
+    if (/capsule/i.test(kind)) return { borderRadius: 9999, overflow: 'hidden' };
+    return { borderRadius: num(named(args, 'cornerRadius') ?? 0), overflow: 'hidden' };
+  }
+
+  // MARK: Controls
+
+  private pressable(b: Box, ctx: Ctx, run: () => void, tint: string, label?: string): Box {
+    return { h: b.h, v: b.v, el: (style, key) => (
+      <Pressable key={key} style={{ ...cellGrid, color: tint, opacity: ctx.disabled ? 0.35 : 1, ...style }} disabled={ctx.disabled} onPress={run} label={label || undefined}
+        render={(pressed) => b.el({ ...place(b, 'center', 'center'), opacity: pressed ? 0.35 : 1, transition: pressed ? 'none' : 'opacity .25s' })} />
+    ) };
+  }
+  private button(n: Node, ctx: Ctx, path: string): Box {
+    const a = n.args;
+    const role = nameOf(named(a, 'role'));
+    const title = typeof positional(a)[0] === 'string' ? (positional(a)[0] as string) : '';
+    const action = named(a, 'action') ?? a.find((x) => x.label === '{}')?.v;
+    const run = () => { if (action) this.act(action, [], `Tap ${title || 'Button'}`); };
+    const style = ctx.styles.buttonStyle;
+    const tint = role === 'destructive' ? systemColor('red', ctx.dark) : ctx.tint;
+    const builder = named(a, 'action') ? '{}' : 'label';
+    if (style instanceof Struct) {
+      return (() => {
+        const make = (pressed: boolean) => {
+          const label = new Node('_Box', [{ v: (c: Ctx, p: string) => this.labelBox(n, c, p, builder) }]);
+          return this.group(this.interp.toNodes(this.interp.callMethod(style, 'makeBody', [{ label: 'configuration', v: new Struct('ButtonStyleConfiguration', { label, isPressed: pressed }) }])), { ...ctx, styles: { ...ctx.styles, buttonStyle: undefined } }, path);
+        };
+        const idle = make(false);
+        return { h: idle.h, v: idle.v, el: (st: CSSProperties, key?: string) => <Pressable key={key} style={{ ...cellGrid, color: ctx.color, opacity: ctx.disabled ? 0.35 : 1, ...st }} disabled={ctx.disabled} onPress={run} label={title || undefined} render={(p) => this.guard(() => { const b = make(p); return b.el(place(b, 'center', 'center')); })} /> };
+      })();
+    }
+    const kind = nameOf(style);
+    const prominent = kind === 'borderedProminent' || kind === 'glassProminent';
+    const fg = kind === 'plain' ? ctx.color! : prominent ? '#fff' : tint;
+    const size = nameOf(ctx.styles.controlSize);
+    const f = size === 'small' || size === 'mini' ? textStyle('subheadline', ctx.scale) : ctx.font;
+    let b = this.labelBox(n, { ...ctx, color: fg, font: f }, path, builder);
+    if (prominent || kind === 'bordered') {
+      const pad = { mini: '4px 10px', small: '4px 10px', large: '14px 20px', extraLarge: '17px 24px' }[size] ?? '7px 12px';
+      const shape = nameOf(ctx.styles.buttonBorderShape);
+      b = this.wrap(b, { padding: pad, borderRadius: shape === 'capsule' || shape === 'circle' ? 999 : size === 'large' ? 12 : 8, background: prominent ? tint : `color-mix(in srgb, ${tint} 15%, transparent)` });
+    }
+    if (ctx.inList && !kind) b = this.row(b, ctx, false);
+    return this.pressable(b, ctx, run, fg, title);
+  }
+  private row(b: Box, ctx: Ctx, chevron: boolean): Box {
+    return this.leaf(true, false, (st) => (
+      <div style={{ ...st, ...rowCss, textAlign: 'left' }}>
+        {b.el({ flex: '1 1 auto', minWidth: 0, justifyContent: 'flex-start', justifyItems: 'start' }, 'l')}
+        {chevron && <span style={{ color: systemColor('tertiary', ctx.dark), flex: 'none', display: 'flex' }}><Symbol name="chevron.right" size={13} weight={700} /></span>}
+      </div>
+    ));
+  }
+  private textField(n: Node, ctx: Ctx, title: string): Box {
+    const b = named(n.args, 'text') as Binding;
+    const rounded = nameOf(ctx.styles.textFieldStyle) === 'roundedBorder';
+    const prompt = named(n.args, 'prompt') as Node | undefined;
+    const mode = { numberPad: 'numeric', decimalPad: 'decimal', emailAddress: 'email', phonePad: 'tel', URL: 'url' }[nameOf(ctx.styles.keyboardType)] as 'numeric' | undefined;
+    return this.leaf(true, false, (st) => (
+      <div style={{ ...st, display: 'grid', ...(rounded ? { border: `0.5px solid ${systemColor('systemGray4', ctx.dark)}`, borderRadius: 6, padding: '6px 8px', background: systemColor('systemBackground', ctx.dark) } : {}) }}>
+        <Field type={n.kind === 'SecureField' ? 'password' : 'text'} value={String(b?.get() ?? '')} placeholder={prompt ? String(positional(prompt.args)[0]) : title} disabled={ctx.disabled} inputMode={mode}
+          onChange={(v) => this.interp.run(() => b.set(v))} focused={ctx.focus?.get()} onFocus={ctx.focus && ((on) => this.interp.run(() => ctx.focus!.set(on)))} onSubmit={ctx.submit && (() => this.act(ctx.submit, [], 'Submit'))} style={{ ...this.textCss(ctx), whiteSpace: 'nowrap' }} />
+      </div>
+    ));
+  }
+  private stepper(n: Node, ctx: Ctx, path: string): Box {
+    const b = named(n.args, 'value') as Binding | undefined;
+    const r = named(n.args, 'in');
+    const step = named(n.args, 'step') ?? 1;
+    const move = (dir: 1 | -1) => {
+      this.event(`Stepper ${dir > 0 ? 'increment' : 'decrement'}`);
+      if (!b) { const f = named(n.args, dir > 0 ? 'onIncrement' : 'onDecrement'); if (f) this.act(f); return; }
+      const at = b.get();
+      let next = num(at) + dir * num(step);
+      if (r) next = Math.min(num(r.hi), Math.max(num(r.lo), next));
+      this.interp.run(() => b.set(at instanceof Dbl ? new Dbl(next) : next));
+    };
+    const blocked = (d: 1 | -1) => ctx.disabled || Boolean(b && r && (d > 0 ? num(b.get()) >= num(r.hi) : num(b.get()) <= num(r.lo)));
+    const buttons = (
+      <div className="sw-stepper" style={{ background: systemColor('systemGray5', ctx.dark), color: ctx.color }}>
+        <button type="button" aria-label="Decrement" disabled={blocked(-1)} onClick={() => move(-1)}>−</button><i />
+        <button type="button" aria-label="Increment" disabled={blocked(1)} onClick={() => move(1)}>+</button>
+      </div>
+    );
+    if (ctx.styles.labelsHidden) return this.leaf(false, false, (st) => <div style={st}>{buttons}</div>);
+    const label = this.labelBox(n, ctx, path);
+    return this.leaf(true, false, (st) => <div style={{ ...st, ...rowCss }}>{label.el({ flex: '1 1 auto', minWidth: 0 }, 'l')}{buttons}</div>);
+  }
+  private picker(n: Node, ctx: Ctx, path: string): Box {
+    const b = named(n.args, 'selection') as Binding;
+    const title = typeof positional(n.args)[0] === 'string' ? (positional(n.args)[0] as string) : '';
+    const options = this.flat(this.content(n), path).map((it) => ({ it, tag: this.tagOf(it), text: plainText(this.interp, it.node) }));
+    const at = b.get();
+    const same = (tag: any) => eq(tag, at) || hash(tag) === hash(at);
+    const set = (i: number) => { this.event(`Pick ${options[i].text}`); this.interp.run(() => b.set(options[i].tag)); };
+    const style = nameOf(ctx.styles.pickerStyle);
+    if (style === 'segmented') {
+      const i = options.findIndex((o) => same(o.tag));
+      return this.leaf(true, false, (st) => (
+        <div className="sw-segments" role="radiogroup" aria-label={title} style={{ ...st, background: systemColor('systemGray5', ctx.dark), color: ctx.color }}>
+          {i >= 0 && <i style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(${i * 100}%)`, background: ctx.dark ? '#636366' : '#fff' }} />}
+          {options.map((o, k) => <button key={o.it.path} type="button" role="radio" aria-checked={k === i} disabled={ctx.disabled} style={{ fontWeight: k === i ? 600 : 500 }} onClick={() => set(k)}>{this.view(o.it.node, { ...ctx, font: { size: 13, weight: k === i ? 600 : 500, line: 1.2 } }, o.it.path).el({})}</button>)}
+        </div>
+      ));
+    }
+    if (style === 'inline' || style === 'wheel') {
+      return this.leaf(true, false, (st) => (
+        <div style={{ ...st, ...(style === 'wheel' ? { maxHeight: 200, overflowY: 'auto', textAlign: 'center' } : {}) }} className="sw-scroll" role="radiogroup" aria-label={title}>
+          {options.map((o, k) => (
+            <button key={o.it.path} type="button" role="radio" aria-checked={same(o.tag)} className="sw-button" style={{ width: '100%', minHeight: style === 'wheel' ? 34 : 44, justifyContent: style === 'wheel' ? 'center' : 'space-between', color: ctx.color, borderRadius: 8, background: style === 'wheel' && same(o.tag) ? systemColor('quaternary', ctx.dark) : 'none' }} onClick={() => set(k)}>
+              {this.view(o.it.node, ctx, o.it.path).el({})}{style === 'inline' && same(o.tag) && <span style={{ color: ctx.tint }}><Symbol name="checkmark" size={15} weight={600} /></span>}
+            </button>
+          ))}
+        </div>
+      ));
+    }
+    const select = (
+      <select className="sw-select" aria-label={title} disabled={ctx.disabled} value={options.findIndex((o) => same(o.tag))} onChange={(e) => set(Number(e.target.value))} style={{ color: ctx.inList ? systemColor('secondary', ctx.dark) : ctx.tint, colorScheme: ctx.dark ? 'dark' : 'light' }}>
+        {options.map((o, i) => <option key={o.it.path} value={i}>{o.text}</option>)}
+      </select>
+    );
+    return ctx.inList ? this.labelled(title, ctx, select) : this.leaf(false, false, (st) => <div style={st}>{select}</div>);
+  }
+  private tagOf(it: Item): any {
+    for (let n: Node | undefined = it.node; n; n = n.child) if (n.kind === '.tag') return n.args[0].v;
+    const m = /\[([snb])([^\[]*)\][^\[]*$/.exec(it.path);
+    return m ? (m[1] === 'n' ? Number(m[2]) : m[1] === 'b' ? m[2] === 'true' : m[2]) : it.path;
+  }
+  private progress(n: Node, ctx: Ctx, title: string): Box {
+    const value = named(n.args, 'value');
+    if (value === undefined || value === null) return this.leaf(false, false, (st) => <div style={{ ...st, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, color: systemColor('secondary', ctx.dark), fontSize: 15 }}><div className="sw-spinner">{Array.from({ length: 8 }, (_, i) => <i key={i} style={{ transform: `rotate(${i * 45}deg)`, animationDelay: `${i / 8 - 1}s` }} />)}</div>{title}</div>);
+    const r = named(n.args, 'in');
+    const ratio = Math.max(0, Math.min(1, r ? (num(value) - num(r.lo)) / (num(r.hi) - num(r.lo)) : num(value) / num(named(n.args, 'total') ?? 1)));
+    return this.leaf(true, false, (st) => <div style={{ ...st, fontSize: 15 }} role="progressbar" aria-valuenow={Math.round(ratio * 100)}>{title && <div style={{ marginBottom: 6 }}>{title}</div>}<div style={{ height: 4, borderRadius: 2, background: systemColor('systemGray5', ctx.dark), overflow: 'hidden' }}><div style={{ height: '100%', width: `${ratio * 100}%`, background: ctx.tint, borderRadius: 2, transition: 'width .2s' }} /></div></div>);
+  }
+  private menuItem(it: Item, ctx: Ctx): ReactElement {
+    if (it.node.kind === 'Divider') return <hr key={it.path} />;
+    return <div key={it.path} className="sw-menuitem">{this.view(it.node, { ...ctx, tint: ctx.color!, inList: false, styles: {} }, it.path).el({ width: '100%', justifyItems: 'start' })}</div>;
+  }
+
+  // MARK: Collections
+
+  private lazyGrid(n: Node, ctx: Ctx, path: string): Box {
+    const tracks = ((named(n.args, 'columns') ?? named(n.args, 'rows') ?? []) as any[]).map((g) => {
+      const size = g.args?.find((x: CallArg) => !x.label)?.v;
+      const args: CallArg[] = size?.args ?? [];
+      const min = num(named(args, 'minimum') ?? 10);
+      return nameOf(size) === 'fixed' ? `${num(args[0].v)}px` : nameOf(size) === 'adaptive' ? `repeat(auto-fill, minmax(${min}px, 1fr))` : 'minmax(0, 1fr)';
+    });
+    const gap = num(named(n.args, 'spacing') ?? 8);
+    const first = (named(n.args, 'columns') ?? [])[0];
+    const colGap = num(named(first?.args ?? [], 'spacing') ?? 8);
+    const rows = n.kind === 'LazyHGrid';
+    const boxes = this.flat(this.content(n), path).map((it) => ({ it, b: this.view(it.node, { ...ctx, axis: undefined, edge: false }, it.path) }));
+    return this.leaf(!rows, rows, (st) => <div style={{ ...st, display: 'grid', [rows ? 'gridTemplateRows' : 'gridTemplateColumns']: tracks.join(' '), gridAutoFlow: rows ? 'column' : undefined, rowGap: gap, columnGap: colGap }}>{boxes.map((x) => x.b.el(place(x.b, 'center', 'center'), x.it.path))}</div>);
+  }
+  private grid(n: Node, ctx: Ctx, path: string): Box {
+    const rows = this.flat(this.content(n), path).map((it) => (it.node.kind === 'GridRow' ? this.flat(this.content(it.node), it.path) : [it]));
+    const cols = Math.max(1, ...rows.map((r) => r.length));
+    const at = alignment(named(n.args, 'alignment'));
+    const cells = rows.flatMap((r) => r.map((it, i) => ({ it, b: this.view(it.node, { ...ctx, axis: undefined, edge: false }, it.path), span: r.length === 1 ? cols : i === r.length - 1 ? cols - i : 1 })));
+    const h = cells.some((c) => c.b.h);
+    return { h, v: cells.some((c) => c.b.v), el: (st, key) => (
+      <div key={key} style={{ ...st, display: 'grid', gridTemplateColumns: `repeat(${cols}, ${h ? 'minmax(0,1fr)' : 'auto'})`, columnGap: num(named(n.args, 'horizontalSpacing') ?? 8), rowGap: num(named(n.args, 'verticalSpacing') ?? 8) }}>
+        {cells.map((c) => c.b.el({ gridColumn: `span ${c.span}`, ...place(c.b, ...at) }, c.it.path))}
+      </div>
+    ) };
+  }
+
+  private list(n: Node, ctx: Ctx, path: string): Box {
+    const style = nameOf(ctx.styles.listStyle);
+    const plain = style === 'plain' || style === 'inset';
+    if (ctx.nav && !plain) ctx.nav.grouped = true;
+    const data = positional(n.args)[0];
+    const nodes = data !== undefined ? [new Node('ForEach', n.args)] : this.content(n);
+    const bg = ctx.styles.scrollContentBackground === 'hidden' ? 'transparent' : systemColor(plain ? 'systemBackground' : 'systemGroupedBackground', ctx.dark);
+    const cell = systemColor(plain ? 'systemBackground' : 'secondarySystemGroupedBackground', ctx.dark);
+    const inner: Ctx = { ...ctx, inList: true, edge: false, axis: undefined, styles: { ...ctx.styles, listStyle: undefined } };
+    const rows = (items: Item[]) => items.map((it, i) => {
+      let del: any;
+      let bgRow: string | undefined;
+      let sep = i < items.length - 1;
+      let insets = '11px 16px';
+      const actions: { label: ReactNode; color: string; run: () => void }[] = [];
+      for (let x: Node | undefined = it.node; x; x = x.child) {
+        if (x.kind === '.onDelete') del = x.args[0]?.v;
+        if (x.kind === '.listRowBackground') bgRow = fill(x.args[0]?.v, ctx);
+        if (x.kind === '.listRowSeparator' && nameOf(x.args[0]?.v) === 'hidden') sep = false;
+        if (x.kind === '.listRowInsets' && x.args[0]?.v) insets = insetCss(x.args[0].v);
+        if (x.kind === '.swipeActions') for (const s of this.flat(this.content(x), `${it.path}/swipe`)) {
+          let tint: string | undefined;
+          let btn: Node | undefined = s.node;
+          while (btn?.kind.startsWith('.')) { if (btn.kind === '.tint') tint = color(btn.args[0].v, ctx); btn = btn.child; }
+          if (btn?.kind !== 'Button') continue;
+          const act = named(btn.args, 'action') ?? btn.args.find((q) => q.label === '{}')?.v;
+          actions.push({ label: plainText(this.interp, btn), color: tint ?? systemColor(nameOf(named(btn.args, 'role')) === 'destructive' ? 'red' : 'gray', ctx.dark), run: () => this.act(act, [], `Swipe ${plainText(this.interp, btn!)}`) });
+        }
+      }
+      if (del) actions.push({ label: 'Delete', color: systemColor('red', ctx.dark), run: () => this.act(del, [new SetVal([indexOf(it.node) ?? i])], 'Delete row') });
+      const b = this.view(it.node, inner, it.path);
+      const content = (
+        <div className="sw-row" style={{ background: bgRow ?? cell, padding: insets }}>
+          {b.el({ width: b.h ? '100%' : undefined, maxWidth: '100%', justifySelf: 'start' }, 'c')}
+          {sep && <i style={{ background: systemColor('separator', ctx.dark) }} />}
+        </div>
+      );
+      return actions.length ? <SwipeRow key={it.path} actions={actions}>{content}</SwipeRow> : <div key={it.path}>{content}</div>;
+    });
+    const sections: ReactElement[] = [];
+    let loose: Item[] = [];
+    const small = { color: systemColor('secondary', ctx.dark), fontSize: 13 * ctx.scale, lineHeight: 1.35 };
+    const add = (key: string, items: Item[], header?: Box, footer?: Box) => sections.push(
+      <section key={key} style={{ margin: plain ? 0 : '0 16px 24px' }}>
+        {header && header.el({ ...small, display: 'block', padding: plain ? '8px 16px' : '0 16px 7px', fontWeight: plain ? 600 : 400, textTransform: plain ? undefined : 'uppercase' })}
+        <div style={{ borderRadius: plain ? 0 : 10, overflow: 'hidden' }}>{rows(items)}</div>
+        {footer && footer.el({ ...small, display: 'block', padding: '7px 16px 0' })}
+      </section>,
+    );
+    const flush = () => { if (loose.length) add(loose[0].path + 'g', loose); loose = []; };
+    for (const it of this.flat(nodes, path)) {
+      if (it.node.kind !== 'Section') { loose.push(it); continue; }
+      flush();
+      const t = positional(it.node.args)[0];
+      const c = { ...inner, inList: false, color: small.color, font: { size: small.fontSize, weight: plain ? 600 : 400, line: 1.35 } };
+      const head = typeof t === 'string' ? [new Node('Text', [{ v: t }])] : this.content(it.node, 'header');
+      const foot = this.content(it.node, 'footer');
+      add(it.path, this.flat(this.content(it.node), it.path), head.length ? this.group(head, c, `${it.path}/h`) : undefined, foot.length ? this.group(foot, c, `${it.path}/f`) : undefined);
+    }
+    flush();
+    // Full-screen lists scroll under the safe area while keeping their content clear of it.
+    const top = ctx.edge && !ctx.nav ? ctx.safe.top : 0;
+    const bottom = ctx.edge ? ctx.safe.bottom : 0;
+    const bleed = { marginTop: -top, paddingTop: top + (plain ? 0 : ctx.nav ? 8 : 20), marginBottom: -bottom, paddingBottom: bottom };
+    return this.leaf(true, true, (st) => <div className="sw-scroll sw-list" style={{ ...st, overflowY: 'auto', background: bg, minHeight: 0, ...bleed }}>{sections}</div>);
+  }
+
+  // MARK: Navigation
+
+  private navigation(n: Node, ctx: Ctx, path: string): Box {
+    const bound = named(n.args, 'path') as Binding | undefined;
+    const stack: { link: string; value?: any }[] = bound ? (bound.get() as any[]).map((value) => ({ link: '', value })) : this.local.get(path) ?? [];
+    const pop = (to = stack.length - 1) => { this.event('Back'); if (bound) this.interp.run(() => bound.set((bound.get() as any[]).slice(0, to))); else { this.local.set(path, stack.slice(0, to)); this.changed(); } };
+    const links: Nav['links'] = new Map();
+    const destinations: Nav['destinations'] = [];
+    const level = (i: number, build: (c: Ctx, p: string) => Box) => {
+      const nav: Nav = { toolbar: [], destinations, links, push: (link, value) => {
+        if (bound && value !== undefined) this.interp.run(() => bound.set([...(bound.get() as any[]), value]));
+        else { this.local.set(path, [...stack.slice(0, i), { link, value }]); this.changed(); }
+      } };
+      const c: Ctx = { ...ctx, nav, edge: true, env: { ...ctx.env, values: { ...ctx.env.values, dismiss: i ? native(() => pop(i - 1)) : ctx.env.values.dismiss } } };
+      const box = build(c, `${path}#${i}`);
+      return { nav, box };
+    };
+    const root = named(n.args, 'root') ?? named(n.args, 'sidebar') ?? named(n.args, '{}');
+    const levels = [level(0, (c, p) => this.closure(root, c, p))];
+    stack.forEach((s, i) => {
+      const dest = s.value !== undefined ? [...destinations].reverse().find((d) => this.interp.isType(s.value, { n: d.type }))?.build : undefined;
+      const link = links.get(s.link);
+      if (dest) levels.push(level(i + 1, (c, p) => this.closure(dest, c, p, [s.value])));
+      else if (link) levels.push(level(i + 1, link));
+    });
+    const top = levels.at(-1)!;
+    const below = levels.at(-2);
+    const { nav, box } = top;
+    const inline = nav.inline || (levels.length > 1 && nav.inline === undefined && Boolean(below?.nav.inline));
+    const at = (...p: string[]) => nav.toolbar.filter((t) => p.includes(t.place)).map((t, i) => t.box.el({}, String(i)));
+    const trailing = at('automatic', 'topBarTrailing', 'navigationBarTrailing', 'primaryAction', 'confirmationAction');
+    const leading = at('topBarLeading', 'navigationBarLeading', 'cancellationAction', 'navigation');
+    const bottomBar = at('bottomBar');
+    const middle = at('principal');
+    const { top: safeTop } = ctx.safe;
+    const bg = systemColor(nav.grouped ? 'systemGroupedBackground' : 'systemBackground', ctx.dark);
+    return this.leaf(true, true, (st) => (
+      <div key={levels.length} className={levels.length > 1 ? 'sw-push' : undefined} style={{ ...st, display: 'flex', flexDirection: 'column', background: bg, ...(ctx.edge ? { marginTop: -safeTop, paddingTop: safeTop, marginBottom: -ctx.safe.bottom, paddingBottom: ctx.safe.bottom } : {}) }}>
+        {!nav.hidden && (
+          <header className="sw-navbar">
+            <div>{below && !nav.hideBack && <button type="button" className="sw-button" style={{ color: ctx.tint, gap: 3 }} onClick={() => pop()}><Symbol name="chevron.left" size={19} weight={600} />{below.nav.title ?? 'Back'}</button>}{leading}</div>
+            <strong>{middle.length ? middle : inline ? nav.title : ''}</strong>
+            <div>{trailing}</div>
+          </header>
+        )}
+        {!nav.hidden && !inline && nav.title && <h1 className="sw-title" style={{ fontSize: 34 * ctx.scale }}>{nav.title}</h1>}
+        {nav.search && <div className="sw-search" style={{ background: systemColor('systemGray5', ctx.dark), color: systemColor('secondary', ctx.dark) }}><Symbol name="magnifyingglass" size={14} weight={400} /><Field value={String(nav.search.text.get())} onChange={(v) => this.interp.run(() => nav.search!.text.set(v))} placeholder={nav.search.prompt} style={{ flex: 1, color: ctx.color, fontSize: 17 }} /></div>}
+        <div style={{ ...cellGrid, flex: '1 1 0', minHeight: 0 }}>{box.el(place(box, 'center', 'center'), 'body')}</div>
+        {bottomBar.length > 0 && <footer className="sw-toolbar">{bottomBar}</footer>}
+      </div>
+    ));
+  }
+
+  private tabs(n: Node, ctx: Ctx, path: string): Box {
+    const sel = named(n.args, 'selection') as Binding | undefined;
+    const items = this.flat(this.content(n), path).map((it, i) => {
+      let label: Node[] = [];
+      let badge: any;
+      for (let x: Node | undefined = it.node; x; x = x.child) {
+        if (x.kind === '.tabItem') label = this.interp.build(x.args[0].v);
+        if (x.kind === '.badge') badge = x.args[0]?.v;
+        if (x.kind === 'Tab') label = [new Node('Label', x.args)];
+      }
+      const value = it.node.kind === 'Tab' ? named(it.node.args, 'value') : undefined;
+      return { it, label, badge, tag: value ?? (sel ? this.tagOf(it) : i) };
+    });
+    const current = sel ? sel.get() : this.local.get(path) ?? 0;
+    const at = Math.max(0, items.findIndex((t) => eq(t.tag, current) || hash(t.tag) === hash(current)));
+    const pick = (i: number) => { this.event(`Select tab ${i + 1}`); if (sel) this.interp.run(() => sel.set(items[i].tag)); else { this.local.set(path, i); this.changed(); } };
+    const paged = nameOf(ctx.styles.tabViewStyle) === 'page';
+    if (paged) {
+      const boxes = items.map((t) => this.view(t.it.node, { ...ctx, edge: false, axis: undefined }, t.it.path));
+      return this.leaf(true, true, (st) => (
+        <div style={{ ...st, position: 'relative', minHeight: 0, display: 'grid' }}>
+          <div className="sw-pages" onScrollEnd={(e) => { const i = Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth); if (i !== at) pick(i); }}>{boxes.map((b, i) => <div key={items[i].it.path} style={cellGrid}>{b.el(place(b, 'center', 'center'))}</div>)}</div>
+          <div className="sw-dots">{items.map((t, i) => <i key={t.it.path} style={{ opacity: i === at ? 1 : 0.3, background: ctx.color }} />)}</div>
+        </div>
+      ));
+    }
+    const b = items[at] ? this.view(items[at].it.node, { ...ctx, axis: undefined, safe: { top: ctx.edge ? ctx.safe.top : 0, bottom: 0 } }, items[at].it.path) : this.view(new Node('EmptyView', []), ctx, path);
+    const { top, bottom } = ctx.safe;
+    return this.leaf(true, true, (st) => (
+      <div style={{ ...st, display: 'flex', flexDirection: 'column', minHeight: 0, ...(ctx.edge ? { marginBottom: -bottom, marginTop: -top } : {}) }}>
+        <div style={{ ...cellGrid, flex: '1 1 0', minHeight: 0, paddingTop: ctx.edge ? top : 0 }}>{b.el(place(b, 'center', 'center'), items[at]?.it.path)}</div>
+        <nav className="sw-tabs" role="tablist" style={{ paddingBottom: ctx.edge ? bottom : 0, background: ctx.dark ? 'rgba(22,22,22,.94)' : 'rgba(249,249,249,.94)', borderTop: `0.5px solid ${systemColor('separator', ctx.dark)}` }}>
+          {items.map((t, i) => {
+            const c = i === at ? ctx.tint : systemColor('gray', ctx.dark);
+            const label = t.label.flatMap((l) => (l.kind === 'Label' ? [new Node('Image', [{ label: 'systemName', v: named(l.args, 'systemImage') }]), new Node('Text', [{ v: positional(l.args)[0] }])] : l.kind === 'Group' ? this.content(l) : [l]));
+            return (
+              <button key={t.it.path} type="button" role="tab" aria-selected={i === at} style={{ color: c }} onClick={() => pick(i)}>
+                {label.map((l, k) => this.view(l, { ...ctx, color: c, inList: false, font: { size: l.kind === 'Image' ? 21 : 10, weight: 500, line: 1.2 } }, `${t.it.path}/tab${k}`).el({}, String(k)))}
+                {t.badge !== undefined && num(t.badge) !== 0 && <b>{describe(this.interp, t.badge)}</b>}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+    ));
+  }
+
+  // MARK: Modifiers
+
+  /** Modifiers that only change the environment of their content. */
+  private environment(n: Node, ctx: Ctx): Ctx | null {
+    const a = n.args;
+    const v = a[0]?.v;
+    const on = v !== false;
+    const over = (f: Partial<FontSpec>): Ctx => ({ ...ctx, font: { ...ctx.font, ...f }, fontOver: { ...ctx.fontOver, ...f } });
+    const style = (name: string, value: any = v): Ctx => ({ ...ctx, styles: { ...ctx.styles, [name]: value } });
+    switch (n.kind) {
+      case '.font': return { ...ctx, font: { ...((v && font(v, ctx.scale)) || ctx.font), ...ctx.fontOver } };
+      case '.fontWeight': return over({ weight: weight(v) });
+      case '.fontDesign': return over({ family: design(v) });
+      case '.bold': return on ? over({ weight: 700 }) : ctx;
+      case '.italic': return on ? over({ italic: true }) : ctx;
+      case '.monospaced': return over({ family: design(new Implicit('monospaced')) });
+      case '.monospacedDigit': return over({ tabular: true });
+      case '.foregroundStyle': case '.foregroundColor': {
+        const flat = color(v, ctx);
+        if (flat || v === null) return { ...ctx, color: flat ?? ctx.color };
+        return { ...ctx, text: { ...ctx.text, background: fill(v, ctx), WebkitBackgroundClip: 'text', color: 'transparent' }, color: color(firstStop(v), ctx) ?? ctx.color };
+      }
+      case '.tint': case '.accentColor': return v ? { ...ctx, tint: color(v, ctx) ?? ctx.tint, styles: { ...ctx.styles, tinted: true } } : ctx;
+      case '.underline': return on ? { ...ctx, text: { ...ctx.text, textDecoration: 'underline' } } : ctx;
+      case '.strikethrough': return on ? { ...ctx, text: { ...ctx.text, textDecoration: 'line-through' } } : ctx;
+      case '.kerning': case '.tracking': return { ...ctx, text: { ...ctx.text, letterSpacing: num(v) } };
+      case '.textCase': return { ...ctx, text: { ...ctx.text, textTransform: (nameOf(v) || 'none') as 'uppercase' } };
+      case '.lineSpacing': return { ...ctx, font: { ...ctx.font, line: ctx.font.line + num(v) / ctx.font.size } };
+      case '.lineLimit': return { ...ctx, lines: v === null ? undefined : isNum(v) ? num(v) : num(v?.hi ?? 1) };
+      case '.multilineTextAlignment': return { ...ctx, align: side(v) };
+      case '.truncationMode': case '.minimumScaleFactor': return ctx;
+      case '.imageScale': return { ...ctx, imageScale: { small: 0.8, large: 1.3 }[nameOf(v)] ?? 1 };
+      case '.disabled': return { ...ctx, disabled: ctx.disabled || Boolean(v), env: { ...ctx.env, values: { ...ctx.env.values, isEnabled: !(ctx.disabled || v) } } };
+      case '.buttonStyle': case '.listStyle': case '.pickerStyle': case '.textFieldStyle': case '.toggleStyle': case '.progressViewStyle': case '.tabViewStyle': case '.labelStyle': case '.controlSize': case '.buttonBorderShape': case '.keyboardType':
+        return style(n.kind.slice(1));
+      case '.scrollContentBackground': return style('scrollContentBackground', nameOf(v));
+      case '.labelsHidden': return style('labelsHidden', true);
+      case '.onSubmit': return { ...ctx, submit: named(a, '{}') ?? v };
+      case '.environmentObject': return { ...ctx, env: { ...ctx.env, objects: { ...ctx.env.objects, [v.t]: v } } };
+      case '.environment': {
+        if (!(v instanceof KeyPath)) return { ...ctx, env: { ...ctx.env, objects: { ...ctx.env.objects, [v.t]: v } } };
+        const name = v.path[0];
+        const value = a[1].v;
+        let key = name;
+        // Custom keys are written through `self[Key.self] = newValue` in their setter.
+        const d = this.interp.info('EnvironmentValues')?.computed.get(name);
+        const set = JSON.stringify(d?.set?.body ?? d?.get ?? '');
+        const custom = /"base":\{"k":"id","name":"(\w+)"/.exec(set)?.[1];
+        if (custom && custom !== 'self') key = `key:${custom}`;
+        const next = { ...ctx, env: { ...ctx.env, values: { ...ctx.env.values, [key]: value } } };
+        return name === 'colorScheme' ? this.scheme(next, nameOf(value) === 'dark') : next;
+      }
+      case '.focused': {
+        const b = v as Binding;
+        const target = named(a, 'equals');
+        return { ...ctx, focus: target === undefined ? { get: () => Boolean(b.get()), set: (f) => b.set(f) } : { get: () => eq(b.get(), target), set: (f) => { if (f) b.set(target); else if (eq(b.get(), target)) b.set(null); } } };
+      }
+    }
+    return null;
+  }
+  private scheme(ctx: Ctx, dark: boolean): Ctx {
+    return { ...ctx, dark, color: systemColor('primary', dark), env: { ...ctx.env, values: { ...ctx.env.values, colorScheme: new Implicit(dark ? 'dark' : 'light') } } };
+  }
+
+  private modifier(n: Node, ctx: Ctx, path: string): Box {
+    const a = n.args;
+    const v = a[0]?.v;
+    const child = n.child!;
+    if (['.fill', '.stroke', '.strokeBorder', '.trim'].includes(n.kind)) return this.shape(n, ctx);
+    const env = this.environment(n, ctx);
+    if (env) return this.view(child, env, path);
+    const opt = (l: string) => { const x = named(a, l); return x === undefined || x === null ? undefined : num(x); };
+    const inner = (over: Partial<Ctx> = {}) => this.view(child, { ...ctx, ...over }, path);
+    const builder = () => named(a, 'content') ?? a.filter((x) => x.v instanceof Closure).at(-1)?.v;
+    const layer = (b: Box, at: [Align, Align], behind: boolean) => <div key={behind ? 'bg' : 'ov'} style={{ position: 'absolute', inset: 0, ...cellGrid, zIndex: behind ? -1 : undefined, pointerEvents: behind ? 'none' : undefined }}>{b.el(place(b, ...at))}</div>;
+
+    switch (n.kind) {
+      // Layout
+      case '.padding': {
+        const insets = v instanceof Node && v.kind === 'EdgeInsets' ? insetCss(v) : null;
+        const amount = num(isNum(v) ? v : a[1]?.v ?? 16);
+        const e = isNum(v) || v === undefined ? { t: true, r: true, b: true, l: true } : edges(v);
+        return this.wrap(inner({ edge: false }), { padding: insets ?? [e.t, e.r, e.b, e.l].map((x) => `${x ? Math.max(0, amount) : 0}px`).join(' '), ...(amount < 0 ? { margin: [e.t, e.r, e.b, e.l].map((x) => `${x ? amount : 0}px`).join(' ') } : {}) });
+      }
+      case '.frame': {
+        const b = inner({ edge: false, axis: undefined });
+        const [w, h, mw, mh] = ['width', 'height', 'maxWidth', 'maxHeight'].map(opt);
+        const css: CSSProperties = { minWidth: opt('minWidth'), minHeight: opt('minHeight') };
+        if (w !== undefined) Object.assign(css, { width: w, minWidth: w, maxWidth: w, flexShrink: 0 });
+        if (h !== undefined) Object.assign(css, { height: h, minHeight: h, flexShrink: 0 });
+        if (mw !== undefined && Number.isFinite(mw)) css.maxWidth = mw;
+        if (mh !== undefined && Number.isFinite(mh)) css.maxHeight = mh;
+        const full = { ...b, h: b.h || false, v: b.v || false };
+        const box = this.wrap(full, css, { h: w !== undefined ? false : mw !== undefined ? mw === Infinity || b.h : b.h, v: h !== undefined ? false : mh !== undefined ? mh === Infinity || b.v : b.v }, alignment(named(a, 'alignment')));
+        // A fixed height on an otherwise flexible axis must not be stretched by the parent.
+        return { ...box, el: (st, key) => box.el({ ...st, ...(w !== undefined && st.alignSelf === 'stretch' && st.flex ? { alignSelf: undefined } : {}) }, key) };
+      }
+      case '.fixedSize': { const h = named(a, 'horizontal') ?? true; const b = inner({ lines: undefined }); return { h: h ? false : b.h, v: false, el: (st, key) => b.el({ ...st, ...(h ? { whiteSpace: 'nowrap', flexShrink: 0, maxWidth: 'none' } : {}) }, key) }; }
+      case '.offset': { const [x, y] = v instanceof Struct ? sizeOf(v) : [opt('x') ?? 0, opt('y') ?? 0]; return this.wrap(inner(), { transform: `translate(${x}px, ${y}px)` }); }
+      case '.position': { const b = inner(); return this.leaf(true, true, (st) => <div style={{ ...st, position: 'relative' }}><div style={{ position: 'absolute', left: opt('x') ?? (v?.f ? num(v.f.x) : 0), top: opt('y') ?? (v?.f ? num(v.f.y) : 0), transform: 'translate(-50%,-50%)' }}>{b.el({})}</div></div>); }
+      case '.zIndex': return this.wrap(inner(), { zIndex: num(v), position: 'relative' });
+      case '.resizable': return this.image(baseImage(child), ctx, true);
+      case '.scaledToFit': case '.scaledToFill': case '.aspectRatio': {
+        const contain = n.kind === '.scaledToFit' || (n.kind === '.aspectRatio' && nameOf(named(a, 'contentMode')) !== 'fill');
+        const img = baseImage(child);
+        if (img.kind === 'Image' && chainHas(child, '.resizable')) {
+          const b = this.image(img, ctx, true, contain ? 'contain' : 'cover');
+          return this.wrap(b, { overflow: contain ? undefined : 'hidden' });
+        }
+        const ratio = isNum(v) ? num(v) : v instanceof Struct ? sizeOf(v)[0] / sizeOf(v)[1] : chainHas(child, '.resizable') || child.kind === 'Circle' ? 1 : undefined;
+        const b = inner({ edge: false });
+        if (!ratio) return b;
+        return this.leaf(true, false, (st) => <div style={{ ...st, aspectRatio: String(ratio), maxHeight: '100%', ...cellGrid }}>{b.el(place(b, 'center', 'center'))}</div>);
+      }
+      case '.ignoresSafeArea': case '.edgesIgnoringSafeArea': {
+        const e = a.length ? edges(named(a, 'edges') ?? v) : { t: true, b: true, l: true, r: true };
+        const { top, bottom } = ctx.safe;
+        return this.wrap(inner(), ctx.edge ? { marginTop: e.t ? -top : 0, marginBottom: e.b ? -bottom : 0 } : {}, {});
+      }
+      case '.safeAreaInset': {
+        const b = inner();
+        const bar = this.closure(builder(), { ...ctx, edge: false }, `${path}/inset`);
+        const bar1 = bar.el({ flex: 'none', alignSelf: bar.h ? 'stretch' : 'center' }, 'bar');
+        const isTop = nameOf(named(a, 'edge')) === 'top';
+        return { h: b.h, v: b.v, el: (st, key) => <div key={key} style={{ ...st, display: 'flex', flexDirection: 'column' }}>{isTop && bar1}{b.el({ flex: b.v ? '1 1 0' : 'none', minHeight: 0, alignSelf: b.h ? 'stretch' : 'center' }, 'c')}{!isTop && bar1}</div> };
+      }
+
+      // Appearance
+      case '.background': case '.overlay': case '.containerBackground': {
+        const behind = n.kind !== '.overlay';
+        const at = alignment(named(a, 'alignment'));
+        const b = inner();
+        const css = { position: 'relative', isolation: 'isolate' } as CSSProperties;
+        const isBuilder = v instanceof Closure || named(a, 'content') || a[0]?.label === 'alignment';
+        const flat = !isBuilder && behind ? (v === undefined ? systemColor('systemBackground', ctx.dark) : fill(v, ctx)) : undefined;
+        if (flat) {
+          const shape = named(a, 'in');
+          const blur = isMaterial(v) ? { backdropFilter: 'blur(20px) saturate(1.6)' } : {};
+          if (shape) return this.wrap(b, css, {}, ['center', 'center'], <div key="bg" style={{ position: 'absolute', inset: 0, zIndex: -1, background: flat, ...blur, ...this.clip(shape) }} />);
+          if (ctx.edge && b.h && b.v) { const { top, bottom } = ctx.safe; return this.wrap(b, css, {}, ['center', 'center'], <div key="bg" style={{ position: 'absolute', inset: `${-top}px 0 ${-bottom}px`, zIndex: -1, background: flat, ...blur }} />); }
+          return this.wrap(b, { ...css, background: flat, ...blur });
+        }
+        const over = isBuilder ? this.closure(builder(), { ...ctx, edge: ctx.edge && b.h && b.v, axis: undefined }, `${path}/${behind ? 'bg' : 'ov'}`) : this.group(this.interp.toNodes(v), { ...ctx, axis: undefined, edge: ctx.edge && b.h && b.v }, `${path}/${behind ? 'bg' : 'ov'}`);
+        return this.wrap(b, css, {}, ['center', 'center'], layer(over, at, behind));
+      }
+      case '.opacity': return this.wrap(inner(), { opacity: num(v) });
+      case '.hidden': return this.wrap(inner(), { visibility: 'hidden' });
+      case '.cornerRadius': return this.wrap(inner({ edge: false }), { borderRadius: num(v), overflow: 'hidden' });
+      case '.clipShape': return this.wrap(inner({ edge: false }), this.clip(v));
+      case '.clipped': return this.wrap(inner({ edge: false }), { overflow: 'hidden' });
+      case '.mask': return this.wrap(inner(), {});
+      case '.border': return this.wrap(inner({ edge: false }), { boxShadow: `inset 0 0 0 ${num(named(a, 'width') ?? a[1]?.v ?? 1)}px ${color(v, ctx)}` });
+      case '.shadow': return this.wrap(inner(), { filter: `drop-shadow(${opt('x') ?? 0}px ${opt('y') ?? 0}px ${opt('radius') ?? 0}px ${color(named(a, 'color'), ctx) ?? 'rgba(0,0,0,.33)'})` });
+      case '.blur': return this.wrap(inner(), { filter: `blur(${opt('radius') ?? 0}px)` });
+      case '.grayscale': return this.wrap(inner(), { filter: `grayscale(${num(v)})` });
+      case '.brightness': return this.wrap(inner(), { filter: `brightness(${1 + num(v)})` });
+      case '.contrast': return this.wrap(inner(), { filter: `contrast(${num(v)})` });
+      case '.saturation': return this.wrap(inner(), { filter: `saturate(${num(v)})` });
+      case '.hueRotation': return this.wrap(inner(), { filter: `hue-rotate(${angle(v)}deg)` });
+      case '.rotationEffect': return this.wrap(inner(), { transform: `rotate(${angle(v)}deg)`, transformOrigin: origin(named(a, 'anchor')) });
+      case '.rotation3DEffect': { const ax = named(a, 'axis')?.items?.map(num) ?? [0, 1, 0]; return this.wrap(inner(), { transform: `perspective(600px) rotate3d(${ax.join()}, ${angle(v)}deg)` }); }
+      case '.scaleEffect': return this.wrap(inner(), { transform: isNum(v) ? `scale(${num(v)})` : `scale(${opt('x') ?? 1}, ${opt('y') ?? 1})`, transformOrigin: origin(named(a, 'anchor')) });
+      case '.preferredColorScheme': return this.view(child, v ? this.scheme(ctx, nameOf(v) === 'dark') : ctx, path);
+      case '.animation': {
+        const t = transition(v);
+        const b = inner();
+        return t ? { ...b, el: (st, key) => <div key={key} className="sw-anim" style={{ ...cellGrid, ...st, '--t': t } as CSSProperties}>{b.el(place(b, 'center', 'center'))}</div> } : b;
+      }
+
+      // Interaction
+      case '.onTapGesture': return this.gestures(inner(), { onTap: () => this.act(named(a, 'perform') ?? named(a, '{}'), [], 'Tap'), taps: opt('count') ?? 1 });
+      case '.onLongPressGesture': return this.gestures(inner(), { onLongPress: () => this.act(named(a, 'perform') ?? named(a, '{}'), [], 'Long press'), holdMs: (opt('minimumDuration') ?? 0.5) * 1000 });
+      case '.gesture': case '.simultaneousGesture': case '.highPriorityGesture': return this.gesture(inner(), v, path);
+      case '.onAppear': case '.task': case '.onDisappear': {
+        const fn = named(a, 'perform') ?? a.at(-1)?.v;
+        const b = inner();
+        const run = () => { if (!(fn instanceof Closure)) return; if (n.kind === '.task') this.interp.callAsync(fn, []).catch((e) => this.interp.report(e)); else this.act(fn); };
+        return { ...b, el: (st, key) => <Lifecycle key={key} style={{ ...cellGrid, ...st }} {...(n.kind === '.onDisappear' ? { onDisappear: run } : { onAppear: run })}>{b.el(place(b, 'center', 'center'))}</Lifecycle> };
+      }
+      case '.onChange': {
+        const b = inner();
+        const fn = a.at(-1)!.v as Closure;
+        const value = copy(named(a, 'of'));
+        const old = fn instanceof Closure && fn.params?.length === 1;
+        return { ...b, el: (st, key) => <Watch key={key} style={{ ...cellGrid, ...st }} value={value} same={eq} initial={Boolean(named(a, 'initial'))} onChange={(x, y) => this.act(fn, old ? [y] : [x, y])}>{b.el(place(b, 'center', 'center'))}</Watch> };
+      }
+      case '.onReceive': return inner();
+      case '.contextMenu': {
+        const b = inner();
+        return { ...b, el: (st, key) => <ContextMenu key={key} style={{ ...cellGrid, ...st }} items={this.flat(this.interp.build(named(a, 'menuItems') ?? named(a, '{}')), `${path}/menu`).map((it) => this.menuItem(it, ctx))}>{b.el(place(b, 'center', 'center'))}</ContextMenu> };
+      }
+      case '.accessibilityLabel': case '.accessibilityIdentifier': case '.accessibilityHidden': {
+        const b = inner();
+        const props = n.kind === '.accessibilityLabel' ? { 'aria-label': String(v) } : n.kind === '.accessibilityHidden' ? { 'aria-hidden': Boolean(v) } : { 'data-testid': String(v) };
+        return { ...b, el: (st, key) => <div key={key} style={{ ...cellGrid, ...st }} {...props}>{b.el(place(b, 'center', 'center'))}</div> };
+      }
+      case '.modifier': return this.group(this.interp.toNodes(this.interp.callMethod(this.attached(v, path, ctx), 'body', [{ label: 'content', v: new Node('_Box', [{ v: (c: Ctx) => this.view(child, c, path) }]) }])), ctx, `${path}~${v.t}`);
+
+      // Navigation and presentation
+      case '.navigationTitle': if (ctx.nav) ctx.nav.title = describe(this.interp, v instanceof Binding ? v.get() : v instanceof Node ? plainText(this.interp, v) : v); return inner();
+      case '.navigationBarTitleDisplayMode': if (ctx.nav) ctx.nav.inline = nameOf(v) === 'inline'; return inner();
+      case '.navigationBarHidden': if (ctx.nav) ctx.nav.hidden = Boolean(v); return inner();
+      case '.navigationBarBackButtonHidden': if (ctx.nav) ctx.nav.hideBack = v !== false; return inner();
+      case '.navigationDestination': {
+        const type = named(a, 'for') as TypeVal | undefined;
+        if (type) ctx.nav?.destinations.push({ type: type.name, build: named(a, 'destination') ?? named(a, '{}') });
+        return inner();
+      }
+      case '.searchable': if (ctx.nav) ctx.nav.search = { text: named(a, 'text'), prompt: String(named(a, 'prompt') ?? 'Search') }; return inner();
+      case '.toolbar': {
+        if (v instanceof Closure) for (const it of this.flat(this.interp.build(v), `${path}/bar`)) ctx.nav?.toolbar.push({ place: nameOf(named(it.node.args, 'placement')) || 'automatic', box: this.view(it.node, { ...ctx, inList: false, edge: false, font: textStyle('body', ctx.scale), color: ctx.tint }, it.path) });
+        return inner();
+      }
+      case '.sheet': case '.fullScreenCover': case '.popover': {
+        const shown = named(a, 'isPresented') as Binding | undefined;
+        const item = named(a, 'item') as Binding | undefined;
+        const value = (shown ?? item)!.get();
+        const b = inner();
+        if (value) this.sheet(n, ctx, path, value, () => { this.interp.run(() => (shown ?? item)!.set(shown ? false : null)); const d = named(a, 'onDismiss'); if (d) this.act(d); }, Boolean(item));
+        return b;
+      }
+      case '.alert': case '.confirmationDialog': {
+        const shown = named(a, 'isPresented') as Binding;
+        const b = inner();
+        if (shown?.get()) this.alert(n, ctx, path, () => this.interp.run(() => shown.set(false)));
+        return b;
+      }
+    }
+    if (!IGNORED.has(n.kind)) this.unsupported.add(n.kind);
+    return inner();
+  }
+
+  private attached(s: Struct, path: string, ctx: Ctx): Struct {
+    const c = copy(s) as Struct;
+    this.interp.attach(c, `${path}~${s.t}`, ctx.env);
+    return c;
+  }
+  private gestures(b: Box, props: Partial<Parameters<typeof Gestures>[0]>): Box {
+    return { ...b, el: (st, key) => <Gestures key={key} style={{ ...cellGrid, ...st }} {...props}>{b.el(place(b, 'center', 'center'))}</Gestures> };
+  }
+  private gesture(b: Box, g: any, path: string): Box {
+    const changed: any[] = [];
+    const ended: any[] = [];
+    let updating: { state: Binding; fn: any } | undefined;
+    let base = g as Node;
+    while (base instanceof Node && base.kind.startsWith('.') && base.child) {
+      const fn = base.args.at(-1)?.v;
+      if (base.kind === '.onChanged') changed.unshift(fn);
+      if (base.kind === '.onEnded') ended.unshift(fn);
+      if (base.kind === '.updating') updating = { state: base.args[0].v, fn };
+      base = base.child;
+    }
+    const fire = (list: any[], v?: any) => list.forEach((f) => this.act(f, [v]));
+    if (base?.kind === 'TapGesture') return this.gestures(b, { onTap: () => fire(ended), taps: num(named(base.args, 'count') ?? 1) });
+    if (base?.kind === 'LongPressGesture') return this.gestures(b, { onLongPress: () => fire(ended, true), holdMs: num(named(base.args, 'minimumDuration') ?? 0.5) * 1000 });
+    if (base?.kind !== 'DragGesture') { this.unsupported.add(base?.kind ?? 'gesture'); return b; }
+    const value = (d: DragInfo) => new Struct('DragGesture.Value', {
+      location: point(d.x, d.y), startLocation: point(d.startX, d.startY),
+      translation: new Struct('CGSize', { width: new Dbl(d.dx), height: new Dbl(d.dy) }), predictedEndTranslation: new Struct('CGSize', { width: new Dbl(d.dx * 1.4), height: new Dbl(d.dy * 1.4) }),
+    });
+    const initial = `${path}/gesture`;
+    return this.gestures(b, { drag: {
+      min: num(named(base.args, 'minimumDistance') ?? 10),
+      changed: (d) => {
+        if (updating) {
+          if (!this.local.has(initial)) this.local.set(initial, copy(updating.state.get()));
+          this.interp.run(() => this.interp.call(updating!.fn, [{ v: value(d) }, { v: inoutOf(updating!.state) }, { v: null }]));
+        }
+        fire(changed, value(d));
+      },
+      ended: (d) => {
+        if (updating && this.local.has(initial)) { const was = this.local.get(initial); this.local.delete(initial); this.interp.run(() => updating!.state.set(was)); }
+        this.event('Drag ended');
+        fire(ended, value(d));
+      },
+    } });
+  }
+
+  private sheet(n: Node, ctx: Ctx, path: string, value: any, close: () => void, passes: boolean) {
+    const full = n.kind === '.fullScreenCover';
+    const env = { ...ctx.env, values: { ...ctx.env.values, dismiss: native(() => { this.event('Dismiss'); close(); }) } };
+    const nodes = this.interp.build(named(n.args, 'content') ?? n.args.filter((x) => x.v instanceof Closure).at(-1)!.v, passes ? [value] : []);
+    let detent = '92%';
+    let handle = false;
+    for (let x: Node | undefined = nodes[0]; x; x = x.child) {
+      if (x.kind === '.presentationDragIndicator') handle = nameOf(x.args[0]?.v) === 'visible';
+      if (x.kind !== '.presentationDetents') continue;
+      const d = iterate(this.interp, x.args[0].v)[0] as Implicit;
+      detent = d.name === 'medium' ? '50%' : d.name === 'height' ? `${num(d.args![0].v)}px` : d.name === 'fraction' ? `${num(d.args![0].v) * 100}%` : '92%';
+      handle ||= iterate(this.interp, x.args[0].v).length > 1;
+    }
+    const safe = { top: full ? this.opts.safe.top : 16, bottom: this.opts.safe.bottom };
+    const b = this.group(nodes, { ...ctx, nav: undefined, edge: true, safe, fontOver: {}, axis: undefined, inList: false, styles: {}, disabled: false, env, font: textStyle('body', ctx.scale), color: systemColor('primary', ctx.dark) }, `${path}/sheet`);
+    const body = <div style={{ ...cellGrid, flex: 1, minHeight: 0, paddingTop: safe.top, paddingBottom: safe.bottom, color: systemColor('primary', ctx.dark) }}>{b.el(place(b, 'center', 'center'))}</div>;
+    this.screen.overlays.unshift(<Sheet key={`${path}/sheet`} onClose={close} full={full} handle={handle} detent={detent} background={ctx.dark ? '#1C1C1E' : '#fff'}>{body}</Sheet>);
+  }
+  private alert(n: Node, ctx: Ctx, path: string, close: () => void) {
+    const sheet = n.kind === '.confirmationDialog';
+    const actions = named(n.args, 'actions') ?? named(n.args, '{}');
+    const message = named(n.args, 'message');
+    const buttons = actions ? this.flat(this.interp.build(actions), `${path}/alert`) : [];
+    const list = buttons.length ? buttons : [{ node: new Node('Button', [{ v: 'OK' }]), path: `${path}/ok` }];
+    this.screen.overlays.push(
+      <div key={`${path}/alert`} className="sw-overlay" style={{ background: 'rgba(0,0,0,.25)', alignItems: sheet ? 'flex-end' : 'center' }} onClick={() => sheet && close()}>
+        <div className={sheet ? 'sw-actions' : 'sw-alert'} role="alertdialog" style={{ background: ctx.dark ? 'rgba(44,44,46,.95)' : 'rgba(245,245,247,.97)', color: systemColor('primary', ctx.dark), marginBottom: sheet ? this.opts.safe.bottom + 8 : 0 }}>
+          <header><strong>{positional(n.args)[0]}</strong>{message && this.closure(message, { ...ctx, align: 'center', inList: false, font: { size: 13, weight: 400, line: 1.3 } }, `${path}/msg`).el({})}</header>
+          {list.map((it) => {
+            if (it.node.kind !== 'Button') return <div key={it.path} style={{ padding: '4px 16px 10px' }}>{this.view(it.node, { ...ctx, inList: false }, it.path).el({})}</div>;
+            const role = nameOf(named(it.node.args, 'role'));
+            const act = named(it.node.args, 'action') ?? it.node.args.find((x) => x.label === '{}')?.v;
+            return <button key={it.path} type="button" style={{ color: role === 'destructive' ? systemColor('red', ctx.dark) : systemColor('blue', ctx.dark), fontWeight: role === 'cancel' ? 600 : 400 }} onClick={(e) => { e.stopPropagation(); close(); if (act) this.act(act, [], `Tap ${plainText(this.interp, it.node)}`); }}>{plainText(this.interp, it.node)}</button>;
+          })}
+        </div>
+      </div>,
+    );
+  }
+}
+
+// MARK: Helpers
+
+const cellGrid: CSSProperties = { display: 'grid', gridTemplate: 'minmax(0,1fr)/minmax(0,1fr)' };
+const rowCss: CSSProperties = { display: 'flex', alignItems: 'center', gap: 12 };
+const place = (b: Box, h: Align, v: Align): CSSProperties => ({ justifySelf: b.h ? 'stretch' : h, alignSelf: b.v ? 'stretch' : v, minWidth: 0, minHeight: b.v ? 0 : undefined, maxWidth: '100%' });
+const fontCss = (f: FontSpec): CSSProperties => ({ fontSize: f.size, fontWeight: f.weight, lineHeight: f.line, fontFamily: f.family, fontStyle: f.italic ? 'italic' : undefined, fontVariantNumeric: f.tabular ? 'tabular-nums' : undefined });
+/** A Spacer expands its own stack but not across it. */
+const isSpacer = (n: Node, axis: 'h' | 'v', dir: 'h' | 'v') => n.kind === 'Spacer' && axis !== dir;
+const point = (x: number, y: number) => new Struct('CGPoint', { x: new Dbl(x), y: new Dbl(y) });
+const origin = (v: any) => (v ? unitPoint(v).map((n) => `${n * 100}%`).join(' ') : undefined);
+const insetCss = (n: Node) => ['top', 'trailing', 'bottom', 'leading'].map((l) => `${num(named(n.args, l) ?? 0)}px`).join(' ');
+const firstStop = (v: any): any => (named(v?.args ?? [], 'colors') ?? named(named(v?.args ?? [], 'gradient')?.args ?? [], 'colors') ?? [])[0];
+const baseImage = (n: Node): Node => { while (n.kind.startsWith('.') && n.child) n = n.child; return n; };
+const chainHas = (n: Node | undefined, kind: string): boolean => { for (; n; n = n.child) if (n.kind === kind) return true; return false; };
+const inoutOf = (b: Binding) => new InOut({ get: () => b.get(), set: (v) => b.set(v) });
+
+
+
+const indexes = new WeakMap<Node, number>();
+function withIndex(n: Node, i: number): Node { indexes.set(baseImage(n), i); return n; }
+const indexOf = (n: Node) => indexes.get(baseImage(n));
+
+/** Text content of a label-like node, for menus, alerts and accessibility. */
+function plainText(interp: Interp, n: Node): string {
+  const b = baseImage(n);
+  if (b.kind === '_User') return plainText(interp, interp.toNode(interp.getMember(b.args[0].v, 'body')));
+  const t = positional(b.args)[0];
+  if (typeof t === 'string' || isNum(t)) return describe(interp, t);
+  for (const l of ['label', 'title', 'content', '{}']) {
+    const c = named(b.args, l);
+    if (c instanceof Closure) return interp.build(c).map((x) => plainText(interp, x)).join(' ').trim();
+  }
+  return b.args.filter((x) => x.v instanceof Node).map((x) => plainText(interp, x.v)).join(' ');
+}
+
+/** Inline Markdown, which SwiftUI applies to string literals. */
+function markdown(text: string): ReactNode {
+  if (!/[*`\[~]/.test(text)) return text;
+  return text.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`|~~[^~]+~~)/g).map((p, i) =>
+    p.startsWith('**') && p.length > 4 ? <b key={i}>{p.slice(2, -2)}</b>
+      : p.startsWith('~~') && p.length > 4 ? <s key={i}>{p.slice(2, -2)}</s>
+        : /^\*[^*]+\*$/.test(p) ? <em key={i}>{p.slice(1, -1)}</em>
+          : /^`[^`]+`$/.test(p) ? <code key={i}>{p.slice(1, -1)}</code> : p);
+}
+
+

@@ -1,0 +1,192 @@
+// The page shown in the desktop canvas and on phones. It receives parsed files over a
+// WebSocket, interprets them, and reports logs, state and selections back to the IDE.
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import type { PreviewAssets, PreviewConfig, RuntimeToServer, ServerToRuntime } from '@shared/previewProtocol';
+import { timers } from './builtins';
+import { Interp } from './interp';
+import { Renderer } from './render';
+import { takeAnimation } from './style';
+import { Node, SwiftError } from './values';
+import './runtime.css';
+
+const params = new URLSearchParams(location.search);
+const desktop = params.has('canvas');
+const root = createRoot(document.getElementById('root')!);
+
+let socket: WebSocket | null = null;
+let config: PreviewConfig = { selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false };
+let assets: PreviewAssets = { colors: {}, images: {} };
+let loaded = false;
+let scheduled = false;
+let rendering = false;
+let generation = 0;
+let pendingSentAt = 0;
+let lastError = '';
+let sentState = new Map<string, string>();
+
+const send = (m: RuntimeToServer) => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(m)); };
+
+const interp = new Interp({
+  changed: () => schedule(),
+  print: (text) => send({ type: 'log', level: 'print', text }),
+  error: (text) => send({ type: 'log', level: 'error', text }),
+});
+const renderer = new Renderer(interp, (text) => send({ type: 'log', level: 'event', text }));
+
+function safeArea() {
+  if (desktop) return { top: Number(params.get('top') ?? 0), bottom: Number(params.get('bottom') ?? 0) };
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
+  document.body.append(probe);
+  const css = getComputedStyle(probe);
+  const out = { top: parseFloat(css.paddingTop) || 0, bottom: parseFloat(css.paddingBottom) || 0 };
+  probe.remove();
+  return out;
+}
+
+function schedule() {
+  // Writes made while evaluating a body must not trigger another pass.
+  if (scheduled || rendering || !loaded) return;
+  scheduled = true;
+  queueMicrotask(() => { scheduled = false; render(); });
+}
+
+function nodes(): { nodes: Node[]; layout: 'device' | 'fit'; size?: [number, number]; path: string } | null {
+  const app = [...interp.types.values()].find((t) => t.isMain && interp.conforms(t.name, 'App'));
+  const preview = config.selected === 'app' ? undefined : interp.previews[config.selected] ?? interp.previews[0];
+  if (preview) return { nodes: preview.build(), layout: preview.layout, size: preview.size, path: `preview:${preview.name}` };
+  if (!app) return null;
+  const instance = interp.construct(app.name, [], interp.globals, { s: 0, z: 0 });
+  interp.attach(instance, 'app', { values: {}, objects: {} });
+  return { nodes: interp.toNodes(interp.getMember(instance, 'body')), layout: 'device', path: 'app' };
+}
+
+function render() {
+  const animation = takeAnimation();
+  const html = document.documentElement;
+  const dark = config.colorScheme === 'dark';
+  html.classList.toggle('dark', dark);
+  if (animation) {
+    html.style.setProperty('--t', animation);
+    html.classList.add('animating');
+    const g = ++generation;
+    setTimeout(() => { if (g === generation) html.classList.remove('animating'); }, parseFloat(animation) * 1000 + 100);
+  }
+  let error = '';
+  rendering = true;
+  try {
+    interp.resetBudget();
+    const found = nodes();
+    if (!found) {
+      flushSync(() => root.render(<div className="sw-message">Add a #Preview or an @main App to see it here.</div>));
+    } else {
+      const { layout, size, path } = found;
+      const safe = layout === 'fit' ? { top: 0, bottom: 0 } : safeArea();
+      const tree = renderer.render(found.nodes, { dark, scale: config.dynamicType, safe, selectable: config.selectable, assets }, path);
+      const box = layout === 'fit' ? <div className="sw-fit" style={{ width: size?.[0] ?? '100%', height: size?.[1] ?? '100%' }}>{tree}</div> : tree;
+      flushSync(() => root.render(<div className={`sw-screen ${layout}${config.selectable ? ' selecting' : ''}`} key={path} style={{ background: dark ? '#000' : '#fff' }}>{box}</div>));
+    }
+  } catch (e) {
+    // Keep the last good tree on screen and report the problem to the IDE.
+    error = e instanceof SwiftError && e.file ? `${e.file}:${e.offset}: ${e.message}` : e instanceof RangeError ? 'Stopped: too much recursion' : e instanceof Error ? e.message : String(e);
+    if (!document.querySelector('.sw-screen')) root.render(<div className="sw-message"><b>Preview stopped</b>{e instanceof Error ? e.message : error}</div>);
+  } finally {
+    rendering = false;
+  }
+  if (pendingSentAt || error !== lastError || !desktop) send({ type: 'rendered', sentAt: pendingSentAt, previews: interp.previews.map((p) => p.name), unsupported: [...renderer.unsupported], error: error || undefined });
+  pendingSentAt = 0;
+  lastError = error;
+  if (config.syncState) publishState();
+}
+
+/** Sends state that changed since the last render so other runtimes can mirror it. */
+function publishState() {
+  for (const [key, value] of interp.encodeState()) {
+    const json = JSON.stringify(value);
+    if (sentState.get(key) === json) continue;
+    const isNew = !sentState.has(key);
+    sentState.set(key, json);
+    const dot = key.lastIndexOf('.');
+    if (!isNew) send({ type: 'state', change: { path: key.slice(0, dot), name: key.slice(dot + 1), value } });
+  }
+}
+
+function receive(m: ServerToRuntime) {
+  switch (m.type) {
+    case 'reset':
+      config = m.config;
+      assets = m.assets;
+      interp.setFiles(m.files);
+      loaded = true;
+      pendingSentAt = Date.now();
+      break;
+    case 'file':
+      interp.updateFile(m.file);
+      pendingSentAt = m.sentAt;
+      break;
+    case 'removeFile': interp.removeFile(m.path); break;
+    case 'config':
+      if (!m.config.syncState) sentState = new Map();
+      config = m.config;
+      pendingSentAt = Date.now();
+      break;
+    case 'restart':
+      timers.forEach((t) => clearInterval(t));
+      timers.clear();
+      interp.store.clear();
+      renderer.resetLocal();
+      sentState = new Map();
+      flushSync(() => root.render(null));
+      break;
+    case 'state': {
+      if (!config.syncState) return;
+      const key = `${m.change.path}.${m.change.name}`;
+      sentState.set(key, JSON.stringify(m.change.value));
+      interp.applyState(key, m.change.value);
+      break;
+    }
+  }
+  schedule();
+}
+
+function deviceName() {
+  const ua = navigator.userAgent;
+  if (desktop) return 'Canvas';
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua)) return 'iPad';
+  return /Android [\d.]+; ([^;)]+)/.exec(ua)?.[1] ?? 'Browser';
+}
+
+function connect() {
+  const url = new URL('/socket', location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.search = `?token=${encodeURIComponent(params.get('token') ?? '')}`;
+  socket = new WebSocket(url);
+  socket.onopen = () => send({ type: 'hello', name: deviceName(), desktop });
+  socket.onmessage = (e) => receive(JSON.parse(e.data));
+  socket.onclose = () => {
+    if (!loaded) root.render(<div className="sw-message">Waiting for WinCode…</div>);
+    setTimeout(connect, 800);
+  };
+}
+
+// Selectable mode: clicks choose a view in the editor instead of interacting.
+for (const type of ['click', 'pointerdown', 'pointerup'] as const) {
+  addEventListener(type, (e) => {
+    if (!config.selectable) return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (type !== 'click') return;
+    const el = (e.target as Element).closest<HTMLElement>('[data-s]');
+    document.querySelectorAll('.sw-selected').forEach((x) => x.classList.remove('sw-selected'));
+    if (!el) return;
+    el.classList.add('sw-selected');
+    send({ type: 'select', file: el.dataset.file!, start: Number(el.dataset.s), end: Number(el.dataset.z), kind: el.dataset.kind! });
+  }, true);
+}
+addEventListener('error', (e) => send({ type: 'log', level: 'error', text: e.message }));
+addEventListener('unhandledrejection', (e) => interp.report(e.reason));
+addEventListener('resize', schedule);
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+connect();

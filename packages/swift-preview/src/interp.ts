@@ -974,7 +974,8 @@ export class Interp {
       if (d !== MISSING) return d;
       this.fail(`Cannot apply “${op}” to ${typeNames(l)[0]} and ${typeNames(r)[0]}`, node, scope);
     }
-    const float = l instanceof Dbl || r instanceof Dbl;
+    const fractional = (v: any) => v instanceof Dbl || (v instanceof Implicit && (v.name === 'pi' || v.name === 'infinity'));
+    const float = fractional(l) || fractional(r);
     let v: number;
     switch (op) {
       case '+': case '&+': v = a + b; break;
