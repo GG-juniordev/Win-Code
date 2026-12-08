@@ -76,6 +76,23 @@ test('edits a String Catalog and previews it in Arabic', async () => {
   await expect(canvas().getByText('Welcome')).toBeVisible();
 });
 
+test('shows preview gauges and profiles view bodies', async () => {
+  writeFileSync(at('Demo/ContentView.swift'), 'import SwiftUI\n\nstruct ContentView: View {\n    @State private var count = 2\n    var body: some View {\n        VStack {\n            Text("Total \\(slow(count))")\n            Button("Add") { count += 1 }\n        }\n    }\n    func slow(_ n: Int) -> Int {\n        var total = n\n        for i in 0..<4000 { total += i % 3 }\n        return total\n    }\n}\n\n#Preview {\n    ContentView()\n}\n');
+  await expect(canvas().getByText(/Total/)).toBeVisible();
+  await page.keyboard.press('Control+I');
+  await expect(page.getByRole('button', { name: 'Stop Recording' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/\d+ FPS/)).toBeVisible();
+  for (let i = 0; i < 5; i++) await tap(canvas().getByRole('button', { name: 'Add' }));
+  await shot('parity-gauges');
+  await page.getByRole('button', { name: 'Stop Recording' }).click();
+  await expect(page.locator('.calls')).toContainText('ContentView.slow(_:)');
+  await expect(page.locator('.calls')).toContainText('ContentView.swift:11');
+  await shot('parity-profile');
+  await page.getByLabel('Invert Call Tree').click();
+  await expect(page.locator('.calls tbody tr').first()).toContainText('slow');
+  await page.keyboard.press('Control+.');
+});
+
 test('runs tests from gutter diamonds with inline failures and coverage', async () => {
   test.setTimeout(180_000);
   await page.keyboard.press('Control+Shift+N');

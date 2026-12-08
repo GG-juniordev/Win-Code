@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Bookmark, Bug, CircleCheck, CircleX, Cpu, Diamond, FileClock, FolderClosed, GitBranch, GitCommitHorizontal, Layers, MemoryStick, Play, Plus, RefreshCw, Search, Tag, TestTubeDiagonal, TriangleAlert, Archive, Undo2, Percent } from 'lucide-react';
+import { Bookmark, Bug, CircleCheck, CircleX, Cpu, Diamond, FileClock, FolderClosed, GitBranch, GitCommitHorizontal, Layers, MemoryStick, Play, Plus, RefreshCw, Search, Tag, TestTubeDiagonal, TriangleAlert, Archive, Undo2, Activity, HardDrive, Network, Percent, Timer } from 'lucide-react';
 import type { FileNode, GitCommit, GitFile, Issue, PackageDependency, TestCase, SearchHit, SearchOptions } from '@shared/types';
-import { loadTests, refreshGit, refreshTree, runTests, selectFrame, toggleBookmark, toggleBreakpoint, updateBreakpoint, updateSettings } from './actions';
+import { loadTests, refreshGit, refreshTree, runTests, selectFrame, toggleBookmark, toggleBreakpoint, toggleProfile, updateBreakpoint, updateSettings } from './actions';
 import { docFor } from './editor';
 import { findTests, targetOf } from './tests';
 import { commands } from './commands';
@@ -306,24 +306,50 @@ function TestNav() {
   );
 }
 
-function Gauge({ icon, name, value, points, max, color }: { icon: typeof Cpu; name: string; value: string; points: number[]; max: number; color: string }) {
+function Gauge({ icon, name, value, points, max, color, title }: { icon: typeof Cpu; name: string; title?: string; value: string; points: number[]; max: number; color: string }) {
   const line = points.map((p, i) => `${(i / 39) * 60},${18 - (Math.min(p, max) / max) * 17}`).join(' ');
-  return <div className="row" style={{ paddingLeft: 24, height: 26 }}><Icon as={icon} size={13} /><span className="label">{name}</span><svg width="60" height="18" aria-hidden><polyline points={line} fill="none" stroke={color} strokeWidth="1.3" /></svg><span className="meta w-14 text-right tabular-nums">{value}</span></div>;
+  return <div className="row" title={title} style={{ paddingLeft: 24, height: 26 }}><Icon as={icon} size={13} /><span className="label">{name}</span><svg width="60" height="18" aria-hidden><polyline points={line} fill="none" stroke={color} strokeWidth="1.3" /></svg><span className="meta w-14 text-right tabular-nums">{value}</span></div>;
 }
+const bytes = (n: number) => (n < 1024 ? `${Math.round(n)} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 function DebugNav() {
   const running = useStore((s) => s.running);
   const paused = useStore((s) => s.paused);
   const stats = useStore((s) => s.stats);
+  const frames = useStore((s) => s.frames);
+  const recording = useStore((s) => s.recording);
+  const busy = useStore((s) => s.busy);
   const root = useStore((s) => s.project!.root.toLowerCase());
-  if (!running) return <div className="fill"><Empty title="Nothing Running">Press Ctrl+R to run your project.</Empty></div>;
+  const preview = running?.preview;
+  useEffect(() => {
+    if (!preview) return;
+    set({ frames: [] });
+    void api.invoke('preview:send', { type: 'monitor', on: true });
+    return () => void api.invoke('preview:send', { type: 'monitor', on: false });
+  }, [preview]);
+  const record = <button type="button" className="button" disabled={busy} onClick={() => void toggleProfile()}>{recording ? 'Stop Recording' : 'Record Time Profile'}</button>;
+  if (!running) return <div className="fill"><Empty title="Nothing Running">Press Ctrl+R to run your project, or record where it spends its time.{record}</Empty></div>;
   const last = stats.at(-1);
   const memory = stats.map((s) => s.memory / 1048576);
+  const disk = stats.map((s) => s.read + s.write);
+  const frame = frames.at(-1);
   return (
-    <List label="Debug session">
-      <div className="row font-medium" style={{ paddingLeft: 8 }}><i className={`dot ${paused ? 'warn' : 'ok'}`} /><span className="label">{running.name}</span><span className="meta">{running.preview ? 'Preview' : `PID ${running.pid}`}</span></div>
-      {!running.preview && <><Gauge icon={Cpu} name="CPU" value={`${Math.round(last?.cpu ?? 0)}%`} points={stats.map((s) => s.cpu)} max={100} color="#0A84FF" /><Gauge icon={MemoryStick} name="Memory" value={`${(memory.at(-1) ?? 0).toFixed(1)} MB`} points={memory} max={Math.max(10, ...memory) * 1.2} color="#30D158" /></>}
-      {paused && <><div className="heading">Thread {paused.threadId} · {paused.reason}</div>{paused.frames.map((f, i) => <button key={f.id} type="button" className={`row ${i === paused.frame ? 'selected' : ''}`} style={{ paddingLeft: 16, opacity: f.file?.toLowerCase().startsWith(root) ? 1 : 0.5 }} onClick={() => selectFrame(i)}><span className="badge">{i}</span><span className="label">{f.name}</span></button>)}</>}
-    </List>
+    <>
+      <List label="Debug session">
+        <div className="row font-medium" style={{ paddingLeft: 8 }}><i className={`dot ${paused ? 'warn' : 'ok'}`} /><span className="label">{running.name}</span><span className="meta">{preview ? 'Preview' : `PID ${running.pid}`}</span></div>
+        {preview ? <>
+          <Gauge icon={Activity} name="Frames" value={frame ? `${Math.round(frame.fps)} FPS` : ''} points={frames.map((f) => f.fps)} max={Math.max(60, ...frames.map((f) => f.fps))} color="#0A84FF" />
+          <Gauge icon={Timer} name="Update" title="Time to run view bodies and draw the last change" value={frame ? `${frame.render.toFixed(1)} ms` : ''} points={frames.map((f) => f.render)} max={Math.max(16, ...frames.map((f) => f.render))} color="#FF9F0A" />
+        </> : <>
+          <Gauge icon={Cpu} name="CPU" value={`${Math.round(last?.cpu ?? 0)}%`} points={stats.map((s) => s.cpu)} max={Math.max(100, ...stats.map((s) => s.cpu))} color="#0A84FF" />
+          <Gauge icon={MemoryStick} name="Memory" value={`${(memory.at(-1) ?? 0).toFixed(1)} MB`} points={memory} max={Math.max(10, ...memory) * 1.2} color="#30D158" />
+          <Gauge icon={HardDrive} name="Disk" title="Reads and writes. Windows also counts some network and device traffic here." value={`${bytes(disk.at(-1) ?? 0)}/s`} points={disk} max={Math.max(1024, ...disk)} color="#FF9F0A" />
+          <Gauge icon={Network} name="Network" title="Open connections. Windows shows data rates only to administrators." value={`${last?.connections.length ?? 0} open`} points={stats.map((s) => s.connections.length)} max={Math.max(4, ...stats.map((s) => s.connections.length))} color="#BF5AF2" />
+          {last?.connections.map((c, i) => <div key={i} className="row" style={{ paddingLeft: 43 }}><span className="label text-secondary">{c.remote}</span><span className="meta">{c.state}</span></div>)}
+        </>}
+        {paused && <><div className="heading">Thread {paused.threadId} · {paused.reason}</div>{paused.frames.map((f, i) => <button key={f.id} type="button" className={`row ${i === paused.frame ? 'selected' : ''}`} style={{ paddingLeft: 16, opacity: f.file?.toLowerCase().startsWith(root) ? 1 : 0.5 }} onClick={() => selectFrame(i)}><span className="badge">{i}</span><span className="label">{f.name}</span></button>)}</>}
+      </List>
+      <div className="grid place-items-center border-t border-divider p-2">{record}</div>
+    </>
   );
 }
 

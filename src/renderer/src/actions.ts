@@ -3,7 +3,7 @@ import type { BuildReport, Project, TestCase } from '@shared/types';
 import { applySettings, closeDoc, openDocs, reloadDoc, saveAll, settle, unsavedFiles } from './editor';
 import { startLanguageServer } from './lsp';
 import { openFile } from './navigate';
-import { configure, resetPreview, savedIOS } from './preview';
+import { configure, resetPreview, savedIOS, showProfile } from './preview';
 import { allIssues, api, attempt, baseName, FRAMES, get, log, set, THIS_PC, toast, useStore, type Destination, type Frame } from './store';
 
 // MARK: Projects
@@ -20,7 +20,7 @@ export async function openProject(path: string) {
   try { session = JSON.parse(localStorage.getItem(sessionKey(project.root)) ?? '{}'); } catch { /* Start fresh. */ }
   set({
     project, tree: await api.invoke('fs:tree'), dialog: project.trusted ? null : 'trust', groups: [{ tabs: [], active: null }], activeGroup: 0, buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, reports: [], tests: null, coverage: [], testError: '', console: [],
-    running: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: project.usesSwiftUI, destination: project.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC,
+    running: null, recording: false, profile: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: project.usesSwiftUI, destination: project.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC,
     preview: { ...get().preview, selected: 0, selectable: false, language: '', ios: savedIOS(project.root) },
   });
   void refreshGit();
@@ -113,6 +113,28 @@ export async function runApp() {
   if (destination.kind === 'device') await previewOnDevice(destination.id);
 }
 
+/** Records where time goes: in the compiled program, or in the preview engine for SwiftUI apps. */
+export async function toggleProfile() {
+  const { project, recording, running } = get();
+  if (!project) return;
+  if (recording) {
+    if (project.usesSwiftUI) void api.invoke('preview:send', { type: 'profile', on: false });
+    else { set({ activity: 'Reading Samples…' }); await api.invoke('profile:stop'); }
+    return;
+  }
+  if (project.usesSwiftUI) {
+    if (!running) await runApp();
+    if (!get().running) return;
+    await api.invoke('preview:send', { type: 'profile', on: true });
+  } else {
+    if (running) await stopApp();
+    set({ console: [], debugOpen: true, debugTab: 'console', stats: [], recording: true });
+    const r = await job(`Building ${project.name} for Profiling…`, () => api.invoke('build:profile', runArgs()));
+    if (r?.status !== 'succeeded') { set({ recording: false, activity: r?.status === 'cancelled' ? 'Build Cancelled' : 'Build Failed' }); failed(r); return; }
+  }
+  set({ recording: true, navigator: 'debug', navigatorOpen: true, activity: `Recording ${project.name}…` });
+}
+
 /** Phones waiting for a QR scan show it in the toolbar popover. */
 export const qr: { show: ((message: string) => void) | null } = { show: null };
 export async function previewOnDevice(id: string) {
@@ -128,6 +150,7 @@ export async function previewOnDevice(id: string) {
 
 export async function stopApp() {
   if (get().running?.preview) {
+    if (get().recording) void api.invoke('preview:send', { type: 'profile', on: false });
     set({ running: null, activity: `Finished running ${name()}` });
     configure({ selected: 0 });
     return;
@@ -230,6 +253,7 @@ export function setupEvents() {
     if (event === 'stopped') void stopped(body);
     if (event === 'continued') set({ paused: null, activity: `Running ${name()} on My PC` });
   });
+  api.on('profile:result', (r) => { if ('error' in r) { set({ recording: false }); toast(r.error, true); } else showProfile(r); });
   api.on('test:coverage', (files) => set((s) => ({ coverage: files.length ? files : s.coverage })));
   api.on('test:update', (t) => set((s) => ({ tests: s.tests?.map((x) => (x.id === t.id ? t : x)) ?? null })));
   api.on('devices:changed', (devices) => set((s) => ({ devices, ...(s.destination.kind === 'device' && !devices.some((d) => d.id === s.destination.id) ? { destination: s.project?.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC } : {}) })));

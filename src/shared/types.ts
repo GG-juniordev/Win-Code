@@ -207,7 +207,15 @@ export interface ProcessStats {
   cpu: number;
   memory: number;
   threads: number;
+  /** Bytes read and written per second. Windows counts some network and device traffic here too. */
+  read: number;
+  write: number;
+  connections: { remote: string; state: string }[];
 }
+
+/** One function in a recorded call tree. Weight is its own time, without what it calls. */
+export interface ProfileNode { name: string; file?: string; line?: number; weight: number; children: ProfileNode[] }
+export interface ProfileResult { name: string; kind: 'program' | 'preview'; unit: 'samples' | 'ms'; seconds: number; /** Samples taken, or screens drawn. */ samples: number; root: ProfileNode }
 
 export type ToolId = 'swiftlint' | 'swiftformat';
 export interface ToolState { id: ToolId; version: string; /** Where it is installed, if it is. */ path?: string }

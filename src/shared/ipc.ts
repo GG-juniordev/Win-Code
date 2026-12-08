@@ -1,6 +1,6 @@
 import type {
   BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, Device, DriverHealth, ExtensionDetail, ExtensionSummary, FileCoverage, FileNode, GitCommit, GitStatus,
-  InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, Project, RecentProject, SearchHit, SearchOptions, Settings, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState,
+  InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, ProfileResult, Project, RecentProject, SearchHit, SearchOptions, Settings, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState,
 } from './types';
 import type { ServerToIde, IdeToServer } from './previewProtocol';
 
@@ -61,6 +61,9 @@ export interface Api {
   'build:build': () => BuildReport;
   'build:clean': () => BuildReport;
   'build:run': (debug: boolean, args: string[]) => BuildReport;
+  /** Builds for release, runs without the debugger and records until the program or the recording stops. */
+  'build:profile': (args: string[]) => BuildReport;
+  'profile:stop': () => void;
   'build:stop': () => void;
   'build:input': (text: string) => void;
   'test:list': (coverage: boolean) => TestCase[];
@@ -125,6 +128,7 @@ export interface Events {
   'debug:event': { event: string; body: any };
   'test:update': TestCase;
   'test:coverage': FileCoverage[];
+  'profile:result': ProfileResult | { error: string };
   'pty:data': { id: number; data: string };
   'pty:exit': { id: number };
   'preview:message': ServerToIde;

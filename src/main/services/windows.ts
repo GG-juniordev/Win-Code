@@ -2,6 +2,7 @@
 // PowerShell process answers every query, because starting one each time is slow.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import type { ProcessStats } from '@shared/types';
 
 export interface Adapter { address: string; description: string; gateway: boolean; network: string; /** 1 Domain, 2 Private, 4 Public, 0 unknown. */ profile: number }
 export interface FirewallRule { allow: boolean; profiles: number }
@@ -79,6 +80,37 @@ export class WindowsProbe {
   }
 
   stop() { this.stopped = true; this.child?.stdin?.end(); this.child?.kill(); }
+}
+
+const MONITOR = `
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+$states = @{ 2 = 'Listening'; 3 = 'Connecting'; 5 = 'Connected' }
+$id = [int]$env:WINCODE_PID
+while ($p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $id) -Property KernelModeTime, UserModeTime, WorkingSetSize, ThreadCount, ReadTransferCount, WriteTransferCount) {
+  $net = @(Get-CimInstance -Namespace root/StandardCimv2 MSFT_NetTCPConnection -Filter ('OwningProcess=' + $id) | Where-Object { $states[[int]$_.State] } | Select-Object -First 20 | ForEach-Object {
+    $to = [string]$_.RemoteAddress + ':' + $_.RemotePort; if ([int]$_.State -eq 2) { $to = 'Port ' + $_.LocalPort }
+    @{ remote = $to; state = $states[[int]$_.State] } })
+  [Console]::Out.WriteLine((ConvertTo-Json -Compress -Depth 3 @{ at = [DateTime]::UtcNow.Ticks / 10000; cpu = ($p.KernelModeTime + $p.UserModeTime) / 10000; memory = $p.WorkingSetSize; threads = $p.ThreadCount; read = $p.ReadTransferCount; write = $p.WriteTransferCount; connections = $net }))
+  Start-Sleep -Milliseconds 900
+}`;
+
+/** Follows one process for the Debug navigator's gauges, from a single helper that ends with it. */
+export class ProcessMonitor {
+  private child: ChildProcess;
+  constructor(pid: number, onStats: (s: ProcessStats) => void) {
+    this.child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', MONITOR], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, WINCODE_PID: String(pid) } });
+    this.child.on('error', () => {});
+    let last: any = null;
+    createInterface({ input: this.child.stdout! }).on('line', (line) => {
+      let now: any;
+      try { now = JSON.parse(line); } catch { return; }
+      const rate = (k: string, unit: number) => (last && now.at > last.at ? Math.max(0, ((now[k] - last[k]) / (now.at - last.at)) * unit) : 0);
+      onStats({ pid, memory: now.memory, threads: now.threads, cpu: rate('cpu', 100), read: rate('read', 1000), write: rate('write', 1000), connections: now.connections });
+      last = now;
+    });
+  }
+  stop() { this.child.kill(); }
 }
 
 export interface UsbPhone { udid: string; productType: string; family: string }

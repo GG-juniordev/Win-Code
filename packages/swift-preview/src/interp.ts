@@ -1,4 +1,5 @@
 // Tree-walking interpreter for the Swift subset used in SwiftUI previews.
+import type { Profiler } from './profiler';
 import { keyOf, LOCALIZED, LOCALIZED_LABELS, translate, type Strings } from './localize';
 import type { Arg, Condition, Expr, FuncDecl, Param, Pattern, SourceFile, Span, Stmt, TypeDecl, TypeRef, VarDecl } from './ast';
 import { builtinCtor, builtinFunction, builtinMember, builtinMethod, builtinStatic, describe, iterate, MISSING, typeNames, usesSecond } from './builtins';
@@ -473,7 +474,13 @@ export class Interp {
     });
   }
 
+  /** Set while the Time Profiler records. */
+  profile: Profiler | null = null;
   invoke(fn: FuncDecl, args: CallArg[], self: Scope): any {
+    if (!this.profile) return this.call1(fn, args, self);
+    return this.profile.measure(`${self.type ? `${self.type.split('.').at(-1)}.` : ''}${fn.name}(${fn.params.map((p) => `${p.label ?? '_'}:`).join('')})`, this.funcFile.get(fn) ?? self.file, fn.s, () => this.call1(fn, args, self));
+  }
+  private call1(fn: FuncDecl, args: CallArg[], self: Scope): any {
     if (++this.depth > 400) throw new SwiftError(`Stopped: ${fn.name} recursed too deeply`, self.file, fn.s);
     try {
       const scope = new Scope(self, this.funcFile.get(fn) ?? self.file);
@@ -568,7 +575,10 @@ export class Interp {
     }
     const names = this.names(base);
     const c = this.findComputed(names, name);
-    if (c) return this.runGetter(c.d.get!, this.selfScope(base), c.d.type);
+    if (c) {
+      const get = () => this.runGetter(c.d.get!, this.selfScope(base), c.d.type);
+      return this.profile ? this.profile.measure(`${c.t.name.split('.').at(-1)}.${name}`, c.t.file, c.d.s, get) : get();
+    }
     if (base instanceof EnumVal && name === 'rawValue') {
       const info = this.info(base.t)!;
       return this.rawValue(info, info.cases.findIndex((x) => x.name === base.name));

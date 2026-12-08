@@ -9,6 +9,7 @@ import { XcodeProject } from '../../src/main/services/pbxproj';
 import { run, Toolchain } from '../../src/main/services/toolchain';
 import { createProject, Workspace } from '../../src/main/services/workspace';
 import { LIBRARY } from '../../src/renderer/src/libraryItems';
+import { callTree, hideSystem, invert } from '../../src/renderer/src/profile';
 import { findTests } from '../../src/renderer/src/tests';
 
 const toolchain = new Toolchain(resolve('resources/swiftui'));
@@ -60,6 +61,28 @@ describe('command line tool', () => {
     expect(value.result).toBe('42');
     await builder.debugRequest('continue', { threadId: stopped().threadId });
     await expect.poll(() => events.some(([e]) => e === 'run:exited'), { timeout: 10_000 }).toBe(true);
+  });
+
+  it('profiles a busy program and reports its gauges', async () => {
+    events.length = 0;
+    await writeFile(join(workspace.root, 'Sources/Tool/main.swift'), 'import Foundation\n\nstruct Cruncher {\n    @inline(never) func primes(below n: Int) -> Int {\n        var count = 0\n        for i in 2..<n where isPrime(i) { count += 1 }\n        return count\n    }\n\n    @inline(never) func isPrime(_ n: Int) -> Bool {\n        var d = 2\n        while d * d <= n {\n            if n % d == 0 { return false }\n            d += 1\n        }\n        return true\n    }\n}\n\nlet end = Date().addingTimeInterval(6)\nvar total = 0\nwhile Date() < end { total += Cruncher().primes(below: 60_000 + total % 7) }\nprint("done", total > 0)\n');
+    const r = await builder.run(false, [], true);
+    expect(r.status).toBe('succeeded');
+    const result = () => events.find(([e]) => e === 'profile:result')?.[1];
+    await expect.poll(result, { timeout: 30_000 }).toBeDefined();
+    expect(result().error).toBeUndefined();
+    expect(result().samples).toBeGreaterThan(100);
+    const mine = callTree(hideSystem(result().root, (n) => Boolean(n.file?.endsWith('main.swift'))));
+    const path = [];
+    for (let n = mine[0]; n; n = n.children[0]) path.push(n.name);
+    expect(path).toEqual(['main', 'Cruncher.primes(below:)', 'Cruncher.isPrime(_:)']);
+    expect(callTree(invert(hideSystem(result().root, (n) => Boolean(n.file?.endsWith('main.swift')))))[0]).toMatchObject({ name: 'Cruncher.isPrime(_:)', line: 10, children: [{ name: 'Cruncher.primes(below:)' }] });
+    // Being profiled must not stop the program from finishing.
+    await expect.poll(output, { timeout: 10_000 }).toContain('done true');
+    const stats = events.filter(([e]) => e === 'run:stats').map(([, s]) => s);
+    expect(stats.length).toBeGreaterThan(2);
+    expect(Math.max(...stats.map((s) => s.cpu))).toBeGreaterThan(30);
+    expect(stats.at(-1)).toMatchObject({ connections: [], read: expect.any(Number), threads: expect.any(Number) });
   });
 
   it('reports compiler errors with locations', async () => {

@@ -9,7 +9,9 @@ import type { Events } from '@shared/ipc';
 import type { Breakpoint, BuildReport, Issue, Severity, TestCase } from '@shared/types';
 import { Dap } from './dap';
 import { readCoverage, readEvents } from './testing';
-import { killTree, run, type Toolchain } from './toolchain';
+import { killTree, type Toolchain } from './toolchain';
+import { Profiler } from './profiler';
+import { ProcessMonitor } from './windows';
 import type { Workspace } from './workspace';
 
 type Emit = <E extends keyof Events>(event: E, payload: Events[E]) => void;
@@ -48,6 +50,9 @@ export function parseTestLine(line: string): TestResult | null {
 
 const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][A-Z0-9]|[=>])/g;
 
+/** Microsoft's linker drops the debug information LLDB needs for function names. */
+const LINKER = ['-use-ld=lld', '-Xlinker', '-debug:dwarf'];
+
 /** Turns off stdout buffering as `main` starts, so prints appear while debugging. */
 const UNBUFFER = "breakpoint set --name main --one-shot true --auto-continue true --command 'expression --language c -- (int)setvbuf((void *)__acrt_iob_func(1), 0, 4, 0)'";
 
@@ -58,10 +63,12 @@ export class Builder {
   private program: { write(text: string): void; stop(): void } | null = null;
   private dap: Dap | null = null;
   private breakpoints: Breakpoint[] = [];
-  private stats: NodeJS.Timeout | null = null;
+  private monitor: ProcessMonitor | null = null;
   private tests: TestCase[] = [];
 
-  constructor(private toolchain: Toolchain, private workspace: Workspace, private emit: Emit) {}
+  readonly profiler: Profiler;
+
+  constructor(private toolchain: Toolchain, private workspace: Workspace, private emit: Emit) { this.profiler = new Profiler(toolchain); }
 
   private report(kind: BuildReport['kind'], title: string): BuildReport {
     const r: BuildReport = { id: this.nextId++, kind, title, startedAt: Date.now(), status: 'running', log: '', issues: [] };
@@ -120,9 +127,9 @@ export class Builder {
   /** True when the product cannot be linked on Windows and is type-checked instead. */
   private get previewOnly() { const p = this.workspace.project!; return p.usesSwiftUI || p.targets.some((t) => t.type === 'app'); }
 
-  private async compile(r: BuildReport): Promise<boolean> {
+  private async compile(r: BuildReport, release = false): Promise<boolean> {
     const p = this.workspace.project!;
-    if (p.kind === 'package' && !this.previewOnly) return this.exec(r, 'swift', ['build']);
+    if (p.kind === 'package' && !this.previewOnly) return this.exec(r, 'swift', ['build', ...(release ? ['-c', 'release'] : [])]);
     let ok = true;
     const modules = (await this.workspace.modules()).filter((m) => m.type !== 'test');
     if (!modules.length) { r.log += 'error: This project has no Swift files to build\n'; return false; }
@@ -132,7 +139,7 @@ export class Builder {
       if (this.previewOnly) ok = (await this.exec(r, 'swiftc', ['-typecheck', ...args])) && ok;
       else {
         await mkdir(join(p.root, '.wincode', 'build'), { recursive: true });
-        ok = (await this.exec(r, 'swiftc', ['-g', '-Onone', ...args, '-o', this.output(m.name)])) && ok;
+        ok = (await this.exec(r, 'swiftc', ['-g', release ? '-O' : '-Onone', ...LINKER, ...args, '-o', this.output(m.name)])) && ok;
       }
     }
     return ok;
@@ -155,26 +162,29 @@ export class Builder {
     return this.finish(r, true);
   }
 
-  async run(debug: boolean, args: string[]): Promise<BuildReport> {
+  async run(debug: boolean, args: string[], profile = false): Promise<BuildReport> {
     this.begin();
     this.stopProgram();
     const p = this.workspace.project!;
-    const r = this.report('run', `Run ${p.name}`);
-    const built = await this.compile(r);
+    const r = this.report('run', `${profile ? 'Profile' : 'Run'} ${p.name}`);
+    const built = await this.compile(r, profile);
     if (!built || this.cancelled || this.previewOnly) return this.finish(r, built);
     let exe: string;
     if (p.kind === 'package') {
       const target = p.targets.find((t) => t.type === 'executable');
       if (!target) { r.log += 'error: This package has no executable target to run\n'; return this.finish(r, false); }
-      const bin = await this.toolchain.run('swift', ['build', '--show-bin-path'], p.root);
+      const bin = await this.toolchain.run('swift', ['build', '--show-bin-path', ...(profile ? ['-c', 'release'] : [])], p.root);
       exe = join(bin.stdout.trim(), `${target.name}.exe`);
     } else exe = this.output((await this.workspace.modules())[0].name);
     if (debug) await this.launchDebugger(exe, args, p.name);
-    else this.launch(exe, args, p.name);
+    else {
+      const pid = this.launch(exe, args, p.name);
+      if (profile) void this.profiler.record(pid, p.name).then((x) => this.emit('profile:result', x), (e: Error) => this.emit('profile:result', { error: e.message }));
+    }
     return this.finish(r, true);
   }
 
-  private launch(exe: string, args: string[], name: string) {
+  private launch(exe: string, args: string[], name: string): number {
     // A pseudo-terminal keeps the program's output line-buffered.
     const child = pty.spawn(exe, args, { cwd: this.workspace.root, env: this.toolchain.env as Record<string, string>, cols: 400, rows: 50 });
     this.program = { write: (t) => child.write(t.replace(/\n/g, '\r')), stop: () => killTree(child.pid) };
@@ -182,6 +192,7 @@ export class Builder {
     this.watchStats(child.pid);
     child.onData((d) => { const text = d.replace(ANSI, '').replace(/\r\n/g, '\n').replace(/\r/g, ''); if (text) this.emit('run:output', { text, stream: 'stdout' }); });
     child.onExit(({ exitCode }) => this.ended(exitCode));
+    return child.pid;
   }
 
   private async launchDebugger(exe: string, args: string[], name: string) {
@@ -211,8 +222,8 @@ export class Builder {
   }
 
   private ended(code: number | null) {
-    if (this.stats) clearInterval(this.stats);
-    this.stats = null;
+    this.monitor?.stop();
+    this.monitor = null;
     this.program = null;
     this.emit('run:exited', { code });
   }
@@ -246,20 +257,9 @@ export class Builder {
     this.stopProgram();
   }
 
-  /** Samples CPU and memory for the Debug navigator's gauges. */
   private watchStats(pid: number) {
-    if (this.stats) clearInterval(this.stats);
-    let last: { cpu: number; at: number } | null = null;
-    const sample = async () => {
-      const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p = Get-Process -Id ${Number(pid)} -ErrorAction Stop; '{0}|{1}|{2}' -f [long]$p.TotalProcessorTime.TotalMilliseconds, $p.WorkingSet64, $p.Threads.Count`], { timeout: 5000 });
-      const [cpu, memory, threads] = r.stdout.trim().split('|').map(Number);
-      if (r.code !== 0 || !Number.isFinite(cpu)) return;
-      const at = Date.now();
-      this.emit('run:stats', { pid, memory, threads, cpu: last ? Math.max(0, ((cpu - last.cpu) / (at - last.at)) * 100) : 0 });
-      last = { cpu, at };
-    };
-    void sample();
-    this.stats = setInterval(() => void sample(), 2000);
+    this.monitor?.stop();
+    this.monitor = new ProcessMonitor(pid, (s) => this.emit('run:stats', s));
   }
 
   // MARK: Tests
@@ -338,7 +338,7 @@ export class Builder {
     else r.log += `warning: Code coverage could not be read: ${x.stderr.trim().split('\n')[0]}\n`;
   }
 
-  dispose() { this.stop(); this.dap?.kill(); if (this.stats) clearInterval(this.stats); }
+  dispose() { this.stop(); this.dap?.kill(); this.monitor?.stop(); }
 }
 
 /** Removes colour codes and normalises line endings in tool output. */

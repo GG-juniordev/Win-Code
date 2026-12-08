@@ -14,8 +14,8 @@ import { PlistEditor } from './PlistEditor';
 import { allIssues, api, baseName, get, set, useStore } from './store';
 import { ago, contextMenu, Empty, FileIcon, IssueIcon, ProjectIcon, MenuButton, Popover, Segmented, Tool, type MenuItem } from './ui';
 
-export const tabTitle = (tab: string) => (tab === 'settings:' ? get().project?.name ?? 'Project' : tab.startsWith('diff:') ? `${baseName(tab)} (Changes)` : tab.startsWith('commit:') ? tab.slice(7, 14) : tab.startsWith('report:') ? 'Report' : baseName(tab));
-const isPane = (tab: string) => /^(settings|diff|commit|report):/.test(tab) || /\.(xcassets|png|jpe?g|gif|webp|svg)$/i.test(tab);
+export const tabTitle = (tab: string) => (tab === 'settings:' ? get().project?.name ?? 'Project' : tab.startsWith('diff:') ? `${baseName(tab)} (Changes)` : tab.startsWith('commit:') ? tab.slice(7, 14) : tab.startsWith('report:') ? 'Report' : tab === 'profile:' ? 'Time Profiler' : baseName(tab));
+const isPane = (tab: string) => /^(settings|diff|commit|report|profile):/.test(tab) || /\.(xcassets|png|jpe?g|gif|webp|svg)$/i.test(tab);
 
 export function EditorGroup({ index }: { index: number }) {
   const group = useStore((s) => s.groups[index]);

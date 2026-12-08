@@ -1,6 +1,7 @@
 // Messages between the IDE, the preview server and preview runtimes (canvas or phone).
 import type { SourceFile } from '@preview/ast';
 import type { Strings } from '@preview/localize';
+import type { Timing } from '@preview/profiler';
 
 /** iOS releases the preview can imitate, newest first. */
 export const IOS_VERSIONS = [26, 18, 17] as const;
@@ -33,6 +34,8 @@ export type IdeToServer =
   | { type: 'removeFile'; path: string }
   | { type: 'config'; config: PreviewConfig }
   | { type: 'strings'; strings: Strings; sourceLanguage: string }
+  | { type: 'monitor'; on: boolean }
+  | { type: 'profile'; on: boolean }
   | { type: 'restart' };
 
 export interface StateChange {
@@ -47,6 +50,8 @@ export type RuntimeToServer =
   | { type: 'hello'; name: string; desktop: boolean }
   | { type: 'log'; level: 'print' | 'error' | 'event'; text: string }
   | { type: 'state'; change: StateChange }
+  | { type: 'perf'; fps: number; render: number }
+  | { type: 'profile'; seconds: number; renders: number; root: Timing }
   | { type: 'select'; file: string; start: number; end: number; kind: string }
   | { type: 'rendered'; sentAt: number; previews: { name: string; file: string }[]; unsupported: string[]; error?: string };
 
@@ -57,9 +62,14 @@ export type ServerToRuntime = IdeToServer | { type: 'state'; change: StateChange
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
+function timing(t: any, depth: number): Timing | null {
+  if (!t || depth > 125 || !str(t.name, 500) || !num(t.weight) || !Array.isArray(t.children)) return null;
+  return { name: t.name, weight: t.weight, file: str(t.file, 1000) ? t.file : undefined, offset: num(t.offset) ? t.offset : undefined, children: t.children.slice(0, 500).flatMap((c: unknown) => timing(c, depth + 1) ?? []) };
+}
+
 /** Validates a message from a runtime, returning null when it is malformed. */
 export function parseRuntimeMessage(raw: string): RuntimeToServer | null {
-  if (raw.length > 256_000) return null;
+  if (raw.length > 1_000_000) return null;
   let m: any;
   try {
     m = JSON.parse(raw);
@@ -80,6 +90,8 @@ export function parseRuntimeMessage(raw: string): RuntimeToServer | null {
       return str(m.file, 1000) && num(m.start) && num(m.end) && str(m.kind, 100)
         ? { type: 'select', file: m.file, start: m.start, end: m.end, kind: m.kind }
         : null;
+    case 'perf': return num(m.fps) && num(m.render) ? { type: 'perf', fps: m.fps, render: m.render } : null;
+    case 'profile': { const root = timing(m.root, 0); return num(m.seconds) && num(m.renders) && root ? { type: 'profile', seconds: m.seconds, renders: m.renders, root } : null; }
     case 'rendered':
       return num(m.sentAt) && Array.isArray(m.previews) && Array.isArray(m.unsupported)
         ? {

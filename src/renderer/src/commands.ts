@@ -1,5 +1,5 @@
 // Every menu command and its keyboard shortcut. Ctrl stands in for Xcode's Command key.
-import { build, clean, closeProject, debugStep, refreshGit, runApp, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, updateSettings } from './actions';
+import { build, clean, closeProject, debugStep, refreshGit, runApp, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, toggleProfile, updateSettings } from './actions';
 import { docFor, saveAll, saveDoc, trigger } from './editor';
 import { formatActive } from './formatting';
 import { closeTab, go, openTab, splitEditor } from './navigate';
@@ -68,6 +68,7 @@ export const commands: Record<string, Command> = {
   test: { title: 'Test', key: 'Ctrl+U', run: () => void runTests(), enabled: () => open() && !get().busy },
   build: { title: 'Build', key: 'Ctrl+B', run: () => void build(), enabled: () => open() && !get().busy },
   clean: { title: 'Clean Build Folder', key: 'Ctrl+Shift+K', run: () => void clean(), enabled: () => open() && !get().busy },
+  profile: { title: 'Profile', key: 'Ctrl+I', run: () => void toggleProfile(), enabled: () => open() && !get().busy, checked: () => get().recording },
   stop: { title: 'Stop', key: 'Ctrl+.', run: () => { if (get().busy) void api.invoke('build:stop'); else void stopApp(); }, enabled: () => Boolean(get().running || get().busy) },
   scheme: { title: 'Edit Scheme…', key: 'Ctrl+Shift+,', run: () => set({ dialog: 'scheme' }), enabled: open },
   cloud: { title: 'iOS Cloud Builds…', run: () => set({ dialog: 'cloud' }), enabled: open },
@@ -95,7 +96,7 @@ export const MENUS: [string, (string | null | [string, string[]])[]][] = [
   ['View', ['library', null, ['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
   ['Find', ['findProject', 'find', 'replace']],
   ['Navigate', ['back', 'forward', null, 'definition', 'references', 'line', 'bookmark']],
-  ['Product', ['run', 'test', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'refreshCanvas']],
+  ['Product', ['run', 'test', 'profile', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'refreshCanvas']],
   ['Debug', ['continue', 'stepOver', 'stepInto', 'stepOut', null, 'breakpoint', 'breakpoints', 'clearConsole']],
   ['Source Control', ['commit', 'pull', 'push']],
   ['Window', ['devices', 'extensions']],

@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import type { Bridge } from '@shared/ipc';
 import type { PreviewConfig } from '@shared/previewProtocol';
-import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileCoverage, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type Project, type Settings, type TestCase, type InstalledExtension } from '@shared/types';
+import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileCoverage, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type ProfileResult, type Project, type Settings, type TestCase, type InstalledExtension } from '@shared/types';
 
 declare global { interface Window { wincode: Bridge } }
 export const api = window.wincode;
@@ -71,6 +71,9 @@ export interface State {
   running: { name: string; debug: boolean; preview: boolean; pid: number } | null;
   paused: { threadId: number; frames: Frame[]; frame: number; reason: string } | null;
   stats: ProcessStats[];
+  frames: { fps: number; render: number }[];
+  recording: boolean;
+  profile: ProfileResult | null;
   console: ConsoleLine[];
 
   destination: Destination;
@@ -99,7 +102,7 @@ export const useStore = create<State>(() => ({
   groups: [{ tabs: [], active: null }], activeGroup: 0, dirty: {}, cursor: null, selection: null, blame: false,
   buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, extensions: [], reports: [], activity: 'Ready', busy: false,
   tests: null, coverage: [], testError: '', breakpoints: [], breakpointsOn: true, bookmarks: [],
-  running: null, paused: null, stats: [], console: [],
+  running: null, paused: null, stats: [], frames: [], recording: false, profile: null, console: [],
   destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '' }, languages: [], previews: [], previewError: '', unsupported: [], latency: null,
   git: null, lspReady: false, toast: null, question: null,
 }));

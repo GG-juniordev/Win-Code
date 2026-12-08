@@ -2,11 +2,12 @@
 import type { SourceFile } from '@preview/ast';
 import { unguarded } from '@preview/availability';
 import { canonical, type Strings } from '@preview/localize';
+import type { Timing } from '@preview/profiler';
 import { parseSwift } from '@preview/parser';
 import { IOS_VERSIONS, type IOSVersion, type PreviewAssets, type PreviewConfig, type ServerToIde } from '@shared/previewProtocol';
-import type { FileNode, Issue } from '@shared/types';
+import type { FileNode, Issue, ProfileNode, ProfileResult } from '@shared/types';
 import { docFor, listeners } from './editor';
-import { revealOffsets } from './navigate';
+import { openTab, revealOffsets } from './navigate';
 import type { Catalog } from './stringCatalog';
 import ParseWorker from './parse.worker?worker';
 import { activeTab, api, get, log, set, useStore } from './store';
@@ -154,6 +155,8 @@ export function configure(patch: Partial<PreviewConfig>) {
 }
 export const restartPreview = () => { set({ previewError: '' }); void api.invoke('preview:send', { type: 'restart' }).then(resetPreview); };
 
+export function showProfile(profile: ProfileResult) { set({ profile, recording: false, activity: 'Recording Finished' }); openTab('profile:'); }
+
 function received(m: ServerToIde) {
   const origin = m.desktop ? undefined : m.clientName;
   if (m.type === 'log') {
@@ -162,6 +165,12 @@ function received(m: ServerToIde) {
   } else if (m.type === 'select') {
     set({ selection: { file: m.file, start: m.start, end: m.end, kind: m.kind }, inspector: 'attributes', inspectorOpen: true });
     void revealOffsets(m.file, m.start, m.end);
+  } else if (m.type === 'perf') {
+    if (m.desktop) set((s) => ({ frames: [...s.frames, { fps: m.fps, render: m.render }].slice(-40) }));
+  } else if (m.type === 'profile') {
+    if (!m.desktop || !get().recording) return;
+    const node = (t: Timing): ProfileNode => ({ name: t.name, weight: t.weight, file: t.file, line: t.file && t.offset !== undefined ? lineAt(sources.get(t.file) ?? '', t.offset).line : undefined, children: t.children.map(node) });
+    showProfile({ name: get().project?.name ?? 'Preview', kind: 'preview', unit: 'ms', seconds: m.seconds, samples: m.renders, root: node(m.root) });
   } else if (m.type === 'rendered') {
     if (m.sentAt) set({ latency: Math.max(0, Date.now() - m.sentAt) });
     if (!m.desktop) return;

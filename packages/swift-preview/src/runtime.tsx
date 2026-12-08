@@ -6,6 +6,7 @@ import type { PreviewAssets, PreviewConfig, RuntimeToServer, ServerToRuntime } f
 import { timers } from './builtins';
 import { Interp } from './interp';
 import { isRTL, RTL_PSEUDO } from './localize';
+import { Profiler } from './profiler';
 import { Renderer } from './render';
 import { takeAnimation, usePaletteFor } from './style';
 import { Node, SwiftError } from './values';
@@ -31,6 +32,7 @@ let streak = 0;
 let generation = 0;
 let pendingSentAt = 0;
 let lastError = '';
+let renderTime = 0;
 let sentState = new Map<string, string>();
 
 const send = (m: RuntimeToServer) => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(m)); };
@@ -74,6 +76,13 @@ function nodes(): { nodes: Node[]; layout: 'device' | 'fit'; size?: [number, num
 }
 
 function render() {
+  const started = performance.now();
+  const p = interp.profile;
+  if (p) { p.renders++; p.measure('Draw Screen', undefined, undefined, draw); } else draw();
+  renderTime = performance.now() - started;
+}
+
+function draw() {
   const animation = takeAnimation();
   const html = document.documentElement;
   const dark = config.colorScheme === 'dark';
@@ -161,6 +170,12 @@ function receive(m: ServerToRuntime) {
       config = { ...m.config, ...override, selectable: desktop && m.config.selectable };
       pendingSentAt = Date.now();
       break;
+    case 'monitor': if (desktop) monitor(m.on); return;
+    case 'profile':
+      if (!desktop) return;
+      if (m.on) interp.profile = new Profiler();
+      else if (interp.profile) { const x = interp.profile; interp.profile = null; send({ type: 'profile', seconds: (performance.now() - x.startedAt) / 1000, renders: x.renders, root: x.result() }); }
+      return;
     case 'restart':
       timers.forEach((t) => clearInterval(t));
       timers.clear();
@@ -178,6 +193,20 @@ function receive(m: ServerToRuntime) {
     }
   }
   schedule();
+}
+
+/** Counts frames for the Debug navigator. A slow view body shows up as missed frames. */
+let frames = 0;
+let counting = 0;
+function monitor(on: boolean) {
+  cancelAnimationFrame(frames);
+  clearInterval(counting);
+  if (!on) return;
+  let n = 0;
+  let from = performance.now();
+  const tick = () => { n++; frames = requestAnimationFrame(tick); };
+  frames = requestAnimationFrame(tick);
+  counting = window.setInterval(() => { const now = performance.now(); send({ type: 'perf', fps: (n * 1000) / (now - from), render: renderTime }); n = 0; from = now; }, 1000);
 }
 
 function deviceName() {

@@ -4,6 +4,7 @@ import { ImagePlus, Plus } from 'lucide-react';
 import { editorOptions, monaco } from './editor';
 import { openFile } from './navigate';
 import { IOSPicker } from './Canvas';
+import { TimeProfiler } from './TimeProfiler';
 import { loadMinimumIOS, colorCss, readCatalog, resetPreview, type CatalogItem } from './preview';
 import { api, attempt, baseName, useStore } from './store';
 import { Check, Commit, Empty, FilterField, IssueIcon, MenuButton, Row, Section, Segmented } from './ui';
@@ -14,6 +15,7 @@ export function Pane({ tab }: { tab: string }) {
   if (tab === 'settings:') return <ProjectSettings />;
   if (tab.startsWith('diff:')) return <FileDiff key={rest} path={rest} />;
   if (tab.startsWith('commit:')) return <CommitView key={rest} hash={rest} />;
+  if (tab === 'profile:') return <TimeProfiler />;
   if (tab.startsWith('report:')) return <Report id={Number(rest)} />;
   if (tab.endsWith('.xcassets')) return <Assets key={tab} path={tab} />;
   return <ImageView key={tab} path={tab} />;
