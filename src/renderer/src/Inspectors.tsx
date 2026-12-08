@@ -7,7 +7,7 @@ import { hoverAt } from './lsp';
 import { openTab } from './navigate';
 import { astOf } from './preview';
 import { activeTab, api, baseName, isFile, set, useStore, type InspectorTab } from './store';
-import { ago, Check, Commit, Empty, FileIcon, Icon, MenuButton, NumberField, Row, Section } from './ui';
+import { ago, Check, Commit, Empty, FileIcon, Icon, MenuButton, NumberField, Path, Row, Section } from './ui';
 
 const TABS: [InspectorTab, typeof Clock, string][] = [['file', FileText, 'File'], ['history', Clock, 'History'], ['help', HelpCircle, 'Quick Help'], ['attributes', SlidersHorizontal, 'Attributes']];
 
@@ -20,7 +20,7 @@ export function Inspectors() {
       <div className="tabstrip" style={{ justifyContent: 'center', gap: 10 }} role="tablist" aria-label="Inspectors">
         {TABS.map(([id, I, title]) => <button key={id} type="button" role="tab" aria-selected={id === tab} title={title} aria-label={`${title} inspector`} onClick={() => set({ inspector: id })}><Icon as={I} size={14} /></button>)}
       </div>
-      <div className="fill scroll">{isFile(file) || tab === 'attributes' ? <View file={file ?? ''} /> : <Empty>No Selection</Empty>}</div>
+      <div className="fill scroll">{isFile(file) || tab === 'attributes' ? <View file={file ?? ''} /> : <Empty title="No Selection" />}</div>
     </>
   );
 }
@@ -37,8 +37,8 @@ function FileInspector({ file }: { file: string }) {
       <Section title="Identity and Type">
         <Row name="Name"><span className="flex items-center gap-1.5"><FileIcon name={baseName(file)} />{baseName(file)}</span></Row>
         <Row name="Type">{doc?.getLanguageId() === 'swift' ? 'Swift Source' : doc?.getLanguageId() ?? 'File'}</Row>
-        <Row name="Location">{file.slice(project.root.length + 1)}</Row>
-        <Row name="Full Path">{file} <button type="button" className="text-accent" onClick={() => void api.invoke('app:reveal', file)}>Show</button></Row>
+        <Row name="Location"><Path path={file.slice(project.root.length + 1)} /></Row>
+        <Row name="Full Path"><Path path={file} /><br /><button type="button" className="text-accent" onClick={() => void api.invoke('app:reveal', file)}>Show in Explorer</button></Row>
       </Section>
       <Section title="Target Membership">{project.targets.length ? project.targets.map((t) => <label key={t.name} className="flex items-center gap-1.5 pl-2"><input type="checkbox" className="checkbox" readOnly checked={targets.includes(t)} tabIndex={-1} style={{ pointerEvents: 'none' }} />{t.name}</label>) : <span className="pl-2 text-tertiary">No targets</span>}</Section>
       <Section title="Text Settings"><Row name="Encoding">UTF-8</Row><Row name="Line Endings">{doc ? (doc.getEOL() === '\n' ? 'macOS / Unix (LF)' : 'Windows (CRLF)') : '—'}</Row><Row name="Lines">{doc?.getLineCount() ?? '—'}</Row></Section>
@@ -51,8 +51,8 @@ function HistoryInspector({ file }: { file: string }) {
   const git = useStore((s) => s.git);
   const [log, setLog] = useState<GitCommit[] | null>(null);
   useEffect(() => { setLog(null); if (git?.isRepo) void api.invoke('git:log', file).then(setLog, () => setLog([])); }, [file, git]);
-  if (!git?.isRepo) return <Empty>No source control</Empty>;
-  if (log && !log.length) return <Empty>No history for this file</Empty>;
+  if (!git?.isRepo) return <Empty title="No Repository" />;
+  if (log && !log.length) return <Empty title="No History">This file hasn’t been committed yet.</Empty>;
   return <div className="list py-1">{log?.map((c) => <button key={c.hash} type="button" className="row wrap" style={{ paddingLeft: 8 }} onClick={() => openTab(`commit:${c.hash}`)}><span className="label"><b>{c.author}</b> <span className="meta">{ago(c.date)}</span><br />{c.subject}</span></button>)}</div>;
 }
 
@@ -65,7 +65,7 @@ function HelpInspector({ file }: { file: string }) {
     const t = setTimeout(() => void hoverAt(file, cursor.line, cursor.column).then((h) => { if (live) setText(h); }), 250);
     return () => { live = false; clearTimeout(t); };
   }, [file, cursor]);
-  if (!text) return <Empty>No Quick Help</Empty>;
+  if (!text) return <Empty title="No Quick Help">Click a symbol in the editor to read about it.</Empty>;
   // Declarations arrive as fenced code followed by prose.
   return <div className="grid gap-2 p-3 select-text">{text.split(/```(?:swift)?\n?/).map((p, i) => p.trim() && (i % 2 ? <div key={i}><b className="text-[11px] text-secondary">Declaration</b><pre className="mt-1 whitespace-pre-wrap rounded-md bg-control p-2 font-mono text-[11px]">{p.trim()}</pre></div> : <p key={i} className="whitespace-pre-wrap leading-normal">{p.replace(/[*#`_]/g, '').replace(/^-{3,}$/gm, '').trim()}</p>))}</div>;
 }
@@ -98,7 +98,7 @@ function AttributesInspector() {
     return { source, chain: ast ? findChain(ast, source, selection!.start) : null };
   };
   const { chain } = read();
-  if (!chain || !doc) return <Empty>Turn on Selectable mode in the canvas, then click a view to edit it.</Empty>;
+  if (!chain || !doc) return <Empty title="No Selection">Choose Selectable below the canvas, then click a view to edit it.</Empty>;
 
   // Edits are worked out when they happen, because the code may have changed since this was drawn.
   const apply = (make: (c: Chain, source: string) => Edit | null) => {

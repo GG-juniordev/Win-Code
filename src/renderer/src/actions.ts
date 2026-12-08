@@ -1,6 +1,6 @@
 // Project, build, run and debug actions, and the events that drive them.
 import type { BuildReport, Project, TestCase } from '@shared/types';
-import { applySettings, closeDoc, openDocs, reloadDoc, saveAll } from './editor';
+import { applySettings, closeDoc, openDocs, reloadDoc, saveAll, settle, unsavedFiles } from './editor';
 import { startLanguageServer } from './lsp';
 import { openFile } from './navigate';
 import { configure, resetPreview, savedIOS } from './preview';
@@ -12,7 +12,7 @@ interface Session { groups: ReturnType<typeof get>['groups']; breakpoints: Retur
 const sessionKey = (root: string) => `session:${root.toLowerCase()}`;
 
 export async function openProject(path: string) {
-  if (Object.values(get().dirty).some(Boolean) && !confirm('Discard unsaved changes in the current project?')) return;
+  if (!(await settle(unsavedFiles()))) return;
   const project = await attempt(api.invoke('project:open', path));
   if (!project) return;
   for (const d of openDocs()) closeDoc(d.path);
@@ -47,8 +47,8 @@ function defaultFile(): string | null {
   if (tree) walk(tree);
   return files.find((f) => /ContentView\.swift$/.test(f)) ?? files.find((f) => /main\.swift$/.test(f)) ?? files.find((f) => f.endsWith('.swift')) ?? null;
 }
-export function closeProject() {
-  if (Object.values(get().dirty).some(Boolean) && !confirm('Discard unsaved changes?')) return;
+export async function closeProject() {
+  if (!(await settle(unsavedFiles()))) return;
   for (const d of openDocs()) closeDoc(d.path);
   void api.invoke('project:close');
   set({ project: null, tree: null, groups: [{ tabs: [], active: null }], activeGroup: 0, running: null, paused: null, git: null, dialog: null });

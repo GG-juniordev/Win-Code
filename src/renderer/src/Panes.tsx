@@ -41,7 +41,7 @@ function ProjectSettings() {
   const families = (all[configs[0]]?.TARGETED_DEVICE_FAMILY ?? '').split(',').filter(Boolean);
   const keys = [...new Set([...Object.values(COMMON).flat(), ...configs.flatMap((c) => Object.keys(all[c]))])].filter((k) => k.toLowerCase().includes(filter.toLowerCase().replace(/ /g, '_')));
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="wide-rows flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-center gap-3 border-b border-divider p-2"><Segmented value={tab} onChange={setTab} options={[['general', 'General'], ['signing', 'Signing & Capabilities'], ['build', 'Build Settings']]} /></div>
       <div className="scroll min-h-0 flex-1">
         {tab === 'general' && <><Section title="Identity">{COMMON.Identity.map(simple)}</Section><Section title="Supported Destinations"><Row name="Devices"><span className="flex gap-4">{[['1', 'iPhone'], ['2', 'iPad']].map(([id, label]) => <Check key={id} checked={families.includes(id)} onChange={(v) => void both('TARGETED_DEVICE_FAMILY', (v ? [...families, id] : families.filter((f) => f !== id)).sort().join(','))}>{label}</Check>)}</span></Row>{simple('IPHONEOS_DEPLOYMENT_TARGET')}{project.usesSwiftUI && <Row name="Preview iOS"><IOSPicker className="field w-72" /></Row>}</Section>

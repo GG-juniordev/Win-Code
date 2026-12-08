@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Bookmark, Bug, CircleCheck, CircleX, Cpu, Diamond, FileClock, FolderClosed, GitBranch, GitCommitHorizontal, Hammer, Layers, MemoryStick, Play, Plus, RefreshCw, Search, Tag, TestTubeDiagonal, TriangleAlert, Archive, Undo2 } from 'lucide-react';
+import { Bookmark, Bug, CircleCheck, CircleX, Cpu, Diamond, FileClock, FolderClosed, GitBranch, GitCommitHorizontal, Layers, MemoryStick, Play, Plus, RefreshCw, Search, Tag, TestTubeDiagonal, TriangleAlert, Archive, Undo2 } from 'lucide-react';
 import type { FileNode, GitCommit, GitFile, Issue, SearchHit, SearchOptions } from '@shared/types';
 import { loadTests, refreshGit, refreshTree, runTests, selectFrame, toggleBookmark, toggleBreakpoint, updateBreakpoint } from './actions';
 import { commands } from './commands';
 import { closeTab, openFile, openTab } from './navigate';
-import { allIssues, api, attempt, baseName, dirName, get, NAVIGATORS, set, useStore, type Navigator } from './store';
-import { ago, Check, Commit, contextMenu, Empty, FileIcon, FilterField, Icon, IssueIcon, Segmented, Twisty } from './ui';
+import { allIssues, api, attempt, baseName, confirmed, dirName, get, NAVIGATORS, set, useStore, type Navigator } from './store';
+import { ago, Check, Commit, contextMenu, Empty, FileIcon, FilterField, GitBadge, Icon, IssueIcon, ProjectIcon, Segmented, Twisty } from './ui';
 
 const TABS: Record<Navigator, [typeof Bug, string]> = {
   project: [FolderClosed, 'Project'], source: [GitBranch, 'Source Control'], bookmarks: [Bookmark, 'Bookmarks'], find: [Search, 'Find'], issues: [TriangleAlert, 'Issues'], tests: [Diamond, 'Tests'], debug: [Layers, 'Debug'], breakpoints: [Tag, 'Breakpoints'], reports: [FileClock, 'Reports'],
@@ -73,7 +73,7 @@ function ProjectNav() {
     if (await attempt(api.invoke('fs:rename', n.path, to).then(() => true))) { await refreshTree(); if (!n.dir) void openFile(to); }
   };
   const remove = async (n: FileNode) => {
-    if (!confirm(`Move “${n.name}” to the Recycle Bin?`)) return;
+    if (!(await confirmed({ title: `Move “${n.name}” to the Recycle Bin?`, message: n.dir ? 'Everything in this group moves with it.' : undefined, action: 'Move to Recycle Bin', danger: true }))) return;
     if (await attempt(api.invoke('fs:trash', n.path).then(() => true))) { if (get().groups.some((g) => g.tabs.includes(n.path))) { set((s) => ({ dirty: { ...s.dirty, [n.path]: false } })); closeTab(n.path); } await refreshTree(); }
   };
   const move = async (from: string, dir: string) => {
@@ -108,7 +108,7 @@ function ProjectNav() {
             onKeyDown={(e) => { if (e.key === 'F2') setEditing(n.path); if (e.key === 'Delete' && depth) void remove(n); if (n.dir && ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open))) toggle(); }}
             onDragStart={(e) => e.dataTransfer.setData('text/wincode', n.path)} onDragOver={(e) => { if (n.dir) { e.preventDefault(); setDrop(n.path); } }} onDragLeave={() => setDrop(null)} onDrop={(e) => { e.preventDefault(); const from = e.dataTransfer.getData('text/wincode'); if (from && n.dir) void move(from, n.path); }}>
             {n.dir ? <Twisty open={open} /> : <span className="twisty" />}<FileIcon name={n.name} dir={n.dir} /><span className="label">{n.name}</span>
-            {errors && <IssueIcon severity="error" size={10} />}{dirty[n.path] ? <span className="badge">●</span> : letter && <span className="badge">{letter}</span>}
+            {errors && <IssueIcon severity="error" size={10} />}{dirty[n.path] ? <i className="unsaved" title="Unsaved changes" /> : letter && <GitBadge letter={letter} />}
           </button>
         )}
         {open && n.children?.map((c) => row(c, depth + 1))}
@@ -118,7 +118,7 @@ function ProjectNav() {
   return (
     <>
       <List label="Project files">
-        {project.projectFile && !filter && <button type="button" className={`row ${selected === 'settings:' ? 'selected' : ''}`} style={{ paddingLeft: 6 }} onClick={() => openTab('settings:')}><span className="twisty" /><Hammer size={14} strokeWidth={1.5} color="#4A9EFF" /><span className="label font-medium">{project.name}</span></button>}
+        {project.projectFile && !filter && <button type="button" className={`row ${selected === 'settings:' ? 'selected' : ''}`} style={{ paddingLeft: 6 }} onClick={() => openTab('settings:')}><span className="twisty" /><ProjectIcon /><span className="label font-medium">{project.name}</span></button>}
         {project.projectFile ? tree.children?.map((c) => row(c, 1)) : row(tree, 0)}
       </List>
       <Bar><button type="button" className="tool" aria-label="Add file" title="Add file" onClick={() => void create(selected && !selected.startsWith('settings') && selected.startsWith(project.root) && !selected.endsWith('.xcassets') ? dirName(selected) : project.root, false)}><Plus size={13} /></button><FilterField value={filter} onChange={setFilter} /></Bar>
@@ -144,16 +144,16 @@ function SourceNav() {
   const [log, setLog] = useState<GitCommit[]>([]);
   useEffect(() => { void refreshGit(); }, []);
   useEffect(() => { if (tab === 'repository' && git?.isRepo) { void api.invoke('git:branches').then(setRepo); void api.invoke('git:log').then(setLog); } }, [tab, git]);
-  if (!git?.isRepo) return <div className="fill"><Empty>This project is not under source control.<button type="button" className="button" onClick={() => void attempt(api.invoke('git:init')).then(refreshGit)}>Create Git Repository</button></Empty></div>;
+  if (!git?.isRepo) return <div className="fill"><Empty title="No Repository">Track changes and go back to earlier versions with Git.<button type="button" className="button" onClick={() => void attempt(api.invoke('git:init')).then(refreshGit)}>Create Git Repository</button></Empty></div>;
   const staged = git.files.filter((f) => f.index !== '.');
   const changed = git.files.filter((f) => f.worktree !== '.');
   const act = (c: 'git:stage' | 'git:unstage' | 'git:discard', files: GitFile[]) => void attempt(api.invoke(c, files.map((f) => f.path))).then(refreshGit);
   const full = (f: GitFile) => `${root}\\${f.path.replace(/\//g, '\\')}`;
   const file = (f: GitFile, isStaged: boolean) => (
     <button key={f.path + isStaged} type="button" className="row" style={{ paddingLeft: 8 }} title={f.path} onClick={() => openTab(`diff:${full(f)}`)}
-      onContextMenu={(e) => contextMenu(e, [{ label: isStaged ? 'Unstage' : 'Stage', run: () => act(isStaged ? 'git:unstage' : 'git:stage', [f]) }, { label: 'Open File', run: () => void openFile(full(f)) }, {}, { label: 'Discard Changes…', disabled: isStaged || f.worktree === '?', run: () => confirm(`Discard all unstaged changes to ${baseName(f.path)}? This cannot be undone.`) && act('git:discard', [f]) }])}>
+      onContextMenu={(e) => contextMenu(e, [{ label: isStaged ? 'Unstage' : 'Stage', run: () => act(isStaged ? 'git:unstage' : 'git:stage', [f]) }, { label: 'Open File', run: () => void openFile(full(f)) }, {}, { label: 'Discard Changes…', disabled: isStaged || f.worktree === '?', run: () => void confirmed({ title: `Discard changes to ${baseName(f.path)}?`, message: 'All unstaged changes in this file will be lost. You can’t undo this.', action: 'Discard Changes', danger: true }).then((yes) => { if (yes) act('git:discard', [f]); }) }])}>
       <input type="checkbox" className="checkbox" checked={isStaged} aria-label={`${isStaged ? 'Unstage' : 'Stage'} ${f.path}`} onClick={(e) => e.stopPropagation()} onChange={() => act(isStaged ? 'git:unstage' : 'git:stage', [f])} />
-      <FileIcon name={baseName(f.path)} /><span className="label">{baseName(f.path)}</span><span className="badge">{isStaged ? f.index : f.worktree === '?' ? 'A' : f.worktree}</span>
+      <FileIcon name={baseName(f.path)} /><span className="label">{baseName(f.path)}</span><GitBadge letter={isStaged ? f.index : f.worktree === '?' ? 'A' : f.worktree} />
     </button>
   );
   const names = (title: string, list: string[], I: typeof Tag) => list.length > 0 && <><div className="heading">{title}</div>{list.map((b) => <button key={b} type="button" className={`row ${b === repo?.current ? 'font-semibold' : ''}`} style={{ paddingLeft: 12 }}><Icon as={I} size={12} /><span className="label">{b}</span>{b === repo?.current && <span className="meta">current</span>}</button>)}</>;
@@ -163,7 +163,7 @@ function SourceNav() {
       {tab === 'changes' ? (
         <>
           <List label="Changes">
-            {!git.files.length && <Empty>No changes</Empty>}
+            {!git.files.length && <Empty title="No Changes">Files you edit and save appear here.</Empty>}
             {staged.length > 0 && <div className="heading"><span className="flex-1">Staged Changes</span><button type="button" onClick={() => act('git:unstage', staged)}>Unstage All</button></div>}
             {staged.map((f) => file(f, true))}
             {changed.length > 0 && <div className="heading"><span className="flex-1">Unstaged Changes</span><button type="button" onClick={() => act('git:stage', changed)}>Stage All</button></div>}
@@ -189,7 +189,7 @@ function SourceNav() {
 
 function BookmarkNav() {
   const list = useStore((s) => s.bookmarks);
-  if (!list.length) return <div className="fill"><Empty>No bookmarks. Press Ctrl+Alt+B to mark the current line.</Empty></div>;
+  if (!list.length) return <div className="fill"><Empty title="No Bookmarks">Press Ctrl+Alt+B to mark the current line.</Empty></div>;
   return <List label="Bookmarks">{list.map((b) => <button key={`${b.file}:${b.line}`} type="button" className="row wrap" style={{ paddingLeft: 8 }} onClick={() => void openFile(b.file, b.line)} onContextMenu={(e) => contextMenu(e, [{ label: 'Delete Bookmark', run: () => toggleBookmark(b.file, b.line, '') }])}><Bookmark size={12} className="mt-0.5 text-warning" fill="currentColor" /><span className="label">{b.text || '(blank line)'}<br /><span className="meta">{baseName(b.file)}, line {b.line}</span></span></button>)}</List>;
 }
 
@@ -203,7 +203,7 @@ function FindNav() {
   const search = async (options = o) => { if (options.query) { await attempt((await import('./editor')).saveAll()); setHits((await attempt(api.invoke('search:find', options))) ?? []); } };
   const groups = useMemo(() => { const m = new Map<string, SearchHit[]>(); for (const h of hits ?? []) m.set(h.file, [...(m.get(h.file) ?? []), h]); return [...m]; }, [hits]);
   const option = (patch: Partial<SearchOptions>) => { const n = { ...o, ...patch }; setO(n); void search(n); };
-  const replaceAll = async () => { if (!hits?.length || !confirm(`Replace ${hits.length} matches in ${groups.length} files?`)) return; await attempt(api.invoke('search:replace', o, replacement, groups.map(([f]) => f))); void search(); };
+  const replaceAll = async () => { if (!hits?.length || !(await confirmed({ title: `Replace ${hits.length} matches in ${groups.length} ${groups.length === 1 ? 'file' : 'files'}?`, message: 'The files are saved right away.', action: 'Replace All', danger: true }))) return; await attempt(api.invoke('search:replace', o, replacement, groups.map(([f]) => f))); void search(); };
   return (
     <>
       <form className="grid gap-1.5 border-b border-divider p-2" onSubmit={(e) => { e.preventDefault(); void search(); }}>
@@ -237,7 +237,7 @@ function IssueNav() {
   return (
     <>
       <List label="Issues">
-        {!list.length && <Empty>No issues</Empty>}
+        {!list.length && <Empty title={filter || onlyErrors ? 'No Matches' : 'No Issues'} />}
         {[...groups].map(([file, items]) => (
           <div key={file}>
             <div className="row font-medium" style={{ paddingLeft: 8 }}><FileIcon name={baseName(file)} /><span className="label">{baseName(file)}</span><span className="badge">{items.length}</span></div>
@@ -268,7 +268,7 @@ function TestNav() {
     <>
       <List label="Tests">
         {error && <div className="p-3 text-error">{error}</div>}
-        {!tests?.length && !error && <Empty>{loading ? 'Building tests…' : ui ? 'Tests for SwiftUI apps run in cloud builds.' : 'No tests found'}</Empty>}
+        {!tests?.length && !error && <Empty title={loading ? 'Building Tests…' : 'No Tests'}>{!loading && (ui ? 'Tests for SwiftUI apps run in cloud builds.' : 'Add a function marked @Test, then reload.')}</Empty>}
         {[...suites].map(([key, list]) => {
           const [target, suite] = key.split('|');
           const prefix = suite === target ? `${target}.` : `${target}.${suite}/`;
@@ -294,7 +294,7 @@ function DebugNav() {
   const paused = useStore((s) => s.paused);
   const stats = useStore((s) => s.stats);
   const root = useStore((s) => s.project!.root.toLowerCase());
-  if (!running) return <div className="fill"><Empty>No debug session</Empty></div>;
+  if (!running) return <div className="fill"><Empty title="Nothing Running">Press Ctrl+R to run your project.</Empty></div>;
   const last = stats.at(-1);
   const memory = stats.map((s) => s.memory / 1048576);
   return (
@@ -308,7 +308,7 @@ function DebugNav() {
 
 function BreakpointNav() {
   const list = useStore((s) => s.breakpoints);
-  if (!list.length) return <div className="fill"><Empty>No breakpoints. Click a line number to add one.</Empty></div>;
+  if (!list.length) return <div className="fill"><Empty title="No Breakpoints">Click a line number in the editor to add one.</Empty></div>;
   const files = [...new Set(list.map((b) => b.file))];
   return (
     <List label="Breakpoints">
@@ -331,6 +331,6 @@ function BreakpointNav() {
 function ReportNav() {
   const reports = useStore((s) => s.reports);
   const selected = useStore((s) => s.groups[s.activeGroup].active);
-  if (!reports.length) return <div className="fill"><Empty>No reports yet</Empty></div>;
+  if (!reports.length) return <div className="fill"><Empty title="No Reports">Each build, run and test is logged here.</Empty></div>;
   return <List label="Reports">{reports.map((r) => <button key={r.id} type="button" className={`row ${selected === `report:${r.id}` ? 'selected' : ''}`} style={{ paddingLeft: 8 }} onClick={() => openTab(`report:${r.id}`)}>{r.status === 'running' ? <RefreshCw size={12} className="animate-spin" /> : r.status === 'succeeded' ? <CircleCheck size={13} className="text-success" /> : r.status === 'cancelled' ? <Undo2 size={12} /> : <CircleX size={13} className="text-error" />}<span className="label">{r.title}</span><span className="meta">{new Date(r.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></button>)}</List>;
 }

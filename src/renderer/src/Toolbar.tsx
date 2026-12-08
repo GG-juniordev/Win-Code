@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PreviewServerInfo } from '@shared/types';
-import { ChevronDown, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, TabletSmartphone, X } from 'lucide-react';
+import { ChevronDown, CircleCheck, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, TabletSmartphone, X } from 'lucide-react';
 import { issueCounts, qr, refreshGit, simulator } from './actions';
 import { commands, mainMenu } from './commands';
 import { Library } from './Library';
@@ -132,6 +132,7 @@ function Activity() {
   const show = () => set({ navigator: 'issues', navigatorOpen: true });
   return (
     <div className="capsule activity" role="status" aria-label="Activity">
+      {!toast && !busy && /Succeeded$/.test(activity) && <CircleCheck size={13} className="text-success" aria-hidden />}{(toast ? toast.error : !busy && /Failed$/.test(activity)) && <ErrorIcon size={12} />}
       <span className={toast?.error ? 'text-error' : ''} title={toast?.text ?? activity}>{toast?.text ?? activity}</span>
       {errors > 0 && <button type="button" className="count error" aria-label={`${errors} errors`} onClick={show}><ErrorIcon size={11} />{errors}</button>}
       {warnings > 0 && <button type="button" className="count warning" aria-label={`${warnings} warnings`} onClick={show}><WarningIcon size={11} />{warnings}</button>}

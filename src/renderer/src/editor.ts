@@ -9,7 +9,7 @@ import { createOnigScanner, createOnigString, loadWASM } from 'vscode-oniguruma'
 import onigUrl from 'vscode-oniguruma/release/onig.wasm?url';
 import { INITIAL, Registry, type IGrammar, type StateStack } from 'vscode-textmate';
 import swiftGrammar from 'tm-grammars/grammars/swift.json';
-import { api, get, set, toast } from './store';
+import { api, ask, attempt, get, set, toast } from './store';
 import { monacoTheme, palette, THEMES } from './themes';
 
 const workers: Record<string, new () => Worker> = { css: CssWorker, html: HtmlWorker, json: JsonWorker, javascript: TsWorker, typescript: TsWorker };
@@ -90,7 +90,7 @@ export function editorOptions(): monaco.editor.IStandaloneEditorConstructionOpti
   const size = palette(s.theme, isDark()).size ?? s.fontSize;
   return {
     fontSize: size, lineHeight: Math.round(size * 1.45), fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--code-font'), fontLigatures: false, minimap: { enabled: s.minimap, renderCharacters: false, maxColumn: 90 },
-    wordWrap: s.wordWrap ? 'on' : 'off', lineNumbers: s.lineNumbers ? 'on' : 'off', automaticLayout: true, scrollBeyondLastLine: true, smoothScrolling: true, glyphMargin: true, lineDecorationsWidth: 10, lineNumbersMinChars: 4,
+    wordWrap: s.wordWrap ? 'on' : 'off', lineNumbers: s.lineNumbers ? 'on' : 'off', automaticLayout: true, scrollBeyondLastLine: true, smoothScrolling: true, glyphMargin: true, lineDecorationsWidth: 8, lineNumbersMinChars: 3,
     renderLineHighlight: 'all', roundedSelection: false, renderWhitespace: 'none', cursorBlinking: 'blink', 'semanticHighlighting.enabled': true, occurrencesHighlight: 'singleFile', stickyScroll: { enabled: false }, guides: { indentation: false, bracketPairs: false },
     bracketPairColorization: { enabled: false }, overviewRulerBorder: false, hideCursorInOverviewRuler: true, scrollbar: { verticalScrollbarSize: 6, horizontalScrollbarSize: 6, useShadows: false }, padding: { top: 4 }, fixedOverflowWidgets: true, folding: true, showFoldingControls: 'mouseover',
     suggest: { showStatusBar: false, preview: false }, unicodeHighlight: { ambiguousCharacters: false }, contextmenu: true, dropIntoEditor: { enabled: false }, tabSize: s.tabWidth,
@@ -181,6 +181,17 @@ export async function reloadDoc(path: string) {
 /** The focused editor, used by menu commands. */
 export const active: { editor: monaco.editor.IStandaloneCodeEditor | null } = { editor: null };
 export const trigger = (action: string) => { active.editor?.focus(); active.editor?.trigger('menu', action, null); };
+
+/** Offers to save files before they close. Returns false if the user wants to keep working. */
+export async function settle(paths: string[]): Promise<boolean> {
+  const unsaved = paths.filter((p) => get().dirty[p]);
+  if (!unsaved.length) return true;
+  const answer = await ask({ title: unsaved.length === 1 ? `Save changes to ${unsaved[0].split('\\').at(-1)}?` : `Save changes to ${unsaved.length} files?`, message: 'Your changes will be lost if you don’t save them.', action: 'Save', other: 'Don’t Save' });
+  if (answer !== 'action') return answer === 'other';
+  for (const p of unsaved) if (!(await attempt(saveDoc(p).then(() => true)))) return false;
+  return true;
+}
+export const unsavedFiles = () => Object.keys(get().dirty).filter((p) => get().dirty[p]);
 
 // MARK: Library snippets
 

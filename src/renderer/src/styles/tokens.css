@@ -7,6 +7,7 @@
   --capsule: #3a3a40;
   --capsule-border: rgba(255, 255, 255, 0.08);
   --divider: #141417;
+  --welcome: #17171b;
   --divider-inner: rgba(255, 255, 255, 0.07);
   --accent: #0a84ff;
   --row-selected: #0058d0;
@@ -18,8 +19,8 @@
   --warning-tint: rgba(255, 214, 10, 0.18);
   --success: #30d158;
   --text: rgba(255, 255, 255, 0.86);
-  --text-secondary: rgba(255, 255, 255, 0.55);
-  --text-tertiary: rgba(255, 255, 255, 0.32);
+  --text-secondary: rgba(255, 255, 255, 0.62);
+  --text-tertiary: rgba(255, 255, 255, 0.46);
   --control: rgba(255, 255, 255, 0.09);
   --control-hover: rgba(255, 255, 255, 0.06);
   --control-active: rgba(255, 255, 255, 0.14);
@@ -33,6 +34,8 @@
 
   --ui-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'Inter', 'Segoe UI Variable', sans-serif;
   --code-font: 'SF Mono', 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Code', monospace;
+  /* Windows draws light text on dark thicker than dark on light, so each mode gets its own weight. */
+  --ui-weight: 360;
   --toolbar-height: 38px;
   --jumpbar-height: 26px;
   --row-height: 22px;
@@ -50,6 +53,7 @@
   --capsule: #ffffff;
   --capsule-border: rgba(0, 0, 0, 0.1);
   --divider: #d1d1d6;
+  --welcome: #e4e4e8;
   --divider-inner: rgba(0, 0, 0, 0.08);
   --accent: #007aff;
   --row-selected: #0064e1;
@@ -60,8 +64,8 @@
   --warning-tint: rgba(255, 204, 0, 0.24);
   --success: #248a3d;
   --text: rgba(0, 0, 0, 0.85);
-  --text-secondary: rgba(0, 0, 0, 0.55);
-  --text-tertiary: rgba(0, 0, 0, 0.34);
+  --text-secondary: rgba(0, 0, 0, 0.6);
+  --text-tertiary: rgba(0, 0, 0, 0.5);
   --control: rgba(0, 0, 0, 0.07);
   --control-hover: rgba(0, 0, 0, 0.05);
   --control-active: rgba(0, 0, 0, 0.12);
@@ -72,5 +76,6 @@
   --canvas-dot: rgba(0, 0, 0, 0.08);
   --scroll: rgba(0, 0, 0, 0.3);
   --line-highlight: #ecf5ff;
+  --ui-weight: 420;
   color-scheme: light;
 }

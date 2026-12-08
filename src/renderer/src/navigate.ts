@@ -1,5 +1,5 @@
 // Opening, closing and moving between editor tabs.
-import { closeDoc, docFor, ensureDoc, monaco } from './editor';
+import { closeDoc, docFor, ensureDoc, monaco, settle } from './editor';
 import { attempt, get, isFile, set } from './store';
 
 /** A position to reveal once the file's editor is mounted. */
@@ -39,8 +39,8 @@ export function go(direction: 'back' | 'forward') {
   requestAnimationFrame(() => reveal.apply?.());
 }
 
-export function closeTab(tab: string, group = get().activeGroup) {
-  if (get().dirty[tab] && get().groups.filter((g) => g.tabs.includes(tab)).length === 1 && !confirm(`Discard unsaved changes to ${tab.split('\\').at(-1)}?`)) return;
+export async function closeTab(tab: string, group = get().activeGroup) {
+  if (get().dirty[tab] && get().groups.filter((g) => g.tabs.includes(tab)).length === 1 && !(await settle([tab]))) return;
   set((s) => {
     const groups = s.groups.map((g, i) => {
       if (i !== group) return g;

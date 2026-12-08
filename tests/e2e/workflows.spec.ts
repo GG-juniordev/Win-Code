@@ -37,11 +37,12 @@ test.beforeAll(async () => {
   page = await app.firstWindow();
   page.on('pageerror', (e) => problems.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
-  page.on('dialog', (d) => void d.accept());
+  page.on('dialog', (d) => void d.dismiss().catch(() => {}));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1440, height: 900 }));
   await expect(page.getByRole('heading', { name: 'WinCode' })).toBeVisible();
 });
-test.afterAll(async () => { await app?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
+// Unsaved files would hold the window open with a question.
+test.afterAll(async () => { await page?.keyboard.press('Control+Alt+S').catch(() => {}); await page?.waitForTimeout(300).catch(() => {}); await app?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
 
 test('asks for trust before running project code', async () => {
   await open(lib);

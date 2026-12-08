@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, CornerDownRight, Pause, Play, Tag, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, CornerDownRight, Pause, Play, Tag, Trash2 } from 'lucide-react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -7,7 +7,7 @@ import { consoleInput, toggleAllBreakpoints } from './actions';
 import { commands } from './commands';
 import { isDark } from './editor';
 import { api, attempt, set, useStore } from './store';
-import { Empty, FilterField, Segmented, Tool, Twisty } from './ui';
+import { Empty, FilterField, MenuButton, Segmented, Tool, Twisty } from './ui';
 
 export function DebugArea() {
   const tab = useStore((s) => s.debugTab);
@@ -59,7 +59,7 @@ function Variables() {
   }, [frame]);
   return (
     <div className="flex w-[42%] min-w-40 flex-col border-r border-divider">
-      <div className="scroll list min-h-0 flex-1 py-1" aria-label="Variables">{paused ? list.filter((v) => v.name.toLowerCase().includes(filter.toLowerCase())).map((v) => <VariableRow key={v.name} v={v} depth={0} />) : <Empty>Variables appear when the program is paused</Empty>}</div>
+      <div className="scroll list min-h-0 flex-1 py-1" aria-label="Variables">{paused ? list.filter((v) => v.name.toLowerCase().includes(filter.toLowerCase())).map((v) => <VariableRow key={v.name} v={v} depth={0} />) : <Empty title="Running">Variables appear when the program pauses.</Empty>}</div>
       <div className="filterbar"><FilterField value={filter} onChange={setFilter} /></div>
     </div>
   );
@@ -78,7 +78,10 @@ function VariableRow({ v, depth }: { v: Variable; depth: number }) {
 
 // MARK: Console and terminal
 
+const SCOPES = { all: 'All Output', app: 'App Output', server: 'Preview Server' };
+
 function Console() {
+  const [scope, setScope] = useState<keyof typeof SCOPES>('all');
   const lines = useStore((s) => s.console);
   const running = useStore((s) => s.running);
   const paused = useStore((s) => s.paused);
@@ -90,10 +93,12 @@ function Console() {
   const stick = useRef(true);
   useEffect(() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [lines]);
   const interactive = running && !running.preview;
+  const shown = lines.filter((l) => (scope === 'all' || (l.origin === 'Preview Server') === (scope === 'server')) && l.text.toLowerCase().includes(filter.toLowerCase()));
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <div ref={ref} className="console scroll" role="log" aria-label="Console" onScroll={(e) => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 20; }}>
-        {lines.filter((l) => l.text.toLowerCase().includes(filter.toLowerCase())).map((l, i) => <span key={i} className={l.kind}>{l.origin && <b className="origin">[{l.origin}] </b>}{l.text}</span>)}
+        {!shown.length && !interactive && <Empty>{lines.length ? 'No matching output' : 'Output from print() and connected phones appears here.'}</Empty>}
+        {shown.map((l, i) => <span key={i} className={l.kind}>{l.origin && <b className={`origin ${l.origin === 'Preview Server' ? 'server' : ''}`}>{l.origin}</b>}{l.text}</span>)}
       </div>
       {interactive && (
         <form className="console-input" onSubmit={(e) => { e.preventDefault(); if (input) history.current.push(input); at.current = history.current.length; void attempt(consoleInput(input)); setInput(''); }}>
@@ -104,7 +109,7 @@ function Console() {
           }} />
         </form>
       )}
-      <div className="filterbar"><FilterField value={filter} onChange={setFilter} /></div>
+      <div className="filterbar"><MenuButton className="tool label-tool" title="Console output" items={() => (Object.keys(SCOPES) as (keyof typeof SCOPES)[]).map((k) => ({ label: SCOPES[k], checked: k === scope, run: () => setScope(k) }))}><span>{SCOPES[scope]}</span><ChevronDown size={10} /></MenuButton><FilterField value={filter} onChange={setFilter} /></div>
     </div>
   );
 }

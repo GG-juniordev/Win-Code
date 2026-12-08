@@ -82,6 +82,7 @@ export interface State {
   git: GitStatus | null;
   lspReady: boolean;
   toast: { text: string; error: boolean } | null;
+  question: (Question & { answer: (a: Answer) => void }) | null;
 }
 
 const stored = <T,>(key: string, fallback: T): T => { try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return fallback; } };
@@ -89,17 +90,33 @@ const stored = <T,>(key: string, fallback: T): T => { try { return { ...fallback
 export const useStore = create<State>(() => ({
   project: null, tree: null, settings: DEFAULT_SETTINGS, window: { maximized: false, focused: true },
   navigator: 'project', navigatorOpen: true, inspector: 'file', inspectorOpen: true, debugOpen: true, debugTab: 'console', canvasOpen: true,
-  sizes: stored('sizes', { left: 260, right: 260, bottom: 200, canvas: 420 }), dialog: null,
+  sizes: stored('sizes', { left: 250, right: 260, bottom: 190, canvas: 420 }), dialog: null,
   groups: [{ tabs: [], active: null }], activeGroup: 0, dirty: {}, cursor: null, selection: null, blame: false,
   buildIssues: [], lspIssues: {}, previewIssues: [], reports: [], activity: 'Ready', busy: false,
   tests: null, testError: '', breakpoints: [], breakpointsOn: true, bookmarks: [],
   running: null, paused: null, stats: [], console: [],
   destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false }, previews: [], previewError: '', unsupported: [], latency: null,
-  git: null, lspReady: false, toast: null,
+  git: null, lspReady: false, toast: null, question: null,
 }));
 
 export const get = useStore.getState;
 export const set = useStore.setState;
+
+/** A question shown as a macOS-style alert. */
+export interface Question { title: string; message?: string; action: string; /** Second choice, such as Don’t Save. */ other?: string; danger?: boolean }
+type Answer = 'action' | 'other' | 'cancel';
+let last: Promise<unknown> = Promise.resolve();
+/** Questions queue up, so closing several files asks about one at a time. */
+export function ask(q: Question): Promise<Answer> {
+  const next = last.then(() => new Promise<Answer>((resolve) => {
+    // Typing continues where it was once the question is gone.
+    const before = document.activeElement as HTMLElement | null;
+    set({ question: { ...q, answer: (a) => { set({ question: null }); setTimeout(() => { if (before?.isConnected && document.activeElement === document.body) before.focus(); }); resolve(a); } } });
+  }));
+  last = next;
+  return next;
+}
+export const confirmed = async (q: Question) => (await ask(q)) === 'action';
 
 let toastTimer = 0;
 export function toast(text: string, error = false) {

@@ -8,10 +8,10 @@ import { symbols, type SymbolNode } from './lsp';
 import { closeTab, go, openFile, openTab, reveal, splitEditor } from './navigate';
 import { Pane } from './Panes';
 import { PlistEditor } from './PlistEditor';
-import { allIssues, api, baseName, set, useStore } from './store';
-import { ago, contextMenu, Empty, FileIcon, IssueIcon, MenuButton, Popover, Segmented, Tool, type MenuItem } from './ui';
+import { allIssues, api, baseName, get, set, useStore } from './store';
+import { ago, contextMenu, Empty, FileIcon, IssueIcon, ProjectIcon, MenuButton, Popover, Segmented, Tool, type MenuItem } from './ui';
 
-export const tabTitle = (tab: string) => (tab === 'settings:' ? 'Project' : tab.startsWith('diff:') ? `${baseName(tab)} (Changes)` : tab.startsWith('commit:') ? tab.slice(7, 14) : tab.startsWith('report:') ? 'Report' : baseName(tab));
+export const tabTitle = (tab: string) => (tab === 'settings:' ? get().project?.name ?? 'Project' : tab.startsWith('diff:') ? `${baseName(tab)} (Changes)` : tab.startsWith('commit:') ? tab.slice(7, 14) : tab.startsWith('report:') ? 'Report' : baseName(tab));
 const isPane = (tab: string) => /^(settings|diff|commit|report):/.test(tab) || /\.(xcassets|png|jpe?g|gif|webp|svg)$/i.test(tab);
 
 export function EditorGroup({ index }: { index: number }) {
@@ -26,10 +26,10 @@ export function EditorGroup({ index }: { index: number }) {
     <section className={`group ${isActive ? 'active' : ''}`} aria-label={`Editor ${index + 1}`} onMouseDownCapture={() => set({ activeGroup: index })} onFocusCapture={() => set({ activeGroup: index })}>
       <div className="tabs" role="tablist" aria-label="Open files">
         {group.tabs.map((t) => (
-          <div key={t} role="tab" tabIndex={0} aria-label={tabTitle(t)} aria-selected={t === tab} className={`tab ${dirty[t] ? 'dirty' : ''}`} title={t} onClick={() => openTab(t, index)} onKeyDown={(e) => e.key === 'Enter' && openTab(t, index)} onAuxClick={(e) => e.button === 1 && closeTab(t, index)}
-            onContextMenu={(e) => contextMenu(e, [{ label: 'Close Tab', run: () => closeTab(t, index) }, { label: 'Close Other Tabs', run: () => group.tabs.filter((x) => x !== t).forEach((x) => closeTab(x, index)) }])}>
-            <button type="button" className="close" aria-label={`Close ${tabTitle(t)}`} onClick={(e) => { e.stopPropagation(); closeTab(t, index); }}>{dirty[t] ? <span>●</span> : <X size={10} />}</button>
-            <FileIcon name={t.startsWith('diff:') ? baseName(t) : tabTitle(t)} size={13} /><span>{tabTitle(t)}</span>
+          <div key={t} role="tab" tabIndex={0} aria-label={tabTitle(t)} aria-selected={t === tab} className={`tab ${dirty[t] ? 'dirty' : ''}`} title={t} onClick={() => openTab(t, index)} onKeyDown={(e) => e.key === 'Enter' && openTab(t, index)} onAuxClick={(e) => e.button === 1 && void closeTab(t, index)}
+            onContextMenu={(e) => contextMenu(e, [{ label: 'Close Tab', run: () => void closeTab(t, index) }, { label: 'Close Other Tabs', disabled: group.tabs.length < 2, run: () => void (async () => { for (const x of group.tabs) if (x !== t) await closeTab(x, index); })() }])}>
+            <i className="slot">{t === 'settings:' ? <ProjectIcon size={13} /> : <FileIcon name={t.startsWith('diff:') ? baseName(t) : tabTitle(t)} size={13} />}<button type="button" className="close" aria-label={`Close ${tabTitle(t)}`} title="Close Tab" onClick={(e) => { e.stopPropagation(); void closeTab(t, index); }}><X size={10} strokeWidth={2.2} /></button></i>
+            <span>{tabTitle(t)}</span>{dirty[t] && <i className="unsaved" title="Unsaved changes" />}
           </div>
         ))}
       </div>
@@ -41,7 +41,7 @@ export function EditorGroup({ index }: { index: number }) {
         {index === count - 1 && ui && <Tool icon={canvas ? PanelRightClose : PanelRightOpen} size={13} label="Show or hide the canvas" onClick={() => set({ canvasOpen: !canvas })} />}
         <Tool icon={Columns2} size={13} label="Add editor on right" disabled={!tab || count > 2} onClick={splitEditor} />
       </div>
-      {!tab ? <Empty><b className="text-lg font-medium">No Editor</b>Press Ctrl+Shift+O to open a file</Empty> : isPane(tab) ? <Pane tab={tab} /> : isPlist(tab) ? <PlistPane key={tab} path={tab} /> : <CodeEditor key={index} path={tab} />}
+      {!tab ? <Empty title="No Editor">Choose a file in the navigator, or press Ctrl+Shift+O to open one by name.</Empty> : isPane(tab) ? <Pane tab={tab} /> : isPlist(tab) ? <PlistPane key={tab} path={tab} /> : <CodeEditor key={index} path={tab} />}
     </section>
   );
 }
@@ -74,7 +74,7 @@ function Crumbs({ tab }: { tab: string }) {
   const flat = (list: SymbolNode[], depth = 0): MenuItem[] => list.flatMap((s) => [{ label: `${'    '.repeat(depth)}${s.name}`, icon: <SymbolBadge kind={s.kind} />, run: () => void openFile(tab, s.line) }, ...flat(s.children, depth + 1)]);
   return (
     <nav className="flex min-w-0 items-center gap-1" aria-label="Jump bar">
-      <MenuButton className="crumb" items={() => (tree ? menu(tree) : [])}><FileIcon name="" dir size={12} />{project.name}</MenuButton>
+      <MenuButton className="crumb" items={() => (tree ? menu(tree) : [])}><ProjectIcon size={12} />{project.name}</MenuButton>
       {parts.map((p, i) => {
         const parent = node;
         node = node?.children?.find((c) => c.name === p) ?? null;
@@ -89,7 +89,9 @@ const SymbolBadge = ({ kind }: { kind: number }) => { const [t, c] = BADGES[kind
 
 // MARK: Code editor
 
-interface Pill { issue: Issue; top: number; right: number; width: number; more: number }
+interface Pill { issue: Issue; top: number; right: number; width: number; compact: boolean; more: number }
+/** Below this width the code needs the minimap's space more. */
+const MINIMAP_FROM = 640;
 
 function CodeEditor({ path }: { path: string }) {
   const host = useRef<HTMLDivElement>(null);
@@ -100,6 +102,15 @@ function CodeEditor({ path }: { path: string }) {
   const shown = useRef('');
   const [ready, setReady] = useState('');
   const [layout, setLayout] = useState(0);
+  const roomy = useRef(true);
+  const minimap = useRef<boolean | null>(null);
+  const fitMinimap = () => {
+    const options = editorOptions().minimap!;
+    const enabled = Boolean(options.enabled && roomy.current);
+    if (minimap.current === enabled) return;
+    minimap.current = enabled;
+    ref.current?.updateOptions({ minimap: { ...options, enabled } });
+  };
   const [detail, setDetail] = useState<{ rect: DOMRect; issues: Issue[] } | null>(null);
   const settings = useStore((s) => s.settings);
   const breakpoints = useStore((s) => s.breakpoints);
@@ -119,11 +130,14 @@ function CodeEditor({ path }: { path: string }) {
     active.editor = editor;
     marks.current = editor.createDecorationsCollection();
     changes.current = editor.createDecorationsCollection();
+    roomy.current = editor.getLayoutInfo().width >= MINIMAP_FROM;
+    minimap.current = null;
+    fitMinimap();
     let frame = 0;
     const moved = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => setLayout((x) => x + 1)); };
     editor.onDidFocusEditorText(() => { active.editor = editor; });
     editor.onDidScrollChange(moved);
-    editor.onDidLayoutChange(moved);
+    editor.onDidLayoutChange((info) => { roomy.current = info.width >= MINIMAP_FROM; fitMinimap(); moved(); });
     editor.onDidChangeModelContent(moved);
     editor.onDidChangeCursorPosition((e) => { if (shown.current) set({ cursor: { file: shown.current, line: e.position.lineNumber, column: e.position.column } }); });
     editor.onMouseDown((e) => {
@@ -160,7 +174,7 @@ function CodeEditor({ path }: { path: string }) {
     return () => { live = false; };
   }, [path]);
 
-  useEffect(() => ref.current?.updateOptions(editorOptions()), [settings]);
+  useEffect(() => { ref.current?.updateOptions(editorOptions()); minimap.current = null; fitMinimap(); }, [settings]);
 
   const issues = allIssues({ lspIssues: lsp, buildIssues: build, previewIssues: preview }).filter((i) => i.file?.toLowerCase() === path.toLowerCase() && i.line);
   const current = paused?.frames[paused.frame];
@@ -205,7 +219,11 @@ function CodeEditor({ path }: { path: string }) {
     for (const n of new Set(issues.map((i) => i.line!))) {
       const here = issues.filter((i) => i.line === n);
       const at = editor.getScrolledVisiblePosition({ lineNumber: n, column: 1 });
-      if (at && at.top > -at.height && at.top < info.height) pills.push({ issue: here.find((i) => i.severity === 'error') ?? here[0], top: at.top + (at.height - 17) / 2, right, width: Math.max(90, info.contentWidth * 0.5), more: here.length - 1 });
+      if (at && at.top > -at.height && at.top < info.height) {
+        // Use the space after the code. Without enough, show just the icon until it is hovered.
+        const free = info.contentWidth + editor.getScrollLeft() - editor.getOffsetForColumn(n, editor.getModel()!.getLineMaxColumn(n)) - 34;
+        pills.push({ issue: here.find((i) => i.severity === 'error') ?? here[0], top: at.top + (at.height - 17) / 2, right, width: free < 90 ? Math.min(320, info.contentWidth * 0.8) : free, compact: free < 90, more: here.length - 1 });
+      }
     }
   }
   return (
@@ -229,7 +247,7 @@ function CodeEditor({ path }: { path: string }) {
               e.stopPropagation();
               insertSnippet(ref.current!, code, at.lineNumber);
             }} />
-          {pills.map((p) => <button key={p.issue.line} type="button" className={`pill ${p.issue.severity}`} style={{ top: p.top, right: p.right, maxWidth: Math.min(420, p.width) }} aria-label={`${p.issue.severity}: ${p.issue.message}`} onClick={(e) => setDetail({ rect: e.currentTarget.getBoundingClientRect(), issues: issues.filter((i) => i.line === p.issue.line) })}><IssueIcon severity={p.issue.severity} size={11} /><span>{p.issue.message}</span>{p.more > 0 && <b>+{p.more}</b>}</button>)}
+          {pills.map((p) => <button key={p.issue.line} type="button" className={`pill ${p.issue.severity}${p.compact ? ' compact' : ''}`} style={{ top: p.top, right: p.right, maxWidth: Math.min(420, p.width) }} aria-label={`${p.issue.severity}: ${p.issue.message}`} onClick={(e) => setDetail({ rect: e.currentTarget.getBoundingClientRect(), issues: issues.filter((i) => i.line === p.issue.line) })}><IssueIcon severity={p.issue.severity} size={11} /><span>{p.issue.message}</span>{p.more > 0 && <b>+{p.more}</b>}</button>)}
         </div>
       </div>
       <div className="statusline">{cursor?.file === path && <span>Line: {cursor.line}  Col: {cursor.column}</span>}</div>

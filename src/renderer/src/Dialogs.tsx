@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Cloud, FolderOpen, Package, Plus, Smartphone, SquareTerminal, Download, ExternalLink } from 'lucide-react';
+import { Cloud, FolderOpen, Package, Plus, Search, Smartphone, SquareTerminal, Download, ExternalLink } from 'lucide-react';
 import type { CloudRun, CloudStatus, DriverHealth, FileNode, RecentProject, TemplateId, ToolchainInfo } from '@shared/types';
 import { closeProject, debugEnabled, openProject, previewOnDevice, refreshTree, runArgs, trustProject, updateSettings } from './actions';
 import { IOSPicker } from './Canvas';
 import { commands } from './commands';
 import { workspaceSymbols } from './lsp';
 import { openFile } from './navigate';
-import { activeTab, api, attempt, baseName, dirName, get, isFile, set, toast, useStore } from './store';
-import { THEME_NAMES } from './themes';
-import { Check, Empty, FileIcon, Icon, Logo, Modal, Row, Section, Segmented } from './ui';
+import { activeTab, api, attempt, baseName, confirmed, dirName, get, isFile, set, toast, useStore } from './store';
+import { isDark } from './editor';
+import { palette, THEME_NAMES } from './themes';
+import { Check, Empty, FileIcon, Icon, Logo, Modal, ProjectIcon, Row, Section, Segmented } from './ui';
 
 const close = () => set({ dialog: null });
 
@@ -32,18 +33,27 @@ export function Welcome() {
   const [recent, setRecent] = useState<RecentProject[]>([]);
   const [tools, setTools] = useState<ToolchainInfo | null>(null);
   useEffect(() => { void api.invoke('project:recent').then(setRecent); void api.invoke('toolchain:info').then(setTools); }, []);
-  const action = (icon: typeof Plus, title: string, run: () => void) => <button type="button" className="flex h-10 w-72 items-center gap-3 rounded-lg bg-control px-4 text-left text-[13px] font-medium hover:brightness-125" onClick={run}><Icon as={icon} size={18} className="text-secondary" />{title}</button>;
+  const action = (icon: typeof Plus, title: string, key: string | undefined, run: () => void) => <button type="button" onClick={run}><Icon as={icon} size={17} /><span>{title}</span><kbd>{key}</kbd></button>;
+  const home = (path: string) => path.replace(/^[A-Z]:\\Users\\[^\\]+/i, '~');
   return (
-    <main className="grid min-h-0 grid-cols-[1fr_300px] bg-editor">
-      <div className="grid place-content-center justify-items-center gap-2.5">
-        <Logo size={96} />
-        <h1 className="mt-3 text-4xl font-bold">WinCode</h1>
-        <p className="mb-6 text-secondary">{tools ? (tools.found ? `Swift ${tools.version}` : 'Swift is not installed') : ' '}</p>
-        {action(Plus, 'Create New Project…', commands.newProject.run)}{action(FolderOpen, 'Open Existing Project…', commands.openProject.run)}{action(Smartphone, 'Devices and Simulators', commands.devices.run)}
-        {tools && !tools.found && <p className="mt-4 max-w-80 text-center text-warning">Install the Swift toolchain with “winget install Swift.Toolchain”, then restart WinCode.</p>}
-        {tools?.found && !tools.stubsAvailable && <p className="mt-4 max-w-80 text-center text-warning">SwiftUI support files are missing. Run “pnpm stubs” in the WinCode folder.</p>}
+    <main className="welcome">
+      <div className="welcome-card">
+        <section>
+          <Logo size={92} />
+          <h1>WinCode</h1>
+          <p>{tools ? (tools.found ? `Swift ${tools.version}` : 'Swift is not installed') : '\u00a0'}</p>
+          <nav>
+            {action(Plus, 'Create New Project…', commands.newProject.key, commands.newProject.run)}
+            {action(FolderOpen, 'Open Existing Project…', commands.openProject.key, commands.openProject.run)}
+            {action(Smartphone, 'Devices and Simulators', commands.devices.key, commands.devices.run)}
+          </nav>
+          {tools && !tools.found && <p className="text-warning">Install the Swift toolchain with “winget install Swift.Toolchain”, then restart WinCode.</p>}
+          {tools?.found && !tools.stubsAvailable && <p className="text-warning">SwiftUI support files are missing. Run “pnpm stubs” in the WinCode folder.</p>}
+        </section>
+        <div className="scroll list" aria-label="Recent projects">
+          {recent.length ? recent.map((r) => <button key={r.path} type="button" className="row" title={r.path} onClick={() => void openProject(r.path)}>{r.path.endsWith('.xcodeproj') ? <ProjectIcon size={26} /> : <FileIcon name="Package.swift" size={26} />}<span className="label"><b>{r.name}</b><br /><span className="meta">{home(r.path.replace(/\\[^\\]+\.xcodeproj$/, ''))}</span></span></button>) : <Empty title="No Recent Projects">Projects you open appear here.</Empty>}
+        </div>
       </div>
-      <div className="scroll list border-l border-divider bg-sidebar p-2">{recent.length ? recent.map((r) => <button key={r.path} type="button" className="row" style={{ height: 44, paddingLeft: 10 }} title={r.path} onClick={() => void openProject(r.path)}><FileIcon name="Package.swift" size={22} /><span className="label ml-1.5"><b className="font-medium">{r.name}</b><br /><span className="meta">{r.path}</span></span></button>) : <Empty>No Recent Projects</Empty>}</div>
     </main>
   );
 }
@@ -66,8 +76,8 @@ function NewProject() {
   };
   return (
     <Modal title="New Project" width={560} footer={<><button type="button" className="button" onClick={close}>Cancel</button><button type="button" className="button primary" disabled={!name || !parent} onClick={() => void create()}>Create</button></>}>
-      <div className="grid grid-cols-3 gap-3 p-4">{options.map(([id, I, title, text]) => <button key={id} type="button" aria-pressed={template === id} className="grid justify-items-center gap-1.5 rounded-lg border p-4 text-center" style={{ borderColor: template === id ? 'var(--accent)' : 'var(--divider-inner)', background: template === id ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : undefined }} onClick={() => setTemplate(id)}><Icon as={I} size={30} className="text-accent" /><b>{title}</b><span className="text-[11px] text-secondary">{text}</span></button>)}</div>
-      <form className="grid gap-2 px-4 pb-4" onSubmit={(e) => { e.preventDefault(); if (name && parent) void create(); }}>
+      <div className="grid grid-cols-3 gap-3 p-4">{options.map(([id, I, title, text]) => <button key={id} type="button" aria-pressed={template === id} className="grid content-start justify-items-center gap-1.5 rounded-lg border p-4 text-center" style={{ borderColor: template === id ? 'var(--accent)' : 'var(--divider-inner)', background: template === id ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : undefined }} onClick={() => setTemplate(id)}><Icon as={I} size={30} className="text-accent" /><b>{title}</b><span className="text-[11px] text-secondary">{text}</span></button>)}</div>
+      <form className="wide-rows grid gap-2 px-4 pb-4" onSubmit={(e) => { e.preventDefault(); if (name && parent) void create(); }}>
         <Row name="Name"><input autoFocus className="field w-full" aria-label="Product name" value={name} placeholder="MyApp" onChange={(e) => setName(e.target.value)} /></Row>
         {template === 'ios-app' && <><Row name="Organization"><input className="field w-full" aria-label="Organization identifier" value={prefix} onChange={(e) => setPrefix(e.target.value)} /></Row><Row name="Bundle ID"><span className="text-secondary">{prefix}.{name || 'MyApp'}</span></Row></>}
         <Row name="Location"><span className="flex gap-2"><input className="field flex-1" aria-label="Location" value={parent} placeholder="Choose a folder" onChange={(e) => setParent(e.target.value)} /><button type="button" className="button" onClick={() => void api.invoke('project:pickFolder').then((p) => p && setParent(p))}>Choose…</button></span></Row>
@@ -115,7 +125,7 @@ function NewFile() {
 
 function Trust() {
   const project = useStore((s) => s.project)!;
-  return <Modal title="Trust This Project?" width={430} onClose={close} footer={<><button type="button" className="button" onClick={closeProject}>Close Project</button><button type="button" className="button" onClick={close}>Browse Only</button><button type="button" className="button primary" onClick={() => void trustProject()}>Trust and Open</button></>}><div className="grid gap-2 p-5 leading-relaxed"><p>Opening <b>{project.name}</b> can run code from it, such as its package manifest and build plugins.</p><p className="text-secondary">Trust it only if you know where it came from. Until then you can read the files, but building, previews and code completion stay off.</p></div></Modal>;
+  return <Modal title="Trust This Project?" width={430} onClose={close} footer={<><button type="button" className="button" onClick={() => void closeProject()}>Close Project</button><button type="button" className="button" onClick={close}>Browse Only</button><button type="button" className="button primary" onClick={() => void trustProject()}>Trust and Open</button></>}><div className="grid gap-2 p-5 leading-relaxed"><p>Opening <b>{project.name}</b> can run code from it, such as its package manifest and build plugins.</p><p className="text-secondary">Trust it only if you know where it came from. Until then you can read the files, but building, previews and code completion stay off.</p></div></Modal>;
 }
 
 // MARK: Open Quickly
@@ -134,7 +144,8 @@ function QuickOpen() {
   return (
     <div className="modal-scrim" style={{ alignItems: 'start', paddingTop: '12vh', background: 'none' }} onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="popover" role="dialog" aria-label="Open Quickly" style={{ position: 'static', width: 620, padding: 0 }}>
-        <input autoFocus className="h-12 w-full border-0 bg-transparent px-4 text-xl" placeholder="Open Quickly" aria-label="Open Quickly" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} onKeyDown={(e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter') open(at); const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (d) { e.preventDefault(); setAt(Math.max(0, Math.min(rows.length - 1, at + d))); } }} />
+        <label className="quick-open"><Search size={18} strokeWidth={1.6} /><input autoFocus placeholder="Open Quickly" aria-label="Open Quickly" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} onKeyDown={(e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter') open(at); const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (d) { e.preventDefault(); setAt(Math.max(0, Math.min(rows.length - 1, at + d))); } }} /></label>
+        {query.trim() && !rows.length && <p className="border-t border-divider p-4 text-center text-secondary">No files or symbols match “{query.trim()}”</p>}
         {rows.length > 0 && <div ref={list} className="scroll border-t border-divider p-1.5" style={{ maxHeight: 360 }}>{rows.map((r, i) => <button key={r.key} type="button" className={`menu-item ${i === at ? 'active' : ''}`} style={{ height: 36 }} onMouseMove={() => setAt(i)} onClick={() => open(i)}><FileIcon name={r.line ? 'a.swift' : r.name} size={18} /><span><b className="font-medium">{r.name}</b><br /><small className="opacity-60">{r.note}</small></span></button>)}</div>}
       </div>
     </div>
@@ -143,6 +154,13 @@ function QuickOpen() {
 
 // MARK: Settings, scheme and shortcuts
 
+/** A few lines of Swift in the theme's own colours. */
+function ThemeSample({ id }: { id: string }) {
+  const p = palette(id, isDark());
+  const t = (c: string, text: string) => <span style={{ color: `#${c}` }}>{text}</span>;
+  return <pre style={{ background: `#${p.bg}`, color: `#${p.fg}`, fontSize: p.size ? 10.5 : 8 }}>{t(p.comment, '// Hi')}{'\n'}{t(p.keyword, 'let')} a = {t(p.number, '42')}{'\n'}{t(p.call, 'print')}({t(p.string, '"ok"')})</pre>;
+}
+
 function SettingsDialog() {
   const s = useStore((x) => x.settings);
   const [tools, setTools] = useState<ToolchainInfo | null>(null);
@@ -150,9 +168,9 @@ function SettingsDialog() {
   useEffect(() => { void api.invoke('toolchain:info').then(setTools); }, []);
   const toggle = (k: 'minimap' | 'wordWrap' | 'formatOnSave' | 'lineNumbers', label: string) => <Check checked={s[k]} onChange={(v) => void updateSettings({ [k]: v })}>{label}</Check>;
   return (
-    <Modal title="Settings" width={500} height={380}>
+    <Modal title="Settings" width={540} height={400}>
       <div className="grid place-items-center p-3"><Segmented value={tab} onChange={setTab} options={[['themes', 'Themes'], ['editing', 'Text Editing'], ['tools', 'Locations']]} /></div>
-      {tab === 'themes' && <><Section title="Appearance"><Segmented value={s.appearance} onChange={(appearance) => void updateSettings({ appearance })} options={[['dark', 'Dark'], ['light', 'Light'], ['system', 'Match System']]} /></Section><Section title="Editor Theme"><div className="grid grid-cols-2 gap-1.5">{THEME_NAMES.map(([id, name]) => <button key={id} type="button" className="button" aria-pressed={s.theme === id} style={s.theme === id ? { background: 'var(--accent)', color: '#fff' } : undefined} onClick={() => void updateSettings({ theme: id })}>{name === 'Default' ? 'Default (Light / Dark)' : name}</button>)}</div></Section><Section title="Font Size"><select className="field w-24" aria-label="Font size" value={s.fontSize} onChange={(e) => void updateSettings({ fontSize: Number(e.target.value) })}>{[10, 11, 12, 13, 14, 16, 18, 20, 24].map((n) => <option key={n} value={n}>{n} pt</option>)}</select></Section></>}
+      {tab === 'themes' && <><Section title="Appearance"><Segmented value={s.appearance} onChange={(appearance) => void updateSettings({ appearance })} options={[['dark', 'Dark'], ['light', 'Light'], ['system', 'Match System']]} /></Section><Section title="Editor Theme"><div className="grid grid-cols-4 gap-3">{THEME_NAMES.map(([id, name]) => <button key={id} type="button" className="theme" aria-pressed={s.theme === id} onClick={() => void updateSettings({ theme: id })}><ThemeSample id={id} /><span>{name}</span></button>)}</div></Section><Section title="Font Size"><select className="field w-24" aria-label="Font size" value={s.fontSize} onChange={(e) => void updateSettings({ fontSize: Number(e.target.value) })}>{[10, 11, 12, 13, 14, 16, 18, 20, 24].map((n) => <option key={n} value={n}>{n} pt</option>)}</select></Section></>}
       {tab === 'editing' && <><Section title="Display">{toggle('lineNumbers', 'Line numbers')}{toggle('minimap', 'Minimap')}{toggle('wordWrap', 'Wrap lines to editor width')}</Section><Section title="Editing">{toggle('formatOnSave', 'Format with swift-format when saving')}<Row name="Indent Width"><select className="field w-24" aria-label="Indent width" value={s.tabWidth} onChange={(e) => void updateSettings({ tabWidth: Number(e.target.value) })}>{[2, 4, 8].map((n) => <option key={n} value={n}>{n} spaces</option>)}</select></Row></Section></>}
       {tab === 'tools' && tools && <Section title="Swift Toolchain"><Row name="Version">{tools.version || 'Not found'}</Row><Row name="Compiler">{tools.swift || '—'}</Row><Row name="Language">{tools.lspAvailable ? 'sourcekit-lsp' : 'Missing'}</Row><Row name="Debugger">{tools.debuggerAvailable ? 'lldb-dap' : 'Missing'}</Row><Row name="SwiftUI">{tools.stubsAvailable ? 'Type-checking support installed' : 'Support files missing'}</Row></Section>}
     </Modal>
@@ -215,7 +233,7 @@ function CloudBuilds() {
   const [signed, setSigned] = useState(false);
   const load = async () => { const s = await attempt(api.invoke('cloud:status')); if (s) { setStatus(s); if (s.ready) setRuns((await api.invoke('cloud:runs').catch(() => [])) ?? []); } };
   useEffect(() => { void load(); const t = setInterval(() => void load(), 15_000); return () => clearInterval(t); }, []);
-  const start = async () => { if (!confirm(`Start a ${signed ? 'signed' : 'simulator'} build of the last pushed commit in ${status!.repo}? This uses GitHub Actions minutes.`)) return; if (await attempt(api.invoke('cloud:start', signed).then(() => true))) { toast('Cloud build started'); set({ activity: 'Cloud build queued on GitHub Actions' }); setTimeout(() => void load(), 4000); } };
+  const start = async () => { if (!(await confirmed({ title: `Start a ${signed ? 'signed' : 'simulator'} build?`, message: `Builds the last pushed commit in ${status!.repo} and uses GitHub Actions minutes.`, action: 'Start Build' }))) return; if (await attempt(api.invoke('cloud:start', signed).then(() => true))) { toast('Cloud build started'); set({ activity: 'Cloud build queued on GitHub Actions' }); setTimeout(() => void load(), 4000); } };
   const install = async () => { const p = await attempt(api.invoke('cloud:installWorkflow')); if (p) { toast('Workflow added. Commit and push it to enable cloud builds.'); await load(); } };
   const download = async (id: number) => { toast('Downloading build…'); const dir = await attempt(api.invoke('cloud:download', id)); if (dir) void api.invoke('app:reveal', dir); };
   return (

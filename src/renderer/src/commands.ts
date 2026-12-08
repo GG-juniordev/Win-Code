@@ -24,7 +24,7 @@ export const commands: Record<string, Command> = {
   save: { title: 'Save', key: 'Ctrl+S', run: () => { const t = activeTab(get()); if (t) void attempt(saveDoc(t)); }, enabled: editing },
   saveAll: { title: 'Save All', key: 'Ctrl+Alt+S', run: () => void attempt(saveAll()), enabled: open },
   closeTab: { title: 'Close Tab', key: 'Ctrl+W', run: () => { const t = activeTab(get()); if (t) closeTab(t); }, enabled: () => Boolean(activeTab(get())) },
-  closeProject: { title: 'Close Project', run: closeProject, enabled: open },
+  closeProject: { title: 'Close Project', run: () => void closeProject(), enabled: open },
   settings: { title: 'Settings…', key: 'Ctrl+,', run: () => set({ dialog: 'settings' }) },
   quit: { title: 'Quit WinCode', run: () => void api.invoke('window:close') },
 

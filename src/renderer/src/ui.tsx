@@ -4,6 +4,18 @@ import { createPortal } from 'react-dom';
 import { Braces, ChevronDown, ChevronRight, ChevronUp, File, FileText, Folder, Image as ImageIcon, Package, Search, Settings2, X, type LucideIcon } from 'lucide-react';
 import { set, useStore } from './store';
 
+/** Projects get a small blue tile, like Xcode's. */
+export const ProjectIcon = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+    <rect x="0.5" y="0.5" width="15" height="15" rx="3.6" fill="#2F8BFF" />
+    <g transform="rotate(40 8 8)" fill="#fff"><rect x="4.6" y="3.2" width="6.8" height="3.4" rx="0.9" /><rect x="7.1" y="6" width="1.8" height="7" rx="0.8" fillOpacity=".85" /></g>
+  </svg>
+);
+
+const GIT: Record<string, [string, string]> = { A: ['added', 'Added'], M: ['modified', 'Modified'], D: ['deleted', 'Deleted'], R: ['modified', 'Renamed'], U: ['deleted', 'Conflict'] };
+export const GitBadge = ({ letter }: { letter: string }) => <span className={`badge ${GIT[letter]?.[0] ?? ''}`} title={GIT[letter]?.[1]}>{letter}</span>;
+
+
 export const Icon = ({ as: As, size = 14, className }: { as: LucideIcon; size?: number; className?: string }) => <As size={size} strokeWidth={1.5} className={className} aria-hidden />;
 
 /** Swift source files use the language's familiar orange bird. */
@@ -122,6 +134,30 @@ export function ContextMenuHost() {
   return state && <Popover anchor={state.rect} onClose={() => setState(null)}><Menu items={state.items} onClose={() => setState(null)} /></Popover>;
 }
 
+/** Shows the current question above everything else. */
+export function AskHost() {
+  const q = useStore((s) => s.question);
+  const main = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  // Return must never confirm something destructive by accident.
+  useEffect(() => { if (q) (q.danger ? cancel : main).current?.focus(); }, [q]);
+  if (!q) return null;
+  return (
+    <div className="modal-scrim ask">
+      <div className="modal" role="alertdialog" aria-label={q.title} aria-describedby="ask-message" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); q.answer('cancel'); } }}>
+        <Logo size={52} />
+        <b>{q.title}</b>
+        {q.message && <p id="ask-message">{q.message}</p>}
+        <div>
+          <button ref={main} type="button" className={`button ${q.danger ? 'danger' : 'primary'}`} onClick={() => q.answer('action')}>{q.action}</button>
+          {q.other && <button type="button" className="button" onClick={() => q.answer('other')}>{q.other}</button>}
+          <button ref={cancel} type="button" className="button" onClick={() => q.answer('cancel')}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Modal({ title, width, height, children, footer, onClose = () => set({ dialog: null }) }: { title: string; width: number; height?: number; children: ReactNode; footer?: ReactNode; onClose?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!ref.current?.contains(document.activeElement)) ref.current?.focus(); }, []);
@@ -161,7 +197,10 @@ export const NumberField = ({ value, onCommit, label }: { value: string; onCommi
 export const Check = ({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) => <label className="flex items-center gap-1.5"><input type="checkbox" className="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />{children}</label>;
 export const Section = ({ title, children }: { title: string; children: ReactNode }) => <section className="inspector-section"><h3>{title}</h3>{children}</section>;
 export const Row = ({ name, children }: { name: string; children: ReactNode }) => <div className="inspector-row"><span className="name">{name}</span><div className="value">{children}</div></div>;
-export const Empty = ({ children }: { children: ReactNode }) => <div className="empty">{children}</div>;
+/** Says what belongs here and how to get it. */
+export const Empty = ({ title, children }: { title?: string; children?: ReactNode }) => <div className="empty">{title && <b>{title}</b>}{children}</div>;
+/** A path that wraps at folder boundaries instead of mid-word. */
+export const Path = ({ path }: { path: string }) => <>{path.split('\\').map((p, i) => <span key={i}>{i > 0 && <>\<wbr /></>}{p}</span>)}</>;
 export const Twisty = ({ open }: { open: boolean }) => <span className={`twisty ${open ? 'open' : ''}`}><ChevronRight size={11} strokeWidth={2} /></span>;
 
 /** Drag handle for resizing a panel. */

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CirclePlay, Grid2x2, Maximize, MousePointer2, RefreshCw, Smartphone, SunMoon, ZoomIn, ZoomOut, Link2 } from 'lucide-react';
+import { ChevronDown, CirclePlay, Grid2x2, Link2, MousePointer2, RefreshCw, Smartphone, SunMoon } from 'lucide-react';
 import { IOS_VERSIONS, iosLabel, type IOSVersion } from '@shared/previewProtocol';
 import { previewOnDevice, simulator } from './actions';
 import { configure, restartPreview } from './preview';
@@ -97,22 +97,22 @@ export function Canvas() {
       {error && <div className="canvas-notice" role="alert"><IssueIcon severity="error" /><span className="flex-1">Preview paused: {error}</span><button type="button" className="button" onClick={restartPreview}>Resume</button></div>}
       {!error && unsupported.length > 0 && <div className="canvas-notice"><IssueIcon severity="warning" /><button type="button" className="flex-1 text-left" onClick={() => set({ navigator: 'issues', navigatorOpen: true })}>Not shown: {unsupported.slice(0, 3).join(', ')}{unsupported.length > 3 ? ` and ${unsupported.length - 3} more` : ''}</button></div>}
       <div ref={stage} className="canvas-stage" onWheel={(e) => { if (e.ctrlKey) step(e.deltaY < 0 ? 0.05 : -0.05); }}>
-        {!trusted ? <Empty>Trust this project to preview it.</Empty> : server && list.map((v) => <Phone key={`${frame.id}${v.key}`} frame={frame} scale={variants === 'type' ? scale * 0.7 : scale} variant={v} url={server.localUrl} />)}
+        {!trusted ? <Empty title="Preview Off">Trust this project to preview it.</Empty> : server && list.map((v) => <Phone key={`${frame.id}${v.key}`} frame={frame} scale={variants === 'type' ? scale * 0.7 : scale} variant={v} url={server.localUrl} />)}
       </div>
       <div className="canvas-bar">
         <Tool icon={CirclePlay} label="Live" on={!preview.selectable} onClick={() => configure({ selectable: false })} />
         <Tool icon={MousePointer2} label="Selectable" on={preview.selectable} disabled={Boolean(running)} onClick={() => { configure({ selectable: true }); set({ inspector: 'attributes', inspectorOpen: true }); }} />
+        <i className="bar-sep" />
         <MenuButton title="Variants" className={`tool ${variants !== 'none' ? 'on' : ''}`} items={() => [{ label: 'Single Device', checked: variants === 'none', run: () => setVariants('none') }, { label: 'Color Scheme Variants', checked: variants === 'scheme', run: () => setVariants('scheme') }, { label: 'Dynamic Type Variants', checked: variants === 'type', run: () => setVariants('type') }]}><Icon as={Grid2x2} size={15} /></MenuButton>
         <MenuButton title="Device Settings" content={() => <DeviceSettings />}><Icon as={SunMoon} size={15} /></MenuButton>
-        <MenuButton title="iOS Version" className="tool ios-version" items={() => IOS_VERSIONS.map((v) => ({ label: iosLabel(v), checked: v === preview.ios, run: () => configure({ ios: v }) }))}>iOS {preview.ios}</MenuButton>
+        <MenuButton className="tool label-tool device" title="Preview device" items={() => FRAMES.map((f) => ({ label: f.name, checked: f.id === frame.id, run: () => set({ destination: simulator(f.id) }) }))}><span>{frame.name}</span><ChevronDown size={10} /></MenuButton>
+        <MenuButton title="iOS Version" className="tool label-tool" items={() => IOS_VERSIONS.map((v) => ({ label: iosLabel(v), checked: v === preview.ios, run: () => configure({ ios: v }) }))}><span>iOS {preview.ios}</span><ChevronDown size={10} /></MenuButton>
+        <span className="flex-1" />
         <button type="button" className="tool" title="Preview on Device" aria-label="Preview on device" onClick={onDevice} onContextMenu={(e) => contextMenu(e, phones().map((d) => ({ label: d.name, run: () => void previewOnDevice(d.id) })))}><Icon as={Smartphone} size={15} /></button>
         <Tool icon={Link2} label="Sync Device State" on={preview.syncState} onClick={() => { configure({ syncState: !preview.syncState }); toast(preview.syncState ? 'Devices now keep their own state' : 'Canvas and phone now mirror each other'); }} />
         <Tool icon={RefreshCw} size={13} label="Refresh Canvas" onClick={restartPreview} />
-        <span className="flex-1" />
-        <MenuButton className="px-1.5 text-[11px] text-secondary whitespace-nowrap overflow-hidden text-ellipsis" title="Preview device" align="end" items={() => FRAMES.map((f) => ({ label: f.name, checked: f.id === frame.id, run: () => set({ destination: simulator(f.id) }) }))}>{frame.name}</MenuButton>
-        <Tool icon={ZoomOut} size={14} label="Zoom Out" onClick={() => step(-0.1)} />
-        <Tool icon={Maximize} size={12} label="Zoom to Fit" on={zoom === null} onClick={() => setZoom(null)} />
-        <Tool icon={ZoomIn} size={14} label="Zoom In" onClick={() => step(0.1)} />
+        <i className="bar-sep" />
+        <MenuButton title="Zoom" className="tool label-tool" align="end" items={() => [{ label: 'Zoom to Fit', checked: zoom === null, run: () => setZoom(null) }, {}, { label: 'Zoom In', run: () => step(0.1) }, { label: 'Zoom Out', run: () => step(-0.1) }, {}, ...[0.5, 0.75, 1].map((z) => ({ label: `${z * 100}%`, checked: zoom === z, run: () => setZoom(z) }))]}><span className="tabular-nums">{Math.round(scale * 100)}%</span><ChevronDown size={10} /></MenuButton>
       </div>
     </aside>
   );

@@ -29,10 +29,11 @@ test.beforeAll(async () => {
   page = await app.firstWindow();
   page.on('pageerror', (e) => problems.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
-  page.on('dialog', (d) => void d.accept());
+  page.on('dialog', (d) => void d.dismiss().catch(() => {}));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1440, height: 900 }));
 });
-test.afterAll(async () => { await app?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
+// Unsaved files would hold the window open with a question.
+test.afterAll(async () => { await page?.keyboard.press('Control+Alt+S').catch(() => {}); await page?.waitForTimeout(300).catch(() => {}); await app?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
 
 async function create(template: string, name: string) {
   await page.keyboard.press('Control+Shift+N');
@@ -97,6 +98,26 @@ test('shows live compiler errors as pills', async () => {
   await expect(page.locator('.pill.error')).toHaveCount(0);
 });
 
+test('never loses unsaved work', async () => {
+  const tab = page.getByRole('tab', { name: 'ContentView.swift' });
+  const question = page.getByRole('alertdialog', { name: 'Save changes to ContentView.swift?' });
+  await page.getByText('largeTitle').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' // note');
+  await page.keyboard.press('Control+W');
+  await expect(question).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(question).toBeHidden();
+  await expect(tab).toBeVisible();
+  // Closing the window asks as well, and typing then continues where it was.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await expect(question).toBeVisible();
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('.monaco-editor')))).toBe(true);
+  for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
+  await expect(page.locator('.view-lines').first()).not.toContainText('note');
+});
+
 test('edits a selected view from the inspector', async () => {
   await page.getByRole('button', { name: 'Selectable' }).click();
   await tap(phone().getByText('Total 1'));
@@ -117,7 +138,7 @@ test('runs the app and mirrors it to a phone browser', async () => {
   await mobile.goto(url);
   await mobile.getByRole('button', { name: 'Tap me' }).tap();
   await expect(phone().getByText('Total 1')).toBeVisible();
-  await expect(page.getByRole('log')).toContainText('[Browser]');
+  await expect(page.getByRole('log')).toContainText('Browser');
   await browser.close();
   await page.keyboard.press('Control+.');
 });
@@ -210,6 +231,7 @@ test('matches the specified sizes and colours', async () => {
   expect(await size('.jumpbar')).toBe(26);
   expect(await size('button.row')).toBe(22);
   expect(await size('.inspector-row .field')).toBe(20);
+  expect(await size('.inspector-row select.field')).toBe(20);
   const bg = (sel: string) => page.locator(sel).first().evaluate((e) => getComputedStyle(e).backgroundColor);
   expect(await bg('.group')).toBe('rgb(31, 31, 36)');
   expect(['rgb(44, 44, 49)', 'rgb(36, 36, 40)']).toContain(await bg('.toolbar'));

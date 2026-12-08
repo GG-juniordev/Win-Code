@@ -4,16 +4,16 @@ import { Canvas } from './Canvas';
 import { setupKeys } from './commands';
 import { DebugArea } from './DebugArea';
 import { Dialogs, Welcome } from './Dialogs';
-import { applySettings, setupEditor } from './editor';
+import { applySettings, settle, setupEditor, unsavedFiles } from './editor';
 import { EditorGroup } from './EditorArea';
 import { Inspectors } from './Inspectors';
 import { registerSnippets } from './Library';
 import { setupLanguageServer } from './lsp';
 import { Navigators } from './Navigators';
 import { setupPreview } from './preview';
-import { api, set, useStore } from './store';
+import { api, get, set, useStore } from './store';
 import { Toolbar } from './Toolbar';
-import { ContextMenuHost, resize, Sash } from './ui';
+import { AskHost, ContextMenuHost, resize, Sash } from './ui';
 import './styles/app.css';
 
 function Workspace() {
@@ -45,8 +45,26 @@ function Workspace() {
 function App() {
   const open = useStore((s) => s.project !== null);
   const focused = useStore((s) => s.window.focused);
-  return <div className={`app ${focused ? '' : 'unfocused'}`}><Toolbar />{open ? <Workspace /> : <Welcome />}<Dialogs /><ContextMenuHost /></div>;
+  return <div className={`app ${focused ? '' : 'unfocused'}`}><Toolbar />{open ? <Workspace /> : <Welcome />}<Dialogs /><ContextMenuHost /><AskHost /></div>;
 }
+
+// Small windows give the inspector's space to the editor, and return it when there is room again.
+let tucked = false;
+function fitWindow() {
+  const small = innerWidth < 1240;
+  if (small && get().inspectorOpen && !tucked) { tucked = true; set({ inspectorOpen: false }); }
+  if (!small && tucked) { tucked = false; set({ inspectorOpen: true }); }
+}
+addEventListener('resize', fitWindow);
+fitWindow();
+
+// Closing the window, however it happens, first offers to save.
+let leaving = false;
+addEventListener('beforeunload', (e) => {
+  if (leaving || !unsavedFiles().length) return;
+  e.preventDefault();
+  if (!get().question) void settle(unsavedFiles()).then((ok) => { if (ok) { leaving = true; void api.invoke('window:close'); } });
+});
 
 setupEditor();
 setupLanguageServer();
