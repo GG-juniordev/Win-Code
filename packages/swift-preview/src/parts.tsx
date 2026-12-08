@@ -1,6 +1,8 @@
 // Interactive React pieces used by the renderer.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { Surface } from './glass';
+import { Implicit } from './values';
 
 type Div = { style?: CSSProperties; children?: ReactNode };
 
@@ -225,27 +227,50 @@ export function SwipeRow({ style, children, actions }: Div & { actions: { label:
 }
 
 export function Switch({ on, tint, disabled, onChange, label }: { on: boolean; tint: string; disabled: boolean; onChange: (v: boolean) => void; label: string }) {
+  const from = useRef<number | null>(null);
+  const slid = useRef(false);
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} className="sw-switch" style={{ background: on ? tint : 'var(--sw-track)' }} onClick={(e) => { e.stopPropagation(); onChange(!on); }}>
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} className="sw-switch" style={{ background: on ? tint : 'var(--sw-track)' }}
+      onPointerDown={(e) => { e.stopPropagation(); slid.current = false; from.current = e.clientX; e.currentTarget.setPointerCapture(e.pointerId); }}
+      onPointerMove={(e) => {
+        if (from.current === null) return;
+        const d = (e.clientX - from.current) * (getComputedStyle(e.currentTarget).direction === 'rtl' ? -1 : 1);
+        if (Math.abs(d) < 12 || d > 0 === on) return;
+        slid.current = true;
+        from.current = e.clientX;
+        onChange(d > 0);
+      }}
+      onPointerUp={() => { from.current = null; }} onPointerCancel={() => { from.current = null; }}
+      onClick={(e) => { e.stopPropagation(); if (!slid.current) onChange(!on); slid.current = false; }}>
       <span />
     </button>
   );
 }
 
 export const LARGE_SHEET = '92%';
-export function Sheet({ onClose, detent, background, children, full, handle, glass }: { onClose: () => void; detent: string; background: string; children: ReactNode; full: boolean; handle: boolean; glass: boolean }) {
+export function Sheet({ onClose, detents, background, children, full, handle, glass }: { onClose: () => void; detents: string[]; background: string; children: ReactNode; full: boolean; handle: boolean; glass: boolean }) {
   const [dy, setDy] = useState(0);
+  const [level, setLevel] = useState(0);
   const from = useRef<number | null>(null);
+  const detent = detents[Math.min(level, detents.length - 1)];
   // On iOS 26, partial sheets are glass panels that float clear of the screen edges.
   const floating = glass && !full && detent !== LARGE_SHEET;
+  const drop = () => {
+    if (from.current === null) return;
+    from.current = null;
+    setDy(0);
+    if (dy < -50 && level < detents.length - 1) setLevel(level + 1);
+    else if (dy > 100 && level > 0) setLevel(level - 1);
+    else if (dy > 100) onClose();
+  };
   return (
     <div className="sw-overlay" style={{ background: full ? 'none' : 'rgba(0,0,0,.2)' }} onClick={(e) => e.target === e.currentTarget && !full && onClose()}>
-      <div className="sw-sheet" data-floating={floating || undefined} style={{ height: full ? '100%' : detent, background: floating ? undefined : background, borderRadius: full ? 0 : floating ? 36 : glass ? '36px 36px 0 0' : '12px 12px 0 0', transform: `translateY(${dy}px)` }}>
+      <div className="sw-sheet" data-floating={floating || undefined} style={{ height: full ? '100%' : `calc(${detent} + ${Math.max(0, -dy)}px)`, maxHeight: full ? undefined : LARGE_SHEET, background: floating ? undefined : background, borderRadius: full ? 0 : floating ? 36 : glass ? '36px 36px 0 0' : '12px 12px 0 0', transform: `translateY(${Math.max(0, dy)}px)`, transition: from.current === null ? 'height .35s cubic-bezier(.25, .8, .3, 1), transform .3s' : 'none' }}>
         {!full && (
           <div className="sw-grab"
             onPointerDown={(e) => { from.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }}
-            onPointerMove={(e) => from.current !== null && setDy(Math.max(0, e.clientY - from.current))}
-            onPointerUp={() => { if (dy > 100) onClose(); else setDy(0); from.current = null; }}
+            onPointerMove={(e) => from.current !== null && setDy(Math.max(level < detents.length - 1 ? -600 : 0, e.clientY - from.current))}
+            onPointerUp={drop} onPointerCancel={drop}
           >{handle && <i />}</div>
         )}
         {children}
@@ -254,45 +279,74 @@ export function Sheet({ onClose, detent, background, children, full, handle, gla
   );
 }
 
+const PANEL = new Implicit('rect', [{ label: 'cornerRadius', v: 26 }]);
 /**
- * A menu drawn by us, inside the phone. Browser pop-ups such as <select> ignore the canvas's zoom and would open
- * somewhere else in the window. It hangs from the page itself, so no list or card can cut it off.
+ * A menu or pop-up drawn by us, inside the phone's screen. Browser pop-ups such as <select> ignore the canvas's zoom and
+ * would open somewhere else in the window. It hangs from the screen itself, so no list or card can cut it off.
+ * Menus close when an item is chosen; dialogs stay until you tap outside. `lift` is the view a context menu belongs to.
  */
-function Floating({ anchor, label, role, onClose, children }: { anchor: DOMRect; label?: string; role: 'menu' | 'listbox'; onClose: () => void; children: ReactNode }) {
+export function Floating({ anchor, label, role, lift, onClose, children }: { anchor: DOMRect; label?: string; role: 'menu' | 'listbox' | 'dialog'; lift?: Element; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const copy = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<CSSProperties>({ visibility: 'hidden' });
+  const screen = document.querySelector<HTMLElement>('.sw-screen')!;
+  const box = screen.getBoundingClientRect();
+  const dialog = role === 'dialog';
   useLayoutEffect(() => {
     const el = ref.current!;
-    const screen = document.querySelector('.sw-screen')?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
-    const [top, bottom] = [Math.max(screen.top, 0) + 12 + Math.min(47, anchor.top > 60 ? 47 : 0), Math.min(screen.bottom, innerHeight) - 24];
-    const [w, h] = [el.offsetWidth, el.scrollHeight];
-    const [below, above] = [bottom - anchor.bottom - 6, anchor.top - top - 6];
-    const down = h <= below || below >= above;
-    const height = Math.min(h, Math.max(88, down ? below : above));
-    // Menus line up with the end of their button, or its start on the other half of the screen.
-    const left = anchor.left + anchor.width / 2 > (screen.left + screen.right) / 2 ? anchor.right - w : anchor.left;
-    setAt({ left: Math.max(screen.left + 10, Math.min(left, screen.right - w - 10)), top: down ? anchor.bottom + 6 : anchor.top - 6 - height, maxHeight: height, transformOrigin: `${left === anchor.left ? 'left' : 'right'} ${down ? 'top' : 'bottom'}` });
-    (el.querySelector<HTMLElement>('[aria-selected="true"]') ?? el).focus({ preventScroll: true });
-    el.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    const place = () => {
+      const s = screen.getBoundingClientRect();
+      const a = { left: anchor.left - s.left, right: anchor.right - s.left, top: anchor.top - s.top, bottom: anchor.bottom - s.top };
+      const [top, bottom] = [12 + (s.height > 500 ? 47 : 0), s.height - 24];
+      const list = el.lastElementChild as HTMLElement;
+      const [w, h] = [el.offsetWidth, list.scrollHeight];
+      const [below, above] = [bottom - a.bottom - 6, a.top - top - 6];
+      const down = h <= below || below >= above;
+      // A dialog shows all of itself, over its button if it must. A long menu scrolls instead.
+      const height = Math.min(h, dialog ? bottom - top : Math.max(88, down ? below : above));
+      const y = down ? a.bottom + 6 : a.top - 6 - height;
+      // Pop-ups line up with the end of their button, or its start on the other half of the screen.
+      const end = (a.left + a.right) / 2 > s.width / 2;
+      setAt({ left: Math.max(10, Math.min(end ? a.right - w : a.left, s.width - w - 10)), top: Math.max(Math.min(top, y), Math.min(y, bottom - height)), maxHeight: height, transformOrigin: `${end ? 'right' : 'left'} ${down ? 'top' : 'bottom'}` });
+    };
+    place();
+    if (lift && copy.current && !copy.current.firstChild) copy.current.append(lift.cloneNode(true));
+    const o = new ResizeObserver(place);
+    if (dialog && el.lastElementChild?.firstElementChild) o.observe(el.lastElementChild.firstElementChild);
+    return () => o.disconnect();
   }, [anchor]);
+  // Hidden elements cannot take the focus, so this waits until the panel has its place.
+  const ready = at.visibility !== 'hidden';
+  useEffect(() => {
+    if (!ready) return;
+    const el = ref.current!;
+    const chosen = dialog ? null : el.querySelector<HTMLElement>('[aria-selected="true"]');
+    (chosen ?? el).focus({ preventScroll: true });
+    chosen?.scrollIntoView({ block: 'nearest' });
+  }, [ready]);
   const move = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.stopPropagation(); onClose(); return; }
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (!step) return;
+    if (!step || dialog) return;
     e.preventDefault();
     const list = [...ref.current!.querySelectorAll('button')];
     list[(list.indexOf(document.activeElement as HTMLButtonElement) + step + list.length) % list.length]?.focus();
   };
-  // Items keep their clicks to themselves, so the menu listens first. It closes a moment later, because React would
-  // otherwise remove the item before its own handler runs.
   // React passes events from here to whatever opened the menu, which must not react to them.
   const own = (e: React.SyntheticEvent) => e.stopPropagation();
+  const glass = document.documentElement.classList.contains('ios26');
   return createPortal(
-    <div onClick={own} onPointerDown={own} onPointerMove={own} onPointerUp={own}>
-      <div className="sw-scrim" onPointerDown={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
-      <div ref={ref} className="sw-menu" role={role} aria-label={label} tabIndex={-1} style={at} onKeyDown={move} onClickCapture={() => setTimeout(onClose)}>{children}</div>
+    <div className="sw-float" onClick={own} onPointerDown={own} onPointerMove={own} onPointerUp={own}>
+      <div className="sw-scrim" data-dim={lift ? '' : undefined} onPointerDown={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
+      {lift && <div ref={copy} className="sw-lift" inert aria-hidden style={{ left: anchor.left - box.left, top: anchor.top - box.top, width: anchor.width, height: anchor.height }} />}
+      {/* Items keep their clicks to themselves, so the menu listens first. It closes a moment later, because React would
+          otherwise remove the item before its own handler runs. */}
+      <div ref={ref} className={`sw-menu${glass ? ' lg' : ''}${document.documentElement.classList.contains('dark') ? ' lg-dark' : ''}`} role={role} aria-label={label} tabIndex={-1} style={at} onKeyDown={move} onClickCapture={dialog ? undefined : () => setTimeout(onClose)}>
+        {glass && <Surface shape={PANEL} />}
+        <div className="sw-menulist">{children}</div>
+      </div>
     </div>,
-    document.body,
+    screen,
   );
 }
 
@@ -326,7 +380,7 @@ export function ContextMenu({ style, children, items }: Div & { items: ReactNode
   return (
     <Gestures style={style} onLongPress={open}>
       <div ref={ref} style={{ display: 'contents' }} onContextMenu={(e) => { e.preventDefault(); open(); }}>{children}</div>
-      {anchor && <Floating anchor={anchor} role="menu" onClose={() => setAnchor(null)}>{items}</Floating>}
+      {anchor && <Floating anchor={anchor} role="menu" lift={ref.current?.firstElementChild ?? undefined} onClose={() => setAnchor(null)}>{items}</Floating>}
     </Gestures>
   );
 }
@@ -348,12 +402,15 @@ export function tapped(choose: () => void) {
 
 const SNAP = 'translate .5s cubic-bezier(.22, 1.25, .36, 1), scale .45s cubic-bezier(.22, 1.25, .36, 1), background .25s, box-shadow .25s';
 
-/** The iOS 26 tab bar. Press and slide: a glass lens follows the finger, and the page changes when it is let go. */
-export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, tabs }: { className: string; tint: string; ink: string; at: number; onPick: (i: number) => void; surface: ReactNode; lens: ReactNode; tabs: { key: string; color: string; content: ReactNode }[] }) {
+/**
+ * The iOS 26 tab bar, also used for segmented pickers. Press and slide: a glass lens (or plain pill) follows the finger,
+ * and the choice is made when it is let go.
+ */
+export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, tabs, role = 'tab', inset = 4, label, disabled, style }: { className: string; tint?: string; ink?: string; at: number; onPick: (i: number) => void; surface?: ReactNode; lens: ReactNode; tabs: { key: string; color?: string; content: ReactNode }[]; role?: 'tab' | 'radio'; inset?: number; label?: string; disabled?: boolean; style?: CSSProperties }) {
   const bar = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLElement>(null);
-  const live = useRef({ at, onPick });
-  live.current = { at, onPick };
+  const live = useRef({ at, onPick, lens: Boolean(lens) });
+  live.current = { at, onPick, lens: Boolean(lens) };
   const drag = useRef<{ id: number; from: number; on: boolean; target: number; x: number; v: number; last: number; time: number; frame: number } | null>(null);
   const buttons = () => [...bar.current!.querySelectorAll<HTMLElement>(':scope > button')];
   /** Where the lens rests for a tab, as a distance from its place in the layout. */
@@ -361,7 +418,7 @@ export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, t
   const settle = (animate: boolean) => {
     const p = pill.current;
     if (!p) return;
-    p.style.transition = animate ? SNAP : 'none';
+    p.style.transition = !animate ? 'none' : lens ? SNAP : 'translate .25s cubic-bezier(.25, .8, .3, 1)';
     p.style.translate = `${rest(live.current.at)}px 0`;
     p.style.scale = '1';
     for (const b of buttons()) { b.style.removeProperty('--near'); b.removeAttribute('data-over'); }
@@ -385,7 +442,7 @@ export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, t
     d.x += d.v * dt;
     const stretch = Math.min(0.2, Math.abs(d.v) / 4200);
     p.style.translate = `${d.x}px 0`;
-    p.style.scale = `${1.08 + stretch} ${Math.max(0.8, 0.94 + 0.1 * (1 - stretch * 5) - stretch * 0.6)}`;
+    if (live.current.lens) p.style.scale = `${1.08 + stretch} ${Math.max(0.8, 0.94 + 0.1 * (1 - stretch * 5) - stretch * 0.6)}`;
     const middle = p.offsetLeft + d.x + p.offsetWidth / 2;
     for (const b of buttons()) b.style.setProperty('--near', String(Math.max(0, 1 - Math.abs(b.offsetLeft + b.offsetWidth / 2 - middle) / (b.offsetWidth * 0.8)).toFixed(3)));
     d.frame = requestAnimationFrame(step);
@@ -396,7 +453,7 @@ export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, t
     const r = b.getBoundingClientRect();
     // The canvas can be zoomed, so convert screen distances back to points.
     const left = ((x - r.left) / r.width) * b.offsetWidth - p.offsetWidth / 2;
-    return Math.max(4, Math.min(b.offsetWidth - p.offsetWidth - 4, left)) - p.offsetLeft;
+    return Math.max(inset, Math.min(b.offsetWidth - p.offsetWidth - inset, left)) - p.offsetLeft;
   };
   const end = (e: React.PointerEvent, choose: boolean) => {
     const d = drag.current;
@@ -404,12 +461,12 @@ export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, t
     cancelAnimationFrame(d.frame);
     drag.current = null;
     bar.current!.removeAttribute('data-dragging');
-    if (choose) { const i = nearest(e.clientX); if (i !== live.current.at || !d.on) live.current.onPick(i); }
+    if (choose) { const i = nearest(e.clientX); if (i !== live.current.at || (!d.on && role === 'tab')) live.current.onPick(i); }
     requestAnimationFrame(() => { if (!drag.current) settle(true); });
   };
   return (
-    <div ref={bar} className={className} style={{ '--tab-tint': tint, '--tab-ink': ink } as CSSProperties}
-      onPointerDown={(e) => { if (e.button !== 0 || drag.current) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { id: e.pointerId, from: e.clientX, on: false, target: 0, x: rest(live.current.at), v: 0, last: live.current.at, time: performance.now(), frame: 0 }; }}
+    <div ref={bar} className={`${className} lg-scrub`} role={role === 'radio' ? 'radiogroup' : undefined} aria-label={label} style={{ ...style, '--tab-tint': tint, '--tab-ink': ink } as CSSProperties} onClick={(e) => { if (role === 'radio') e.stopPropagation(); }}
+      onPointerDown={(e) => { if (e.button !== 0 || drag.current || disabled) return; if (role === 'radio') e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); drag.current = { id: e.pointerId, from: e.clientX, on: false, target: 0, x: rest(live.current.at), v: 0, last: live.current.at, time: performance.now(), frame: 0 }; }}
       onPointerMove={(e) => {
         const d = drag.current;
         if (!d || d.id !== e.pointerId) return;
@@ -428,8 +485,8 @@ export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, t
       onPointerUp={(e) => end(e, true)} onPointerCancel={(e) => end(e, false)}
     >
       {surface}
-      {at >= 0 && <i ref={pill} className="lg-pill" style={{ width: `calc((100% - 8px) / ${tabs.length})` }}>{lens}</i>}
-      {tabs.map((t, i) => <button key={t.key} type="button" role="tab" aria-selected={i === at} style={{ color: t.color }} onClick={(e) => { if (e.detail === 0) onPick(i); }}>{t.content}</button>)}
+      {at >= 0 && <i ref={pill} className="lg-pill" style={{ width: `calc((100% - ${inset * 2}px) / ${tabs.length})` }}>{lens}</i>}
+      {tabs.map((t, i) => <button key={t.key} type="button" role={role} {...(role === 'tab' ? { 'aria-selected': i === at } : { 'aria-checked': i === at })} disabled={disabled} style={{ color: t.color }} onClick={(e) => { if (e.detail === 0) onPick(i); }}>{t.content}</button>)}
     </div>
   );
 }
@@ -460,5 +517,5 @@ export function Field({ value, onChange, multiline, focused, onFocus, onSubmit, 
     onFocus: () => onFocus?.(true),
     onBlur: () => onFocus?.(false),
   };
-  return multiline ? <textarea {...props} /> : <input {...props} autoCapitalize="off" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') { onSubmit?.(); ref.current?.blur(); } }} />;
+  return multiline ? <textarea {...props} /> : <input {...props} autoCapitalize="off" autoComplete="off" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') { onSubmit?.(); ref.current?.blur(); } }} />;
 }

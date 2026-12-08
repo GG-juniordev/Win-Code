@@ -149,7 +149,7 @@ describe('PulseGlassDemo', () => {
     await page.getByRole('button', { name: 'orange' }).click();
     await page.getByRole('switch').click();
     expect(await page.getByRole('slider').last().isDisabled()).toBe(true);
-    await page.getByRole('slider').first().fill('3000');
+    await page.getByRole('slider').first().press('End');
     await page.getByText('3000 kcal').waitFor();
     await page.getByText('54%').waitFor();
     await page.getByRole('button', { name: 'About PulseGlass' }).click();

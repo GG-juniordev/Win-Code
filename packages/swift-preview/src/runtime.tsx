@@ -15,6 +15,7 @@ import { takeAnimation, usePaletteFor } from './style';
 import { Node, SwiftError } from './values';
 import './runtime.css';
 import './liquid-glass.css';
+import './controls.css';
 
 const params = new URLSearchParams(location.search);
 const desktop = params.has('canvas');

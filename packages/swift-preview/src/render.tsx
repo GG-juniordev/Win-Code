@@ -5,6 +5,7 @@ import { cloneElement, Fragment, type CSSProperties, type ReactElement, type Rea
 import { describe, iterate, makeRect } from './builtins';
 import { Drawing, makeContext } from './canvas';
 import { CanvasView } from './CanvasView';
+import { Calendar, ColorWell, DatePills, DateWheels, Segments, Slider, Wheel, Wheels } from './controls';
 import { GlassGroup, readGlass, Surface } from './glass';
 import type { Interp } from './interp';
 import { Clipped, ContextMenu, Field, Fits, Gestures, GlassTabBar, LARGE_SHEET, Lifecycle, Measured, Phases, PickerMenu, Popup, Prefer, Pressable, Sheet, SwipeRow, Switch, tapped, Ticker, Watch, type DragInfo, type PreferenceSink } from './parts';
@@ -49,6 +50,8 @@ interface Ctx extends StyleContext {
   /** Still filling the whole screen, so backgrounds extend under the safe area. */
   edge: boolean;
   inList?: boolean;
+  /** A button here is a menu item. */
+  menu?: boolean;
   /** Height below a bar added with .safeAreaInset, which its background also covers. */
   dock?: number;
   nav?: Nav;
@@ -58,7 +61,7 @@ interface Ctx extends StyleContext {
   merge?: boolean;
   /** Accessibility label waiting for the control it describes. */
   a11y?: { label: string; used: boolean };
-  sheet?: { detent: string; handle: boolean };
+  sheet?: { detent: string; detents: string[]; handle: boolean };
   styles: Record<string, any>;
   /** Listeners for each preference key, set with .onPreferenceChange. */
   prefs?: Record<string, PreferenceSink[]>;
@@ -377,7 +380,7 @@ export class Renderer {
         const toggle = (v: boolean) => { this.event(`Toggle ${title()} ${v ? 'on' : 'off'}`); this.interp.run(() => b.set(v)); };
         const sw = <Switch key="s" on={on} tint={ctx.styles.tinted ? ctx.tint : systemColor('green', ctx.dark)} disabled={ctx.disabled} onChange={toggle} label={spoken} />;
         if (ctx.styles.labelsHidden) return this.leaf(false, false, (st) => <div style={st}>{sw}</div>);
-        return this.leaf(true, false, (st) => <div style={{ ...st, ...rowCss, opacity: ctx.disabled ? 0.5 : 1 }}>{label.el({ flex: '1 1 auto', minWidth: 0 }, 'l')}{sw}</div>);
+        return this.leaf(true, false, (st) => <div className="sw-labelled" style={{ ...st, opacity: ctx.disabled ? 0.5 : 1 }}>{label.el({}, 'l')}{sw}</div>);
       }
       case 'TextField': case 'SecureField': return this.textField(n, ctx, title());
       case 'TextEditor': return this.leaf(true, true, (st) => <div style={{ ...st, display: 'grid' }}><Field multiline value={String(bind('text').get() ?? '')} onChange={(v) => this.interp.run(() => bind('text').set(v))} disabled={ctx.disabled} style={{ ...this.textCss(ctx), width: '100%', height: '100%', resize: 'none', padding: 8 }} /></div>);
@@ -387,12 +390,14 @@ export class Renderer {
         const step = named(a, 'step');
         const [lo, hi] = r ? [num(r.lo), num(r.hi)] : [0, 1];
         const at = num(b.get());
-        const spoken = this.takeLabel(ctx) ?? (plainText(this.interp, n) || 'Slider');
+        const trailing = named(a, '{}');
+        const edit = named(a, 'onEditingChanged') ?? (takesValue(trailing) ? trailing : undefined);
+        const spoken = this.takeLabel(ctx) ?? ((edit !== trailing && plainText(this.interp, n)) || 'Slider');
         const end = (l: string) => { const c = named(a, l); return c ? this.closure(c, ctx, `${path}/${l}`).el({ flex: 'none' }) : null; };
         return this.leaf(true, false, (st) => (
           <div style={{ ...st, display: 'flex', alignItems: 'center', gap: 10, height: 30 }}>
             {end('minimumValueLabel')}
-            <input className="sw-slider" type="range" min={lo} max={hi} step={step !== undefined ? num(step) : 'any'} value={at} disabled={ctx.disabled} aria-label={spoken} style={{ '--p': `${((at - lo) / (hi - lo || 1)) * 100}%`, '--tint': ctx.tint } as CSSProperties} onChange={(e) => this.interp.run(() => b.set(new Dbl(Number(e.target.value))))} />
+            <Slider value={at} lo={lo} hi={hi} step={step !== undefined ? num(step) : undefined} tint={ctx.tint} disabled={ctx.disabled} label={spoken} onChange={(x) => this.interp.run(() => b.set(new Dbl(x)))} onEditing={(on) => { if (edit) this.act(edit, [on]); }} />
             {end('maximumValueLabel')}
           </div>
         ));
@@ -402,17 +407,23 @@ export class Renderer {
       case 'DatePicker': {
         const b = bind('selection');
         const parts = [named(a, 'displayedComponents') ?? [new Implicit('date'), new Implicit('hourAndMinute')]].flat().map(nameOf);
-        const type = parts.length > 1 ? 'datetime-local' : parts[0] === 'hourAndMinute' ? 'time' : 'date';
-        const d = new Date((b.get() as DateVal).ms);
-        const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
-        const value = type === 'time' ? iso.slice(11, 16) : type === 'date' ? iso.slice(0, 10) : iso.slice(0, 16);
-        const set = (s: string) => { if (s) this.interp.run(() => b.set(new DateVal(new Date(type === 'time' ? `${iso.slice(0, 10)}T${s}` : type === 'date' ? `${s}T${iso.slice(11, 16)}` : s).getTime()))); };
-        return this.labelled(title(), ctx, <input className="sw-date" type={type} value={value} aria-label={title()} style={{ colorScheme: ctx.dark ? 'dark' : 'light' }} onChange={(e) => set(e.target.value)} />);
+        const r = named(a, 'in');
+        const limit = (v: any, none: number) => (v instanceof DateVal ? v.ms : v instanceof Implicit && v.name === 'now' ? Date.now() : none);
+        const style = nameOf(ctx.styles.datePickerStyle);
+        const name = this.takeLabel(ctx) ?? plainText(this.interp, n);
+        const props = {
+          title: name || 'Date', value: (b.get() as DateVal).ms, lo: limit(r?.lo, -Infinity), hi: limit(r?.hi, Infinity), date: parts.includes('date'), time: parts.includes('hourAndMinute'),
+          locale: this.interp.locale, tint: ctx.tint, disabled: ctx.disabled, onChange: (ms: number) => { this.event(`Choose ${new Date(ms).toLocaleString(this.interp.locale, { dateStyle: 'medium', timeStyle: 'short' })}`); this.interp.run(() => b.set(new DateVal(ms))); },
+        };
+        if (style === 'graphical' && props.date) return this.leaf(true, false, (st) => <div style={{ ...st, ...fontCss(ctx.font), display: 'grid', justifyItems: 'center', gap: 4 }}><Calendar {...props} />{props.time && <div className="sw-labelled" style={{ maxWidth: 360, padding: '0 10px', color: ctx.color }}><span>{TIME[this.interp.locale.slice(0, 2)] ?? 'Time'}</span><DatePills {...props} date={false} /></div>}</div>);
+        return this.labelled(this.labelBox(n, ctx, path), ctx, style === 'wheel' || style === 'wheels' ? <DateWheels {...props} /> : <DatePills {...props} />);
       }
-      case 'ColorPicker': return this.labelled(title(), ctx, <input type="color" aria-label={title()} className="sw-color" onChange={(e) => {
-        const [r, g, bl] = [1, 3, 5].map((i) => new Dbl(parseInt(e.target.value.slice(i, i + 2), 16) / 255));
-        this.interp.run(() => bind('selection').set(new Node('Color', [{ label: 'red', v: r }, { label: 'green', v: g }, { label: 'blue', v: bl }])));
-      }} />);
+      case 'ColorPicker': {
+        const b = bind('selection');
+        const name = this.takeLabel(ctx) ?? plainText(this.interp, n);
+        return this.labelled(this.labelBox(n, ctx, path), ctx, <ColorWell title={name || 'Color'} value={color(b.get(), ctx) ?? '#000'} opacity={named(a, 'supportsOpacity') !== false} glass={this.ios26} dark={ctx.dark} disabled={ctx.disabled}
+          onChange={([red, green, blue, opacity]) => this.interp.run(() => b.set(new Node('Color', Object.entries({ red: red / 255, green: green / 255, blue: blue / 255, opacity }).map(([label, x]) => ({ label, v: new Dbl(x) })))))} />);
+      }
       case 'ProgressView': case 'Gauge': return this.progress(n, ctx, title(), path);
       case 'Menu': { const spoken = this.takeLabel(ctx) ?? (plainText(this.interp, n) || undefined); return this.leaf(false, false, (st) => {
         const items = this.flat(this.content(n), path);
@@ -421,7 +432,7 @@ export class Renderer {
       case 'LabeledContent': {
         const value = named(a, 'value');
         const format = named(a, 'format');
-        if (value !== undefined) return this.labelled(title(), ctx, <span style={{ color: systemColor('secondary', ctx.dark), textAlign: 'end', minWidth: 0, overflowWrap: 'anywhere' }}>{format && value !== null ? this.interp.callMethod(value, 'formatted', [{ v: format }]) : describe(this.interp, value)}</span>);
+        if (value !== undefined) return this.labelled(title(), ctx, <span style={{ color: systemColor('secondary', ctx.dark), textAlign: 'end', minWidth: 0, overflowWrap: 'anywhere' }}>{format && value !== null ? this.interp.callMethod(value, 'formatted', [{ v: format }]) : describe(this.interp, value)}</span>, true);
         const c = this.group(this.content(n), { ...ctx, color: systemColor('secondary', ctx.dark) }, path);
         return this.labelled(title(), ctx, c.el({ color: systemColor('secondary', ctx.dark) }));
       }
@@ -593,9 +604,10 @@ export class Renderer {
     const c = named(n.args, builder) ?? named(n.args, '{}');
     return c ? this.closure(c, ctx, `${path}/label`) : this.view(new Node('EmptyView', []), ctx, path);
   }
-  private labelled(title: string, ctx: Ctx, control: ReactElement): Box {
-    if (ctx.styles.labelsHidden) return this.leaf(false, false, (st) => <div style={st}>{control}</div>);
-    return this.leaf(true, false, (st) => <div style={{ ...st, ...rowCss, ...fontCss(ctx.font), color: ctx.color }}><span style={{ flex: '1 1 auto', minWidth: '30%' }}>{title}</span>{control}</div>);
+  /** A label with a control that always keeps its full size. With `text`, the control is text that may wrap too. */
+  private labelled(label: string | Box, ctx: Ctx, control: ReactElement, text = false): Box {
+    if (ctx.styles.labelsHidden) return this.leaf(false, false, (st) => <div style={{ maxWidth: '100%', ...st }}>{control}</div>);
+    return this.leaf(true, false, (st) => <div className="sw-labelled" data-text={text || undefined} style={{ ...st, ...fontCss(ctx.font), color: ctx.color }}>{typeof label === 'string' ? <span>{label}</span> : label.el({}, 'l')}{control}</div>);
   }
 
   // MARK: Shapes
@@ -704,6 +716,18 @@ export class Renderer {
         return { h: idle.h, v: idle.v, el: (st: CSSProperties, key?: string) => <Pressable key={key} style={{ ...cellGrid, color: ctx.color, opacity: ctx.disabled ? 0.35 : 1, ...st }} disabled={ctx.disabled} onPress={run} label={spoken || undefined} render={(p) => this.guard(() => { const b = make(p); return b.el(place(b, 'center', 'center')); })} /> };
       })();
     }
+    if (ctx.menu) {
+      const ink = role === 'destructive' ? systemColor('red', ctx.dark) : systemColor('primary', ctx.dark);
+      const look: Ctx = { ...ctx, menu: false, color: ink, tint: ink, font: textStyle('body', ctx.scale) };
+      const built = title ? [] : this.interp.toNodes(this.interp.build(named(a, builder) ?? named(a, '{}')));
+      const label = built.length === 1 && built[0].kind === 'Label' ? built[0] : undefined;
+      const text = title || (label && typeof positional(label.args)[0] === 'string' ? (positional(label.args)[0] as string) : '');
+      const icon = named((label ?? n).args, 'systemImage');
+      const words = text ? this.view(new Node('Text', [{ v: text }]), look, `${path}/t`) : this.labelBox(n, look, path, builder);
+      const art = icon !== undefined && <span key="i" style={{ flex: 'none', width: 24, display: 'grid', placeItems: 'center', color: ink }}><Symbol name={String(icon)} size={17} weight={400} /></span>;
+      // iOS 26 puts icons first; before that they sat at the end.
+      return this.pressable(this.leaf(true, false, (st) => <div style={{ ...st, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, textAlign: 'start' }}>{this.ios26 && art}{words.el({ flex: '1 1 0', minWidth: 0, justifyItems: 'start' }, 't')}{!this.ios26 && art}</div>), ctx, run, ink, text);
+    }
     const kind = nameOf(style);
     const glass = (kind === 'glass' || kind === 'glassProminent') && this.has(`.buttonStyle(.${kind})`, 26);
     const prominent = kind === 'borderedProminent' || kind === 'glassProminent';
@@ -757,13 +781,13 @@ export class Renderer {
     const blocked = (d: 1 | -1) => ctx.disabled || Boolean(b && r && (d > 0 ? num(b.get()) >= num(r.hi) : num(b.get()) <= num(r.lo)));
     const buttons = (
       <div className="sw-stepper" style={{ background: systemColor('systemGray5', ctx.dark), color: ctx.color }}>
-        <button type="button" aria-label="Decrement" disabled={blocked(-1)} onClick={() => move(-1)}>−</button><i />
-        <button type="button" aria-label="Increment" disabled={blocked(1)} onClick={() => move(1)}>+</button>
+        <button type="button" aria-label="Decrement" disabled={blocked(-1)} onClick={() => move(-1)}><svg viewBox="0 0 14 14" aria-hidden><path d="M1 7h12" /></svg></button><i />
+        <button type="button" aria-label="Increment" disabled={blocked(1)} onClick={() => move(1)}><svg viewBox="0 0 14 14" aria-hidden><path d="M1 7h12M7 1v12" /></svg></button>
       </div>
     );
     if (ctx.styles.labelsHidden) return this.leaf(false, false, (st) => <div style={st}>{buttons}</div>);
     const label = this.labelBox(n, ctx, path);
-    return this.leaf(true, false, (st) => <div style={{ ...st, ...rowCss }}>{label.el({ flex: '1 1 auto', minWidth: 0 }, 'l')}{buttons}</div>);
+    return this.leaf(true, false, (st) => <div className="sw-labelled" style={st}>{label.el({}, 'l')}{buttons}</div>);
   }
   private choices(n: Node, path: string) {
     const b = named(n.args, 'selection') as Binding;
@@ -777,29 +801,29 @@ export class Renderer {
     const title = typeof positional(n.args)[0] === 'string' ? (positional(n.args)[0] as string) : '';
     const { options, same, set } = this.choices(n, path);
     const style = nameOf(ctx.styles.pickerStyle);
+    const chosen = options.findIndex((o) => same(o.tag));
     if (style === 'segmented') {
-      const i = options.findIndex((o) => same(o.tag));
-      return this.leaf(true, false, (st) => (
-        <div className="sw-segments" role="radiogroup" aria-label={title} style={{ ...st, background: systemColor('systemGray5', ctx.dark), color: ctx.color }}>
-          {i >= 0 && <i style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(calc(${i * 100}% * var(--dir)))`, background: ctx.dark ? '#636366' : '#fff' }} />}
-          {options.map((o, k) => <button key={o.it.path} type="button" role="radio" aria-checked={k === i} disabled={ctx.disabled} style={{ fontWeight: k === i ? 600 : 500 }} onClick={() => set(k)}>{this.view(o.it.node, { ...ctx, font: { size: 13, weight: k === i ? 600 : 500, line: 1.2 } }, o.it.path).el({})}</button>)}
-        </div>
-      ));
+      return this.leaf(true, false, (st) => <Segments label={title} at={chosen} glass={this.ios26} dark={ctx.dark} disabled={ctx.disabled} onPick={set} style={{ ...st, color: ctx.color }}
+        options={options.map((o, k) => ({ key: o.it.path, content: this.view(o.it.node, { ...ctx, lines: 1, font: { size: 13, weight: k === chosen ? 600 : 500, line: 1.2 } }, o.it.path).el({}) }))} />);
     }
-    if (style === 'inline' || style === 'wheel') {
+    if (style === 'wheel') {
+      const look = { ...ctx, inList: false, lines: 1, color: systemColor('primary', ctx.dark), font: { size: 21, weight: 400, line: 1.2 } };
+      return this.leaf(true, false, (st) => options.length ? <div style={st}><Wheels label={title}><Wheel label={title} count={options.length} at={Math.max(0, chosen)} disabled={ctx.disabled} text={(i) => options[i].text} render={(i) => options[i] && this.view(options[i].it.node, look, options[i].it.path).el({})} onPick={set} /></Wheels></div> : <div style={st} />);
+    }
+    if (style === 'inline') {
       return this.leaf(true, false, (st) => (
-        <div style={{ ...st, ...(style === 'wheel' ? { maxHeight: 200, overflowY: 'auto', textAlign: 'center' } : {}) }} className="sw-scroll" role="radiogroup" aria-label={title}>
+        <div style={st} role="radiogroup" aria-label={title}>
           {options.map((o, k) => (
-            <button key={o.it.path} type="button" role="radio" aria-checked={same(o.tag)} className="sw-button" style={{ width: '100%', minHeight: style === 'wheel' ? 34 : 44, justifyContent: style === 'wheel' ? 'center' : 'space-between', color: ctx.color, borderRadius: 8, background: style === 'wheel' && same(o.tag) ? systemColor('quaternary', ctx.dark) : 'none' }} onClick={() => set(k)}>
-              {this.view(o.it.node, ctx, o.it.path).el({})}{style === 'inline' && same(o.tag) && <span style={{ color: ctx.tint }}><Symbol name="checkmark" size={15} weight={600} /></span>}
+            <button key={o.it.path} type="button" role="radio" aria-checked={k === chosen} disabled={ctx.disabled} className="sw-button" style={{ width: '100%', minHeight: 44, gap: 10, justifyContent: 'space-between', color: ctx.color }} onClick={() => set(k)}>
+              {this.view(o.it.node, ctx, o.it.path).el({ minWidth: 0 })}{k === chosen && <span style={{ color: ctx.tint, flex: 'none' }}><Symbol name="checkmark" size={15} weight={600} /></span>}
             </button>
           ))}
         </div>
       ));
     }
-    const select = <PickerMenu title={title} color={ctx.inList ? systemColor('secondary', ctx.dark) : ctx.tint} disabled={ctx.disabled} at={options.findIndex((o) => same(o.tag))} onPick={set}
+    const select = <PickerMenu title={title} color={ctx.inList ? systemColor('secondary', ctx.dark) : ctx.tint} disabled={ctx.disabled} at={chosen} onPick={set}
       options={options.map((o) => ({ key: o.it.path, text: o.text, view: this.view(o.it.node, { ...ctx, inList: false, styles: {}, color: systemColor('primary', ctx.dark) }, o.it.path).el({ justifySelf: 'start' }) }))} />;
-    return ctx.inList ? this.labelled(title, ctx, select) : this.leaf(false, false, (st) => <div style={st}>{select}</div>);
+    return ctx.inList ? this.labelled(title, ctx, select, true) : this.leaf(false, false, (st) => <div style={st}>{select}</div>);
   }
   private tagOf(it: Item): any {
     for (let n: Node | undefined = it.node; n; n = n.child) if (n.kind === '.tag') return n.args[0].v;
@@ -828,7 +852,7 @@ export class Renderer {
         </button>
       ))}</Fragment>;
     }
-    return <div key={it.path} className="sw-menuitem">{this.view(it.node, { ...ctx, tint: ctx.color!, inList: false, styles: {} }, it.path).el({ width: '100%', justifyItems: 'start' })}</div>;
+    return <div key={it.path} className="sw-menuitem">{this.view(it.node, { ...ctx, menu: true, color: systemColor('primary', ctx.dark), tint: systemColor('primary', ctx.dark), inList: false, styles: {} }, it.path).el({ width: '100%', justifyItems: 'start' })}</div>;
   }
 
   // MARK: Collections
@@ -1155,7 +1179,7 @@ export class Renderer {
       case '.truncationMode': case '.minimumScaleFactor': return ctx;
       case '.imageScale': return { ...ctx, imageScale: { small: 0.8, large: 1.3 }[nameOf(v)] ?? 1 };
       case '.disabled': return { ...ctx, disabled: ctx.disabled || Boolean(v), env: { ...ctx.env, values: { ...ctx.env.values, isEnabled: !(ctx.disabled || v) } } };
-      case '.buttonStyle': case '.listStyle': case '.pickerStyle': case '.textFieldStyle': case '.toggleStyle': case '.progressViewStyle': case '.tabViewStyle': case '.labelStyle': case '.controlSize': case '.buttonBorderShape': case '.keyboardType':
+      case '.buttonStyle': case '.listStyle': case '.pickerStyle': case '.datePickerStyle': case '.textFieldStyle': case '.toggleStyle': case '.progressViewStyle': case '.tabViewStyle': case '.labelStyle': case '.controlSize': case '.buttonBorderShape': case '.keyboardType':
         return style(n.kind.slice(1));
       case '.scrollContentBackground': return style('scrollContentBackground', nameOf(v));
       case '.labelsHidden': return style('labelsHidden', true);
@@ -1403,8 +1427,8 @@ export class Renderer {
       }
       case '.presentationDetents': {
         const list = iterate(this.interp, v) as Implicit[];
-        const d = list[0];
-        if (ctx.sheet) { ctx.sheet.detent = d.name === 'medium' ? '50%' : d.name === 'height' ? `${num(d.args![0].v)}px` : d.name === 'fraction' ? `${num(d.args![0].v) * 100}%` : LARGE_SHEET; ctx.sheet.handle ||= list.length > 1; }
+        const size = (d: Implicit) => (d.name === 'medium' ? '50%' : d.name === 'height' ? `${num(d.args![0].v)}px` : d.name === 'fraction' ? `${num(d.args![0].v) * 100}%` : LARGE_SHEET);
+        if (ctx.sheet && list.length) { ctx.sheet.detents = list.map(size); ctx.sheet.detent = ctx.sheet.detents[0]; ctx.sheet.handle ||= list.length > 1; }
         return inner();
       }
       case '.presentationDragIndicator': if (ctx.sheet) ctx.sheet.handle = nameOf(v) === 'visible'; return inner();
@@ -1469,11 +1493,11 @@ export class Renderer {
     const full = n.kind === '.fullScreenCover';
     const env = { ...ctx.env, values: { ...ctx.env.values, dismiss: native(() => { this.event('Dismiss'); close(); }) } };
     const nodes = this.interp.build(named(n.args, 'content') ?? n.args.filter((x) => x.v instanceof Closure).at(-1)!.v, passes ? [value] : []);
-    const options = { detent: LARGE_SHEET, handle: false };
+    const options = { detent: LARGE_SHEET, detents: [LARGE_SHEET], handle: false };
     const safe = { top: full ? this.opts.safe.top : 16, bottom: this.opts.safe.bottom };
     const b = this.group(nodes, { ...ctx, nav: undefined, tabbed: false, bar: false, merge: false, sheet: options, edge: true, safe, fontOver: {}, axis: undefined, inList: false, styles: {}, disabled: false, env, font: textStyle('body', ctx.scale), color: systemColor('primary', ctx.dark) }, `${path}/sheet`);
     const body = <div style={{ ...cellGrid, flex: 1, minHeight: 0, paddingTop: safe.top, paddingBottom: safe.bottom, color: systemColor('primary', ctx.dark) }}>{b.el(place(b, 'center', 'center'))}</div>;
-    this.screen.overlays.unshift(<Sheet key={`${path}/sheet`} onClose={close} full={full} glass={this.ios26} handle={options.handle} detent={options.detent} background={ctx.dark ? '#1C1C1E' : '#fff'}>{body}</Sheet>);
+    this.screen.overlays.unshift(<Sheet key={`${path}/sheet`} onClose={close} full={full} glass={this.ios26} handle={options.handle} detents={options.detents} background={ctx.dark ? '#1C1C1E' : '#fff'}>{body}</Sheet>);
   }
   private alert(n: Node, ctx: Ctx, path: string, close: () => void) {
     const sheet = n.kind === '.confirmationDialog';
@@ -1483,21 +1507,27 @@ export class Renderer {
     const list = buttons.length ? buttons : [{ node: new Node('Button', [{ v: 'OK' }]), path: `${path}/ok` }];
     const look = (role: string): CSSProperties => {
       const ordinary = list.filter((it) => it.node.kind === 'Button' && !nameOf(named(it.node.args, 'role')));
-      if (!this.ios26) return { color: systemColor(role === 'destructive' ? 'red' : 'blue', ctx.dark), fontWeight: role === 'cancel' ? 600 : 400 };
+      if (!this.ios26) return { color: systemColor(role === 'destructive' ? 'red' : 'blue', ctx.dark), fontWeight: role === 'cancel' ? 600 : 400, order: role === 'cancel' && list.length === 2 && !sheet ? -1 : undefined };
       // A single ordinary action is the suggested one, so it is filled.
       if (!role && ordinary.length === 1) return { background: systemColor('blue', ctx.dark), color: '#fff', fontWeight: 600 };
       return { background: 'rgba(118,118,128,.16)', color: systemColor(role === 'destructive' ? 'red' : 'primary', ctx.dark), fontWeight: 500, order: role === 'cancel' && list.length === 2 ? -1 : undefined };
     };
+    const isCancel = (it: Item) => it.node.kind === 'Button' && nameOf(named(it.node.args, 'role')) === 'cancel';
+    // Before iOS 26, action sheets keep Cancel on a card of its own.
+    const cards = sheet && !this.ios26;
+    const header = <header style={{ order: cards ? undefined : -2 }}><strong style={cards ? { fontSize: 13, color: systemColor('secondary', ctx.dark) } : undefined}>{positional(n.args)[0]}</strong>{message && this.closure(message, { ...ctx, align: this.ios26 ? 'start' : 'center', inList: false, font: { size: this.ios26 ? 15 : 13, weight: 400, line: 1.3 } }, `${path}/msg`).el({})}</header>;
+    const action = (it: Item) => {
+      if (it.node.kind !== 'Button') return <div key={it.path} style={{ padding: '4px 16px 10px' }}>{this.view(it.node, { ...ctx, inList: false }, it.path).el({})}</div>;
+      const act = named(it.node.args, 'action') ?? it.node.args.find((x) => x.label === '{}')?.v;
+      return <button key={it.path} type="button" style={look(nameOf(named(it.node.args, 'role')))} onClick={(e) => { e.stopPropagation(); close(); if (act) this.act(act, [], `Tap ${plainText(this.interp, it.node)}`); }}>{plainText(this.interp, it.node)}</button>;
+    };
     this.screen.overlays.push(
       <div key={`${path}/alert`} className="sw-overlay" style={{ background: 'rgba(0,0,0,.25)', alignItems: 'center' }} onClick={() => sheet && close()}>
         <div className={sheet ? 'sw-actions' : 'sw-alert'} role="alertdialog" data-pair={(list.length === 2 && list.every((it) => it.node.kind === 'Button')) || undefined} style={{ background: this.ios26 ? undefined : ctx.dark ? 'rgba(44,44,46,.95)' : 'rgba(245,245,247,.97)', color: systemColor('primary', ctx.dark), marginBottom: sheet ? this.opts.safe.bottom + 8 : 0 }}>
-          <header style={{ order: -2 }}><strong>{positional(n.args)[0]}</strong>{message && this.closure(message, { ...ctx, align: this.ios26 ? 'start' : 'center', inList: false, font: { size: this.ios26 ? 15 : 13, weight: 400, line: 1.3 } }, `${path}/msg`).el({})}</header>
-          {list.map((it) => {
-            if (it.node.kind !== 'Button') return <div key={it.path} style={{ padding: '4px 16px 10px' }}>{this.view(it.node, { ...ctx, inList: false }, it.path).el({})}</div>;
-            const role = nameOf(named(it.node.args, 'role'));
-            const act = named(it.node.args, 'action') ?? it.node.args.find((x) => x.label === '{}')?.v;
-            return <button key={it.path} type="button" style={look(role)} onClick={(e) => { e.stopPropagation(); close(); if (act) this.act(act, [], `Tap ${plainText(this.interp, it.node)}`); }}>{plainText(this.interp, it.node)}</button>;
-          })}
+          {cards
+            ? <><div className="sw-group">{(named(n.args, 'titleVisibility') === undefined ? Boolean(message) : nameOf(named(n.args, 'titleVisibility')) === 'visible') && header}{list.filter((it) => !isCancel(it)).map(action)}</div>
+              {list.some(isCancel) ? list.filter(isCancel).map(action) : <button type="button" style={look('cancel')} onClick={(e) => { e.stopPropagation(); close(); }}>Cancel</button>}</>
+            : <>{header}{list.map(action)}</>}
         </div>
       </div>,
     );
@@ -1509,6 +1539,10 @@ export class Renderer {
 const cellGrid: CSSProperties = { display: 'grid', gridTemplate: 'minmax(0,1fr)/minmax(0,1fr)' };
 /** Bar items on iOS 26 are drawn in the label colour instead of the tint. */
 const ink = (ctx: Ctx) => (ctx.bar ? ctx.color! : ctx.tint);
+/** “Time” beside a graphical date picker. */
+const TIME: Record<string, string> = { it: 'Ora', fr: 'Heure', de: 'Uhrzeit', es: 'Hora', pt: 'Hora', nl: 'Tijd', ar: 'الوقت', ja: '時刻', zh: '时间', ko: '시간', ru: 'Время', tr: 'Saat', pl: 'Godzina' };
+/** True for closures that use their argument, such as `{ editing = $0 }`. */
+const takesValue = (f: any): f is Closure => f instanceof Closure && (f.params ? f.params.length > 0 : JSON.stringify(f.body).includes('"$0"'));
 const rowCss: CSSProperties = { display: 'flex', alignItems: 'center', gap: 12 };
 const place = (b: Box, h: Align, v: Align): CSSProperties => ({ justifySelf: b.h ? 'stretch' : h, alignSelf: b.v ? 'stretch' : v, minWidth: 0, minHeight: b.v ? 0 : undefined, maxWidth: '100%' });
 const fontCss = (f: FontSpec): CSSProperties => ({ fontSize: f.size, fontWeight: f.weight, lineHeight: f.line, fontFamily: f.family, fontStyle: f.italic ? 'italic' : undefined, fontVariantNumeric: f.tabular ? 'tabular-nums' : undefined });

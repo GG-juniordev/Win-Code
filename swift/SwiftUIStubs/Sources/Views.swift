@@ -218,7 +218,7 @@ public struct DatePicker: View {
     public typealias Body = Never
     public init(_ title: some _Title, selection: Binding<Date>, displayedComponents: DatePickerComponents = [.date, .hourAndMinute]) {}
 }
-public struct ColorPicker: View { public typealias Body = Never; public init(_ title: some _Title, selection: Binding<Color>) {} }
+public struct ColorPicker: View { public typealias Body = Never; public init(_ title: some _Title, selection: Binding<Color>, supportsOpacity: Bool = true) {} }
 public struct ProgressView: View {
     public typealias Body = Never
     public init() {}

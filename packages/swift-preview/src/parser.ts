@@ -650,7 +650,7 @@ class Parser {
         l = { k: 'cast', op: kind, x: l, type: this.type(), s, z: this.end };
         continue;
       }
-      if (op.v === '...' && (this.is(']') || this.is(')') || this.is('{'))) {
+      if (op.v === '...' && (this.is(']') || this.is(')') || this.is('{') || this.is(',') || this.is(':') || this.t.nl || this.t.t === 'eof')) {
         l = { k: 'bin', op: '...', l, r: { k: 'nil', s: op.e, z: op.e }, s, z: this.end };
         continue;
       }
