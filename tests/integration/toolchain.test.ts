@@ -9,6 +9,7 @@ import { XcodeProject } from '../../src/main/services/pbxproj';
 import { run, Toolchain } from '../../src/main/services/toolchain';
 import { createProject, Workspace } from '../../src/main/services/workspace';
 import { LIBRARY } from '../../src/renderer/src/libraryItems';
+import { findTests } from '../../src/renderer/src/tests';
 
 const toolchain = new Toolchain(resolve('resources/swiftui'));
 const events: [string, any][] = [];
@@ -70,17 +71,32 @@ describe('command line tool', () => {
 });
 
 describe('library tests', () => {
-  it('lists and runs tests', async () => {
+  it('runs Swift Testing and XCTest with exact failures and coverage', async () => {
     const root = await createProject('package', 'Lib', dir, 'com.example');
-    await writeFile(join(root, 'Tests/LibTests/Failing.swift'), 'import Testing\n@Suite struct Maths {\n  @Test func wrong() { #expect(1 == 2) }\n}\n');
+    const file = join(root, 'Tests/LibTests/Failing.swift');
+    const source = join(root, 'Sources/Lib/Grade.swift');
+    await writeFile(source, 'func grade(_ n: Int) -> String {\n  if n > 50 {\n    return "A"\n  }\n  return "B"\n}\n');
+    await writeFile(file, 'import Testing\nimport XCTest\n@testable import Lib\n@Suite struct Maths {\n  @Test("Shown name") func wrong() {\n    let total = 4\n    #expect(total == 5, "because")\n  }\n  @Test(.disabled()) func later() {}\n}\nfinal class Old: XCTestCase {\n  func testGrade() {\n    XCTAssertEqual(grade(90), "B")\n  }\n  func testGradeTwice() {}\n}\n');
     await workspace.open(root, true);
-    const tests = await builder.listTests();
-    expect(tests.map((t) => t.name).sort()).toEqual(['greeting()', 'wrong()']);
+    const tests = await builder.listTests(true);
+    expect(tests.map((t) => t.name).sort()).toEqual(['greeting()', 'later()', 'testGrade', 'testGradeTwice', 'wrong()']);
+    // The diamonds find the same names from the source alone.
+    expect(findTests(await readFile(file, 'utf8')).filter((t) => !t.suite).map((t) => `LibTests.${t.name}`).sort()).toEqual(tests.map((t) => t.id).filter((id) => !id.includes('greeting')).sort());
     events.length = 0;
-    const r = await builder.test();
+    const r = await builder.test(undefined, true);
     expect(r.status).toBe('failed');
-    const done = Object.fromEntries(events.filter(([e]) => e === 'test:update').map(([, t]) => [t.name, t.status]));
-    expect(done).toEqual({ 'greeting()': 'passed', 'wrong()': 'failed' });
+    const done = () => Object.fromEntries(events.filter(([e]) => e === 'test:update').map(([, t]) => [t.name, t.status]));
+    expect(done()).toEqual({ 'greeting()': 'passed', 'wrong()': 'failed', 'later()': 'skipped', testGrade: 'failed', testGradeTwice: 'passed' });
+    expect(r.issues.filter((i) => i.source === 'test').map((i) => [i.line, i.message]).sort()).toEqual([
+      [13, 'XCTAssertEqual failed: ("A") is not equal to ("B") - '], [7, 'Expectation failed: total == 5 (because, total → 4)'],
+    ]);
+    expect(r.issues.filter((i) => i.source === 'test').every((i) => i.file?.endsWith('Failing.swift'))).toBe(true);
+    const coverage = events.find(([e]) => e === 'test:coverage')![1];
+    expect(coverage.find((f: any) => f.path.endsWith('Grade.swift'))?.lines).toMatchObject({ 3: 1, 5: 0 });
+    expect(coverage.some((f: any) => /Tests/.test(f.path.slice(root.length)))).toBe(false);
+    events.length = 0;
+    await builder.test('LibTests.Old/testGrade', false);
+    expect(done()).toEqual({ testGrade: 'failed' });
   });
 });
 

@@ -1,11 +1,14 @@
 // Builds, runs, tests and debugs the open project with the real Swift toolchain.
 import type { ChildProcess } from 'node:child_process';
-import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import * as pty from 'node-pty';
 import type { Events } from '@shared/ipc';
 import type { Breakpoint, BuildReport, Issue, Severity, TestCase } from '@shared/types';
 import { Dap } from './dap';
+import { readCoverage, readEvents } from './testing';
 import { killTree, run, type Toolchain } from './toolchain';
 import type { Workspace } from './workspace';
 
@@ -65,16 +68,27 @@ export class Builder {
     this.emit('build:report', { ...r });
     return r;
   }
-  private finish(r: BuildReport, ok: boolean): BuildReport {
+  private finish(r: BuildReport, ok: boolean, more: Issue[] = []): BuildReport {
     r.finishedAt = Date.now();
     r.status = this.cancelled ? 'cancelled' : ok ? 'succeeded' : 'failed';
-    r.issues = parseIssues(r.log);
+    r.issues = [...parseIssues(r.log), ...more];
     this.emit('build:report', { ...r });
     return r;
   }
 
+  private queue: Promise<unknown> = Promise.resolve();
+  /** SwiftPM locks its build folder, so listing tests and building take turns. */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const p = this.queue.then(work, work);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+
   /** Runs a tool, streaming its output into the report. */
   private exec(r: BuildReport, tool: string, args: string[], onLine?: (line: string) => void): Promise<boolean> {
+    return this.exclusive(() => (this.cancelled ? Promise.resolve(false) : this.stream(r, tool, args, onLine)));
+  }
+  private stream(r: BuildReport, tool: string, args: string[], onLine?: (line: string) => void): Promise<boolean> {
     const note = (text: string) => { r.log += text; this.emit('build:output', { id: r.id, text }); };
     note(`$ ${tool} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}\n`);
     return new Promise((resolve) => {
@@ -250,32 +264,78 @@ export class Builder {
 
   // MARK: Tests
 
-  async listTests(): Promise<TestCase[]> {
+  // Listing and running share build settings, so switching between them does not rebuild.
+  async listTests(coverage: boolean): Promise<TestCase[]> {
     const p = this.workspace.project!;
     if (p.kind !== 'package' || !p.trusted || this.previewOnly || !p.targets.some((t) => t.type === 'test')) return [];
-    const r = await this.toolchain.run('swift', ['test', 'list'], p.root);
+    const r = await this.exclusive(() => this.toolchain.run('swift', ['test', 'list', ...(coverage ? ['--enable-code-coverage'] : [])], p.root));
     if (r.code !== 0) throw new Error(parseIssues(r.stdout + r.stderr)[0]?.message ?? 'The tests did not build');
-    this.tests = parseTestList(r.stdout);
+    const known = new Map(this.tests.map((t) => [t.id, t]));
+    this.tests = parseTestList(r.stdout).map((t) => ({ ...known.get(t.id), ...t }));
     return this.tests;
   }
 
-  async test(filter?: string): Promise<BuildReport> {
+  private streams: Promise<boolean> | null = null;
+  async test(filter: string | undefined, coverage: boolean): Promise<BuildReport> {
     this.begin();
-    const r = this.report('test', filter ? `Test ${filter}` : `Test ${this.workspace.project!.name}`);
+    const { root, targets, name } = this.workspace.project!;
+    const r = this.report('test', filter ? `Test ${filter}` : `Test ${name}`);
     if (this.previewOnly) { r.log += 'error: Tests for SwiftUI projects need a cloud build\n'; return this.finish(r, false); }
-    const args = filter ? ['--filter', `^${filter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`] : [];
+    // Swift before 6.3 has no event stream, so its output is read instead.
+    this.streams ??= this.toolchain.run('swift', ['test', '--help-hidden'], root).then((h) => h.stdout.includes('--event-stream-output-path'));
+    const stream = (await this.streams) ? join(await mkdtemp(join(tmpdir(), 'wincode-test-')), 'events.jsonl') : null;
+    const args = ['test'];
+    if (coverage) args.push('--enable-code-coverage');
+    if (stream) args.push('--event-stream-output-path', stream, '--event-stream-version', '0');
+    if (filter) args.push('--filter', `^${filter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${/[./]$/.test(filter) ? '' : '(/|$)'}`);
+    const products = coverage ? (await this.exclusive(() => this.toolchain.run('swift', ['build', '--show-bin-path'], root))).stdout.trim() : '';
+    // Data left over from an earlier run would be counted again.
+    if (products) await rm(join(products, 'codecov'), { recursive: true, force: true });
+
+    const issues: Issue[] = [];
+    const update = (t: TestCase, patch: Partial<TestCase>) => { Object.assign(t, patch); this.emit('test:update', { ...t }); };
+    const started = new Map<string, number>();
+    let read = 0;
+    const pull = async () => {
+      const all = await readFile(stream!, 'utf8').catch(() => '');
+      const end = all.lastIndexOf('\n') + 1;
+      const fresh = all.slice(read, end);
+      read = Math.max(read, end);
+      for (const e of readEvents(fresh, started)) {
+        const t = this.tests.find((x) => x.id === e.id);
+        if (e.issue) issues.push(e.issue);
+        if (t) update(t, e.issue ? { message: t.message ? `${t.message}\n${e.issue.message}` : e.issue.message } : { ...(e.status ? { status: e.status, duration: e.duration } : {}), ...(e.status === 'running' ? { message: undefined } : {}), ...(e.file ? { file: e.file, line: e.line } : {}) });
+      }
+    };
+    const timer = stream ? setInterval(() => void pull(), 200) : null;
     let message = '';
-    const ok = await this.exec(r, 'swift', ['test', ...args], (line) => {
-      const issue = /recorded an issue at ([^:]+:\d+):\d+: (.+)$/.exec(line) ?? /: error: [\w.]+ : (.+)$/.exec(line);
-      if (issue) message = issue.at(-1)!;
+    const ok = await this.exec(r, 'swift', args, (line) => {
+      const xc = /^(.+\.swift):(\d+): error: ([\w.]+) : (.+)$/.exec(line);
+      if (xc) { message = xc[4]; issues.push({ severity: 'error', message: xc[4], file: xc[1], line: Number(xc[2]), source: 'test' }); }
+      const st = stream ? null : /recorded an issue at ([^:]+:\d+):\d+: (.+)$/.exec(line);
+      if (st) message = st[2];
+      if (stream && !line.includes('Test Case ')) return;
       const t = parseTestLine(line);
       const known = t && this.tests.find((x) => x.name === t.name && (!t.suite || x.suite === t.suite));
       if (!t || !known) return;
-      Object.assign(known, { status: t.status, duration: t.duration, message: t.status === 'failed' ? message : undefined });
+      update(known, { status: t.status, duration: t.duration, message: t.status === 'failed' ? message : undefined });
       message = '';
-      this.emit('test:update', { ...known });
     });
-    return this.finish(r, ok);
+    if (timer) { clearInterval(timer); await pull(); await rm(dirname(stream!), { recursive: true, force: true }); }
+    if (products && !this.cancelled) await this.coverage(r, products, targets.filter((t) => t.type === 'test').map((t) => t.name));
+    return this.finish(r, ok, issues);
+  }
+
+  /** SwiftPM only writes a report when every test passes, so this merges the raw data itself. */
+  private async coverage(r: BuildReport, products: string, targets: string[]) {
+    const raw = (await readdir(join(products, 'codecov')).catch(() => [])).filter((f) => f.endsWith('.profraw')).map((f) => join(products, 'codecov', f));
+    const binaries = targets.flatMap((t) => [`${t}.dll`, `${t}.exe`]).concat(`${this.workspace.project!.name}PackageTests.xctest`).map((f) => join(products, f)).filter(existsSync);
+    if (!raw.length || !binaries.length) return;
+    const merged = join(products, 'codecov', 'wincode.profdata');
+    const m = await this.toolchain.run('llvm-profdata', ['merge', '-sparse', ...raw, '-o', merged]);
+    const x = m.code === 0 ? await this.toolchain.run('llvm-cov', ['export', '-instr-profile', merged, binaries[0], ...binaries.slice(1).flatMap((b) => ['-object', b])]) : m;
+    if (x.code === 0) this.emit('test:coverage', readCoverage(x.stdout, this.workspace.root));
+    else r.log += `warning: Code coverage could not be read: ${x.stderr.trim().split('\n')[0]}\n`;
   }
 
   dispose() { this.stop(); this.dap?.kill(); if (this.stats) clearInterval(this.stats); }

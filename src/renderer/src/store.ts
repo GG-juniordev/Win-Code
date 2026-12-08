@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import type { Bridge } from '@shared/ipc';
 import type { PreviewConfig } from '@shared/previewProtocol';
-import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type Project, type Settings, type TestCase, type InstalledExtension } from '@shared/types';
+import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileCoverage, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type Project, type Settings, type TestCase, type InstalledExtension } from '@shared/types';
 
 declare global { interface Window { wincode: Bridge } }
 export const api = window.wincode;
@@ -62,6 +62,7 @@ export interface State {
   busy: boolean;
 
   tests: TestCase[] | null;
+  coverage: FileCoverage[];
   testError: string;
   breakpoints: Breakpoint[];
   breakpointsOn: boolean;
@@ -97,7 +98,7 @@ export const useStore = create<State>(() => ({
   sizes: stored('sizes', { left: 250, right: 260, bottom: 190, canvas: 420 }), dialog: null,
   groups: [{ tabs: [], active: null }], activeGroup: 0, dirty: {}, cursor: null, selection: null, blame: false,
   buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, extensions: [], reports: [], activity: 'Ready', busy: false,
-  tests: null, testError: '', breakpoints: [], breakpointsOn: true, bookmarks: [],
+  tests: null, coverage: [], testError: '', breakpoints: [], breakpointsOn: true, bookmarks: [],
   running: null, paused: null, stats: [], console: [],
   destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '' }, languages: [], previews: [], previewError: '', unsupported: [], latency: null,
   git: null, lspReady: false, toast: null, question: null,
@@ -146,7 +147,7 @@ export const allIssues = (s: Pick<State, 'buildIssues' | 'lspIssues' | 'previewI
   const live = Object.values(s.lspIssues).flat();
   const covered = new Set(Object.keys(s.lspIssues).map((f) => f.toLowerCase()));
   // The language server is fresher than the last build for files it has checked.
-  return [...live, ...s.buildIssues.filter((i) => i.severity !== 'note' && !(i.file && covered.has(i.file.toLowerCase()))), ...s.previewIssues, ...Object.values(s.lintIssues).flat()];
+  return [...live, ...s.buildIssues.filter((i) => i.severity !== 'note' && (i.source === 'test' || !(i.file && covered.has(i.file.toLowerCase())))), ...s.previewIssues, ...Object.values(s.lintIssues).flat()];
 };
 
 export const activeTab = (s: State): string | null => s.groups[s.activeGroup]?.active ?? null;

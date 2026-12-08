@@ -3,7 +3,8 @@ import { StringsEditor } from './StringsEditor';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Columns2, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { FileNode, Issue } from '@shared/types';
-import { toggleBreakpoint, updateSettings } from './actions';
+import { runTests, toggleBreakpoint, updateSettings } from './actions';
+import { findTests, matching, statusOf, targetOf, type FoundTest } from './tests';
 import { formatterFor } from './formatting';
 import { active, docFor, editorOptions, ensureDoc, monaco, insertSnippet, LIBRARY_MIME } from './editor';
 import { symbols, type SymbolNode } from './lsp';
@@ -104,6 +105,9 @@ function CodeEditor({ path }: { path: string }) {
   const views = useRef(new Map<string, monaco.editor.ICodeEditorViewState | null>());
   const marks = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const changes = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const diamonds = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const found = useRef<FoundTest[]>([]);
+  const [edits, setEdits] = useState(0);
   const shown = useRef('');
   const [ready, setReady] = useState('');
   const [layout, setLayout] = useState(0);
@@ -126,6 +130,8 @@ function CodeEditor({ path }: { path: string }) {
   const build = useStore((s) => s.buildIssues);
   const preview = useStore((s) => s.previewIssues);
   const lint = useStore((s) => s.lintIssues);
+  const tests = useStore((s) => s.tests);
+  const coverage = useStore((s) => s.coverage);
   const cursor = useStore((s) => s.cursor);
   const blame = useStore((s) => s.blame);
   const git = useStore((s) => s.git);
@@ -136,6 +142,7 @@ function CodeEditor({ path }: { path: string }) {
     active.editor = editor;
     marks.current = editor.createDecorationsCollection();
     changes.current = editor.createDecorationsCollection();
+    diamonds.current = editor.createDecorationsCollection();
     roomy.current = editor.getLayoutInfo().width >= MINIMAP_FROM;
     minimap.current = null;
     fitMinimap();
@@ -144,11 +151,17 @@ function CodeEditor({ path }: { path: string }) {
     editor.onDidFocusEditorText(() => { active.editor = editor; });
     editor.onDidScrollChange(moved);
     editor.onDidLayoutChange((info) => { roomy.current = info.width >= MINIMAP_FROM; fitMinimap(); moved(); });
-    editor.onDidChangeModelContent(moved);
+    let typing = 0;
+    editor.onDidChangeModelContent(() => { moved(); clearTimeout(typing); typing = window.setTimeout(() => setEdits((n) => n + 1), 300); });
     editor.onDidChangeCursorPosition((e) => { if (shown.current) set({ cursor: { file: shown.current, line: e.position.lineNumber, column: e.position.column } }); });
     editor.onMouseDown((e) => {
       const T = monaco.editor.MouseTargetType;
-      if ((e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.GUTTER_GLYPH_MARGIN) && e.event.leftButton && e.target.position) toggleBreakpoint(shown.current, e.target.position.lineNumber);
+      if ((e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.GUTTER_GLYPH_MARGIN) && e.event.leftButton && e.target.position) {
+        const line = e.target.position.lineNumber;
+        const test = found.current.find((t) => t.line === line);
+        if (test) void runTests(`${targetOf(shown.current)}.${test.name}${test.suite ? '/' : ''}`);
+        else toggleBreakpoint(shown.current, line);
+      }
     });
     return () => { cancelAnimationFrame(frame); if (active.editor === editor) active.editor = null; editor.dispose(); };
   }, []);
@@ -196,6 +209,22 @@ function CodeEditor({ path }: { path: string }) {
       ...(current?.file?.toLowerCase() === path.toLowerCase() ? [{ range: line(current.line), options: { isWholeLine: true, className: 'paused-line' } }] : []),
     ]);
   }, [ready, path, breakpoints, on, bookmarks, lsp, build, preview, lint, paused]);
+
+  // Diamonds that run tests, and the lines the last test run covered.
+  useEffect(() => {
+    if (ready !== path) return;
+    const model = docFor(path)?.model;
+    const target = targetOf(path);
+    found.current = model && target && path.endsWith('.swift') ? findTests(model.getValue()) : [];
+    const ran = coverage.find((f) => f.path.toLowerCase() === path.toLowerCase());
+    diamonds.current?.set([
+      ...found.current.map((t) => {
+        const status = statusOf(matching(tests ?? [], target, t));
+        return { range: new monaco.Range(t.line, 1, t.line, 1), options: { lineNumberClassName: `test-diamond ${status ?? ''}`, lineNumberHoverMessage: { value: `${t.suite ? 'Run tests in' : 'Run'} ${t.name}${status ? ` (last run ${status})` : ''}` } } };
+      }),
+      ...(ran && model ? Object.entries(ran.lines).filter(([n]) => Number(n) <= model.getLineCount()).map(([n, count]) => ({ range: new monaco.Range(Number(n), 1, Number(n), 1), options: { isWholeLine: true, className: count ? 'covered-line' : 'uncovered-line', hoverMessage: { value: count ? `Ran ${count} ${count === 1 ? 'time' : 'times'}` : 'Not run by any test' } } })) : []),
+    ]);
+  }, [ready, path, edits, tests, coverage]);
 
   // Blue change bars against the last commit, and optional per-line authors.
   useEffect(() => {

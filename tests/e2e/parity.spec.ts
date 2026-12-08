@@ -38,7 +38,7 @@ test.beforeAll(async () => {
   await dialog.getByRole('button', { name: 'Create' }).click();
   await expect(page.getByRole('tab', { name: 'ContentView.swift' })).toBeVisible();
 });
-test.afterAll(async () => { await page?.keyboard.press('Control+Alt+S').catch(() => {}); await page?.waitForTimeout(300).catch(() => {}); await app?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
+test.afterAll(async () => { await page?.keyboard.press('Control+Alt+S').catch(() => {}); await page?.waitForTimeout(300).catch(() => {}); await app?.close(); try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* The compiler can still hold files for a moment. */ } });
 
 test('edits a String Catalog and previews it in Arabic', async () => {
   writeFileSync(at('Demo/ContentView.swift'), 'import SwiftUI\n\nstruct ContentView: View {\n    @State private var count = 2\n    var body: some View {\n        VStack(alignment: .leading) {\n            Label("Welcome", systemImage: "star")\n            Text("\\(count) items")\n            Button("Add") { count += 1 }\n        }\n        .padding()\n    }\n}\n\n#Preview {\n    ContentView()\n}\n');
@@ -74,6 +74,33 @@ test('edits a String Catalog and previews it in Arabic', async () => {
   await page.getByLabel('Language', { exact: true }).selectOption('');
   await page.keyboard.press('Escape');
   await expect(canvas().getByText('Welcome')).toBeVisible();
+});
+
+test('runs tests from gutter diamonds with inline failures and coverage', async () => {
+  test.setTimeout(180_000);
+  await page.keyboard.press('Control+Shift+N');
+  const dialog = page.getByRole('dialog', { name: 'New Project' });
+  await dialog.getByText('Swift Package').click();
+  await dialog.getByLabel('Product name').fill('Kit');
+  await dialog.getByLabel('Location').fill(dir);
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByTitle('Kit').or(page.getByText('Kit').first()).first()).toBeVisible();
+  writeFileSync(join(dir, 'Kit/Sources/Kit/Grade.swift'), 'func grade(_ n: Int) -> String {\n    if n > 50 {\n        return "A"\n    }\n    return "B"\n}\n');
+  writeFileSync(join(dir, 'Kit/Tests/KitTests/GradeTests.swift'), 'import Testing\n@testable import Kit\n\n@Suite struct GradeTests {\n    @Test func good() {\n        #expect(grade(90) == "A")\n    }\n\n    @Test("Fails on purpose") func wrong() {\n        let result = grade(80)\n        #expect(result == "B")\n    }\n}\n');
+  await tree().getByRole('button', { name: 'GradeTests.swift', exact: true }).click({ timeout: 15_000 });
+  await expect(page.locator('.test-diamond')).toHaveCount(3);
+  await page.keyboard.press('Control+6');
+  await page.getByRole('button', { name: 'Gather code coverage' }).click();
+  await page.locator('.test-diamond').nth(1).click();
+  await expect(page.locator('.test-diamond.passed')).toHaveCount(2, { timeout: 120_000 });
+  await page.locator('.test-diamond').first().click();
+  await expect(page.locator('.test-diamond.failed')).toHaveCount(2, { timeout: 60_000 });
+  await expect(page.locator('.pill.error')).toContainText('result → "A"');
+  await expect(page.getByText('Code Coverage')).toBeVisible();
+  await shot('parity-tests');
+  await page.getByRole('button', { name: /Grade\.swift/ }).last().click();
+  await expect(page.locator('.uncovered-line').first()).toBeVisible();
+  await shot('parity-coverage');
 });
 
 test('logged no unexpected errors', () => { expect(problems).toEqual([]); });

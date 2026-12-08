@@ -180,8 +180,8 @@ const handlers: Handlers = {
   'build:run': (debug, args) => builder.run(debug, args),
   'build:stop': () => builder.stop(),
   'build:input': (text) => builder.input(text),
-  'test:list': () => builder.listTests(),
-  'test:run': (filter) => builder.test(filter),
+  'test:list': (coverage) => builder.listTests(coverage),
+  'test:run': (filter, coverage) => builder.test(filter, coverage),
   'debug:setBreakpoints': (b) => builder.setBreakpoints(b),
   'debug:request': (c, a) => builder.debugRequest(c, a ?? {}),
 

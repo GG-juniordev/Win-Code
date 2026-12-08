@@ -44,7 +44,7 @@ export interface Issue {
   file?: string;
   line?: number;
   column?: number;
-  source: 'build' | 'lsp' | 'preview' | 'lint';
+  source: 'build' | 'lsp' | 'preview' | 'lint' | 'test';
 }
 
 export interface BuildReport {
@@ -56,6 +56,14 @@ export interface BuildReport {
   status: 'running' | 'succeeded' | 'failed' | 'cancelled';
   log: string;
   issues: Issue[];
+}
+
+export interface FileCoverage {
+  path: string;
+  covered: number;
+  total: number;
+  /** How many times each executable line ran. */
+  lines: Record<number, number>;
 }
 
 export interface TestCase {
@@ -236,6 +244,7 @@ export interface Settings {
   tabWidth: number;
   formatOnSave: boolean;
   lineNumbers: boolean;
+  coverage: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -251,4 +260,5 @@ export const DEFAULT_SETTINGS: Settings = {
   tabWidth: 4,
   formatOnSave: false,
   lineNumbers: true,
+  coverage: false,
 };

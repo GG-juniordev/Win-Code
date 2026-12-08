@@ -110,5 +110,6 @@ export function setupFormatting() {
   setFormatter(async (model) => { await formatModel(model); });
   listeners.opened.add((path, model) => soon(path, model, 300));
   listeners.changed.add((path, model) => soon(path, model, 700));
+  listeners.changed.add((path) => { if (get().coverage.some((f) => f.path === path && Object.keys(f.lines).length)) set((s) => ({ coverage: s.coverage.map((f) => (f.path === path ? { ...f, lines: {} } : f)) })); });
   listeners.closed.add((path) => set((s) => { const lintIssues = { ...s.lintIssues }; delete lintIssues[path]; return { lintIssues }; }));
 }

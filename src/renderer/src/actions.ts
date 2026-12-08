@@ -19,9 +19,9 @@ export async function openProject(path: string) {
   let session: Partial<Session> = {};
   try { session = JSON.parse(localStorage.getItem(sessionKey(project.root)) ?? '{}'); } catch { /* Start fresh. */ }
   set({
-    project, tree: await api.invoke('fs:tree'), dialog: project.trusted ? null : 'trust', groups: [{ tabs: [], active: null }], activeGroup: 0, buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, reports: [], tests: null, testError: '', console: [],
+    project, tree: await api.invoke('fs:tree'), dialog: project.trusted ? null : 'trust', groups: [{ tabs: [], active: null }], activeGroup: 0, buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, reports: [], tests: null, coverage: [], testError: '', console: [],
     running: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: project.usesSwiftUI, destination: project.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC,
-    preview: { ...get().preview, selected: 0, selectable: false, ios: savedIOS(project.root) },
+    preview: { ...get().preview, selected: 0, selectable: false, language: '', ios: savedIOS(project.root) },
   });
   void refreshGit();
   if (project.trusted) await ready(project);
@@ -135,15 +135,20 @@ export async function stopApp() {
   await api.invoke('build:stop');
 }
 
-export async function loadTests() {
+let listing: Promise<void> | null = null;
+export const loadTests = () => (listing ??= listTests().finally(() => { listing = null; }));
+async function listTests() {
   set({ testError: '' });
-  const tests = await api.invoke('test:list').catch((e: Error) => { set({ testError: e.message }); return [] as TestCase[]; });
+  const tests = await api.invoke('test:list', get().settings.coverage).catch((e: Error) => { set({ testError: e.message }); return [] as TestCase[]; });
   set({ tests });
 }
 export async function runTests(filter?: string) {
-  if (!get().tests?.length) await loadTests();
+  if (get().busy) return;
+  // New or renamed tests have to be listed before their results can be shown.
+  if (!get().tests?.length || (filter && !get().tests!.some((t) => t.id.startsWith(filter)))) { set({ activity: 'Building Tests…' }); await loadTests(); }
+  if (get().testError) { set({ activity: 'Test Failed' }); return; }
   set((s) => ({ navigator: 'tests', navigatorOpen: true, tests: s.tests?.map((t) => (!filter || t.id.startsWith(filter) ? { ...t, status: 'running', message: undefined } : t)) ?? null }));
-  const r = await job(`Testing ${name()}…`, () => api.invoke('test:run', filter));
+  const r = await job(`Testing ${name()}…`, () => api.invoke('test:run', filter, get().settings.coverage));
   set((s) => ({ activity: r?.status === 'succeeded' ? 'Test Succeeded' : 'Test Failed', tests: s.tests?.map((t) => (t.status === 'running' ? { ...t, status: undefined } : t)) ?? null }));
 }
 
@@ -225,6 +230,7 @@ export function setupEvents() {
     if (event === 'stopped') void stopped(body);
     if (event === 'continued') set({ paused: null, activity: `Running ${name()} on My PC` });
   });
+  api.on('test:coverage', (files) => set((s) => ({ coverage: files.length ? files : s.coverage })));
   api.on('test:update', (t) => set((s) => ({ tests: s.tests?.map((x) => (x.id === t.id ? t : x)) ?? null })));
   api.on('devices:changed', (devices) => set((s) => ({ devices, ...(s.destination.kind === 'device' && !devices.some((d) => d.id === s.destination.id) ? { destination: s.project?.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC } : {}) })));
   void api.invoke('devices:list').then((devices) => set({ devices }));

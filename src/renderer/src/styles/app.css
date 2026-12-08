@@ -148,6 +148,17 @@ iframe { border: 0; display: block; }
 .breakpoint { color: #fff !important; isolation: isolate; }
 .breakpoint::before { content: ''; position: absolute; inset: 2px -22px 2px 0; background: var(--accent); clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%); border-radius: 3px 0 0 3px; opacity: 0.9; z-index: -1; }
 .breakpoint.off::before { opacity: 0.3; }
+.test-diamond { color: transparent !important; cursor: pointer !important; }
+.test-diamond::after { content: ''; position: absolute; right: 0; top: 50%; width: 9px; height: 9px; border: 1.5px solid var(--text-tertiary); border-radius: 2px; transform: translateY(-50%) rotate(45deg); }
+.test-diamond:hover::after { border-color: var(--text); }
+.test-diamond.passed::after { background: var(--success); border-color: var(--success); }
+.test-diamond.failed::after { background: var(--error); border-color: var(--error); }
+.test-diamond.running::after { border-color: var(--accent); animation: pulse 0.8s infinite alternate; }
+@keyframes pulse { to { opacity: 0.3; } }
+.covered-line { box-shadow: inset 2px 0 color-mix(in srgb, var(--success) 70%, transparent); }
+.uncovered-line { box-shadow: inset 2px 0 var(--error); background: color-mix(in srgb, var(--error) 9%, transparent); }
+.meter { width: 44px; height: 4px; border-radius: 2px; background: var(--control-active); overflow: hidden; flex: none; }
+.meter i { display: block; height: 100%; background: var(--success); }
 .bookmark-glyph::after { content: ''; position: absolute; left: 4px; top: 4px; width: 7px; height: 10px; background: var(--warning); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 70%, 0 100%); }
 .paused-line { background: rgba(48, 209, 88, 0.16); }
 .error-line { background: var(--error-tint); }

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Bookmark, Bug, CircleCheck, CircleX, Cpu, Diamond, FileClock, FolderClosed, GitBranch, GitCommitHorizontal, Layers, MemoryStick, Play, Plus, RefreshCw, Search, Tag, TestTubeDiagonal, TriangleAlert, Archive, Undo2 } from 'lucide-react';
-import type { FileNode, GitCommit, GitFile, Issue, PackageDependency, SearchHit, SearchOptions } from '@shared/types';
-import { loadTests, refreshGit, refreshTree, runTests, selectFrame, toggleBookmark, toggleBreakpoint, updateBreakpoint } from './actions';
+import { Bookmark, Bug, CircleCheck, CircleX, Cpu, Diamond, FileClock, FolderClosed, GitBranch, GitCommitHorizontal, Layers, MemoryStick, Play, Plus, RefreshCw, Search, Tag, TestTubeDiagonal, TriangleAlert, Archive, Undo2, Percent } from 'lucide-react';
+import type { FileNode, GitCommit, GitFile, Issue, PackageDependency, TestCase, SearchHit, SearchOptions } from '@shared/types';
+import { loadTests, refreshGit, refreshTree, runTests, selectFrame, toggleBookmark, toggleBreakpoint, updateBreakpoint, updateSettings } from './actions';
+import { docFor } from './editor';
+import { findTests, targetOf } from './tests';
 import { commands } from './commands';
 import { closeTab, openFile, openTab } from './navigate';
 import { allIssues, api, attempt, baseName, confirmed, dirName, get, NAVIGATORS, set, useStore, type Navigator } from './store';
@@ -256,6 +258,17 @@ function IssueNav() {
 
 // MARK: Tests, debugging, breakpoints and reports
 
+const percent = (n: number, of: number) => `${of ? Math.round((n / of) * 100) : 0}%`;
+/** Opens a test's source, searching the test files when it has not run yet. */
+async function showTest(t: TestCase) {
+  if (t.file) { void openFile(t.file, t.line); return; }
+  const files = (n: FileNode): string[] => (n.children ?? []).flatMap((c) => (c.dir ? files(c) : c.name.endsWith('.swift') && targetOf(c.path) === t.target ? [c.path] : []));
+  for (const f of get().tree ? files(get().tree!) : []) {
+    const hit = findTests(docFor(f)?.model.getValue() ?? (await api.invoke('fs:read', f).catch(() => ''))).find((x) => !x.suite && `${t.target}.${x.name}` === t.id);
+    if (hit) { void openFile(f, hit.line); return; }
+  }
+}
+
 function TestNav() {
   const tests = useStore((s) => s.tests);
   const error = useStore((s) => s.testError);
@@ -265,6 +278,8 @@ function TestNav() {
   const [loading, setLoading] = useState(false);
   const load = async () => { setLoading(true); await loadTests(); setLoading(false); };
   useEffect(() => { if (!get().tests) void load(); }, []);
+  const coverage = useStore((s) => s.coverage);
+  const gather = useStore((s) => s.settings.coverage);
   const suites = new Map<string, NonNullable<typeof tests>>();
   for (const t of tests ?? []) if (t.name.toLowerCase().includes(filter.toLowerCase())) { const k = `${t.target}|${t.suite}`; suites.set(k, [...(suites.get(k) ?? []), t]); }
   const glyph = (s?: string) => (s === 'passed' ? <CircleCheck size={13} className="text-success" /> : s === 'failed' ? <CircleX size={13} className="text-error" /> : s === 'running' ? <RefreshCw size={12} className="animate-spin text-secondary" /> : <Diamond size={12} className="text-tertiary" />);
@@ -279,12 +294,14 @@ function TestNav() {
           return (
             <div key={key}>
               <div className="row font-medium" style={{ paddingLeft: 8 }}><Icon as={TestTubeDiagonal} size={13} /><span className="label">{suite}</span><button type="button" className="tool" aria-label={`Run ${suite}`} disabled={busy} onClick={() => void runTests(prefix)}><Play size={11} fill="currentColor" /></button></div>
-              {list.map((t) => <div key={t.id}><div className="row" style={{ paddingLeft: 24 }}>{glyph(t.status)}<span className="label">{t.name}</span>{t.duration !== undefined && <span className="meta">{t.duration.toFixed(3)}s</span>}<button type="button" className="tool" aria-label={`Run ${t.name}`} disabled={busy} onClick={() => void runTests(t.id)}><Play size={10} /></button></div>{t.message && <div className="row wrap text-error" style={{ paddingLeft: 42 }}>{t.message}</div>}</div>)}
+              {list.map((t) => <div key={t.id}><div className="row" style={{ paddingLeft: 24 }}>{glyph(t.status)}<button type="button" className="label text-left" onClick={() => void showTest(t)}>{t.name}</button>{t.duration !== undefined && <span className="meta">{t.duration.toFixed(3)}s</span>}<button type="button" className="tool" aria-label={`Run ${t.name}`} disabled={busy} onClick={() => void runTests(t.id)}><Play size={10} /></button></div>{t.message && <div className="row wrap text-error" style={{ paddingLeft: 42 }}>{t.message}</div>}</div>)}
             </div>
           );
         })}
+        {coverage.length > 0 && <><div className="heading">Code Coverage<span className="ml-auto tabular-nums">{percent(coverage.reduce((n, f) => n + f.covered, 0), coverage.reduce((n, f) => n + f.total, 0))}</span></div>
+          {coverage.map((f) => <button key={f.path} type="button" className="row" style={{ paddingLeft: 12 }} title={`${f.covered} of ${f.total} lines ran`} onClick={() => void openFile(f.path)}><FileIcon name={f.path} /><span className="label">{baseName(f.path)}</span><i className="meter"><i style={{ width: percent(f.covered, f.total) }} /></i><span className="meta" style={{ minWidth: 30, textAlign: 'right' }}>{percent(f.covered, f.total)}</span></button>)}</>}
       </List>
-      <Bar><button type="button" className="tool" aria-label="Reload tests" title="Reload tests" onClick={() => void load()}><RefreshCw size={12} /></button><FilterField value={filter} onChange={setFilter} /><button type="button" className="tool" aria-label="Run all tests" title="Run all tests" disabled={busy || !tests?.length} onClick={() => void runTests()}><Play size={12} fill="currentColor" /></button></Bar>
+      <Bar><button type="button" className={`tool ${gather ? 'on' : ''}`} aria-label="Gather code coverage" title="Gather code coverage" aria-pressed={gather} onClick={() => void updateSettings({ coverage: !gather })}><Percent size={12} /></button><button type="button" className="tool" aria-label="Reload tests" title="Reload tests" onClick={() => void load()}><RefreshCw size={12} /></button><FilterField value={filter} onChange={setFilter} /><button type="button" className="tool" aria-label="Run all tests" title="Run all tests" disabled={busy || !tests?.length} onClick={() => void runTests()}><Play size={12} fill="currentColor" /></button></Bar>
     </>
   );
 }
