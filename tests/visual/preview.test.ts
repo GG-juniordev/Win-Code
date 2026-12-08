@@ -72,7 +72,7 @@ describe('preview runtime', () => {
 
   it('renders the control gallery', async () => {
     const r = await show(['Gallery.swift']);
-    expect(r.previews).toEqual(['Gallery', 'Tabs']);
+    expect(r.previews.map((p) => p.name)).toEqual(['Gallery', 'Tabs']);
     expect(r.unsupported).toEqual([]);
     await page.getByRole('button', { name: 'Prominent' }).click();
     await page.getByText('Count: 3').waitFor();

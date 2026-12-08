@@ -1,0 +1,247 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import * as pty from 'node-pty';
+import QRCode from 'qrcode';
+import type { Api, Channel, Events } from '@shared/ipc';
+import { DEFAULT_SETTINGS, type RecentProject, type Settings } from '@shared/types';
+import { Builder } from './services/build';
+import { GitHubActions } from './services/cloud';
+import { Framed } from './services/dap';
+import { DeviceManager } from './services/devices';
+import { Git } from './services/git';
+import { XcodeProject } from './services/pbxproj';
+import { PreviewServer } from './services/previewServer';
+import { killTree, Toolchain } from './services/toolchain';
+import { createProject, Workspace } from './services/workspace';
+
+if (process.env.WINCODE_USER_DATA) app.setPath('userData', process.env.WINCODE_USER_DATA);
+
+interface Saved { settings: Settings; recent: RecentProject[]; trusted: string[]; bounds?: Electron.Rectangle }
+const storePath = join(app.getPath('userData'), 'wincode.json');
+const saved: Saved = { settings: DEFAULT_SETTINGS, recent: [], trusted: [] };
+try { const s = JSON.parse(readFileSync(storePath, 'utf8')); Object.assign(saved, s, { settings: { ...DEFAULT_SETTINGS, ...s.settings } }); } catch { /* First launch. */ }
+const save = () => writeFileSync(storePath, JSON.stringify(saved, null, 2));
+
+let window: BrowserWindow | null = null;
+const emit = <E extends keyof Events>(event: E, payload: Events[E]) => { if (window && !window.isDestroyed()) window.webContents.send(event, payload); };
+
+const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources');
+const toolchain = new Toolchain(join(resources, 'swiftui'));
+const workspace = new Workspace(toolchain, (paths) => emit('fs:changed', { paths }));
+const builder = new Builder(toolchain, workspace, emit);
+const git = new Git(() => workspace.root);
+const cloud = new GitHubActions(() => { if (!workspace.project) throw new Error('No project is open'); return workspace.project; });
+const preview = new PreviewServer({ assets: join(__dirname, '../renderer'), port: 5179, onMessage: (m) => emit('preview:message', m), onInfo: (i) => emit('preview:info', i) });
+const devices = new DeviceManager(preview, join(app.getPath('userData'), 'tools'), (d) => emit('devices:changed', d), (text) => emit('devices:log', { text }));
+
+let lsp: Framed | null = null;
+function stopLsp() { const c = lsp?.child; lsp = null; if (c) killTree(c.pid); }
+function startLsp(): boolean {
+  stopLsp();
+  const p = workspace.project;
+  if (!p?.trusted) return false;
+  const flags = p.kind === 'package'
+    ? toolchain.stubFlags().flatMap((f) => ['-Xswiftc', f])
+    : ['--default-workspace-type', 'compilationDatabase', '--compilation-db-search-path', '.wincode'];
+  const io = new Framed(toolchain.spawn('sourcekit-lsp', flags, p.root));
+  io.onMessage = (m) => { if (lsp === io) emit('lsp:message', m); };
+  const gone = (code: number | null) => { if (lsp === io) { lsp = null; emit('lsp:exit', { code }); } };
+  io.child.on('exit', gone);
+  io.child.on('error', () => gone(null));
+  lsp = io;
+  return true;
+}
+
+const terminals = new Map<number, pty.IPty>();
+let nextTerminal = 1;
+
+function closeProject() {
+  builder.stop();
+  stopLsp();
+  for (const t of terminals.values()) t.kill();
+  terminals.clear();
+  workspace.close();
+}
+
+type Handlers = { [C in Channel]: (...args: Parameters<Api[C]>) => ReturnType<Api[C]> | Promise<ReturnType<Api[C]>> };
+
+const handlers: Handlers = {
+  'window:minimize': () => window?.minimize(),
+  'window:toggleMaximize': () => (window?.isMaximized() ? window.unmaximize() : window?.maximize()),
+  'window:close': () => window?.close(),
+  'app:openExternal': (url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); },
+  'app:reveal': (path) => shell.showItemInFolder(workspace.inside(path)),
+
+  'settings:get': () => saved.settings,
+  'settings:set': (patch) => { saved.settings = { ...saved.settings, ...patch }; nativeTheme.themeSource = saved.settings.appearance; save(); return saved.settings; },
+  'toolchain:info': () => toolchain.info(),
+
+  'project:recent': () => saved.recent.filter((r) => existsSync(r.path)),
+  'project:pick': async () => (await dialog.showOpenDialog(window!, { title: 'Open a Project', properties: ['openDirectory'] })).filePaths[0] ?? null,
+  'project:pickFolder': async () => (await dialog.showOpenDialog(window!, { title: 'Choose a Location', properties: ['openDirectory', 'createDirectory'] })).filePaths[0] ?? null,
+  'project:open': async (path) => {
+    closeProject();
+    const p = await workspace.open(path, false);
+    if (saved.trusted.includes(p.root)) { p.trusted = true; await workspace.refresh(); }
+    saved.recent = [{ path: p.projectFile ?? p.root, name: p.name, openedAt: Date.now() }, ...saved.recent.filter((r) => r.path !== (p.projectFile ?? p.root))].slice(0, 20);
+    save();
+    return p;
+  },
+  'project:trust': async () => {
+    const p = workspace.project!;
+    p.trusted = true;
+    if (!saved.trusted.includes(p.root)) saved.trusted.push(p.root);
+    save();
+    return workspace.refresh();
+  },
+  'project:close': closeProject,
+  'project:create': async (template, name, parent, prefix) => {
+    const path = await createProject(template, name, parent, prefix);
+    // Projects created here contain only our own template code.
+    saved.trusted.push(template === 'ios-app' ? dirname(path) : path);
+    save();
+    return path;
+  },
+  'project:settings': async () => {
+    const p = workspace.project;
+    return p?.projectFile ? new XcodeProject(await readFile(join(p.projectFile, 'project.pbxproj'), 'utf8'), p.root).settings() : {};
+  },
+  'project:setSetting': async (configuration, key, value) => {
+    const p = workspace.project;
+    if (!p?.projectFile) throw new Error('Only Xcode projects have build settings');
+    const file = join(p.projectFile, 'project.pbxproj');
+    await writeFile(file, new XcodeProject(await readFile(file, 'utf8'), p.root).withSetting(configuration, key, value));
+  },
+
+  'fs:tree': () => workspace.tree(),
+  'fs:read': (path) => workspace.read(path),
+  'fs:readDataUrl': (path) => workspace.readDataUrl(path),
+  'fs:write': (path, content) => workspace.write(path, content),
+  'fs:create': async (path, dir, content) => { await workspace.create(path, dir, content); await workspace.refresh(); },
+  'fs:rename': async (from, to) => { await workspace.rename(from, to); await workspace.refresh(); },
+  'fs:trash': async (path) => {
+    const full = workspace.inside(path);
+    if (full === workspace.root) throw new Error('The project folder cannot be deleted here');
+    await shell.trashItem(full);
+    await workspace.refresh();
+  },
+  'fs:stat': async (path) => { const s = await stat(workspace.inside(path)); return { size: s.size, mtime: s.mtimeMs, ctime: s.birthtimeMs }; },
+  'fs:importImage': async (imageset, scale) => {
+    const dir = workspace.inside(imageset);
+    const source = (await dialog.showOpenDialog(window!, { title: 'Choose an Image', filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'svg', 'pdf'] }], properties: ['openFile'] })).filePaths[0];
+    if (!source) return false;
+    const contents = join(dir, 'Contents.json');
+    const json = JSON.parse(await readFile(contents, 'utf8'));
+    const name = basename(source);
+    await copyFile(source, join(dir, name));
+    const slot = json.images?.find((i: any) => (i.scale ?? '') === scale);
+    if (slot) slot.filename = name;
+    else (json.images ??= []).push({ idiom: 'universal', filename: name, ...(scale ? { scale } : {}) });
+    await writeFile(contents, JSON.stringify(json, null, 2) + '\n');
+    return true;
+  },
+  'search:find': (o) => workspace.find(o),
+  'search:replace': (o, r, files) => workspace.replace(o, r, files),
+
+  'lsp:start': startLsp,
+  'lsp:send': (m) => lsp?.send(m as object),
+
+  'build:build': () => builder.build(),
+  'build:clean': () => builder.clean(),
+  'build:run': (debug, args) => builder.run(debug, args),
+  'build:stop': () => builder.stop(),
+  'build:input': (text) => builder.input(text),
+  'test:list': () => builder.listTests(),
+  'test:run': (filter) => builder.test(filter),
+  'debug:setBreakpoints': (b) => builder.setBreakpoints(b),
+  'debug:request': (c, a) => builder.debugRequest(c, a ?? {}),
+
+  'pty:start': (cols, rows) => {
+    const id = nextTerminal++;
+    const t = pty.spawn('powershell.exe', ['-NoLogo'], { name: 'xterm-256color', cols, rows, cwd: workspace.root, env: toolchain.env as Record<string, string> });
+    terminals.set(id, t);
+    t.onData((data) => emit('pty:data', { id, data }));
+    t.onExit(() => { terminals.delete(id); emit('pty:exit', { id }); });
+    return id;
+  },
+  'pty:write': (id, data) => terminals.get(id)?.write(data),
+  'pty:resize': (id, cols, rows) => { if (cols > 1 && rows > 1) terminals.get(id)?.resize(cols, rows); },
+  'pty:kill': (id) => terminals.get(id)?.kill(),
+
+  'git:status': () => git.status(),
+  'git:init': () => git.init(),
+  'git:stage': (p) => git.stage(p),
+  'git:unstage': (p) => git.unstage(p),
+  'git:discard': (p) => git.discard(p),
+  'git:commit': (m) => git.commit(m),
+  'git:show': (p, r) => git.show(p, r),
+  'git:log': (p) => git.log(p),
+  'git:commitDiff': (h) => git.commitDiff(h),
+  'git:branches': () => git.branches(),
+  'git:checkout': (b, c) => git.checkout(b, c),
+  'git:pull': () => git.pull(),
+  'git:push': () => git.push(),
+  'git:blame': (p) => git.blame(p),
+
+  'preview:info': () => preview.info(),
+  'preview:enableLan': async (on) => { await preview.expose(on ? 'all' : 'none'); return preview.info(); },
+  'preview:qr': (url) => QRCode.toDataURL(url, { margin: 1, width: 360 }),
+  'preview:send': (m) => preview.send(m),
+
+  'devices:list': () => devices.devices,
+  'devices:health': () => devices.health(),
+  'devices:launch': (id) => devices.launch(id),
+  'devices:startLog': (id) => devices.startLog(id),
+  'devices:stopLog': () => devices.stopLog(),
+
+  'cloud:status': () => cloud.status(),
+  'cloud:installWorkflow': () => cloud.install(),
+  'cloud:start': (signed) => cloud.start(signed),
+  'cloud:runs': () => cloud.runs(),
+  'cloud:log': (id) => cloud.log(id),
+  'cloud:download': (id) => cloud.download(id),
+};
+
+for (const [channel, handler] of Object.entries(handlers)) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    // Only the IDE's own page may call in; the embedded preview frame may not.
+    if (event.senderFrame !== window?.webContents.mainFrame) throw new Error('Not allowed');
+    try {
+      return { ok: true, value: await (handler as (...a: unknown[]) => unknown)(...args) };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+}
+
+function createWindow() {
+  nativeTheme.themeSource = saved.settings.appearance;
+  window = new BrowserWindow({
+    width: 1440, height: 900, ...saved.bounds, minWidth: 900, minHeight: 560, frame: false, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1F1F24' : '#FFFFFF', title: 'WinCode',
+    webPreferences: { preload: join(__dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
+  });
+  const state = () => emit('window:state', { maximized: window!.isMaximized(), focused: window!.isFocused() });
+  for (const e of ['maximize', 'unmaximize', 'focus', 'blur']) window.on(e as 'focus', state);
+  window.once('ready-to-show', () => window!.show());
+  window.on('close', () => { if (!window!.isMaximized()) { saved.bounds = window!.getBounds(); save(); } });
+  window.on('closed', () => { window = null; });
+  window.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  window.webContents.on('will-navigate', (e) => e.preventDefault());
+  window.webContents.session.setPermissionRequestHandler((_, permission, done) => done(permission === 'clipboard-sanitized-write'));
+  if (process.env.ELECTRON_RENDERER_URL) void window.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else void window.loadFile(join(__dirname, '../renderer/index.html'));
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { if (window?.isMinimized()) window.restore(); window?.focus(); });
+  void app.whenReady().then(async () => {
+    await preview.start();
+    devices.start();
+    createWindow();
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.on('will-quit', () => { closeProject(); builder.dispose(); devices.stop(); preview.stop(); });
+}

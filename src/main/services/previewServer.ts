@@ -118,15 +118,14 @@ export class PreviewServer {
     }
   }
 
-  /** Opens or closes the server on non-loopback addresses. */
-  async setLan(enabled: boolean) {
-    this.lanEnabled = enabled;
-    if (enabled) {
-      for (const a of lanAddresses()) if (!this.servers.has(a.address)) await this.listen(a.address, this.port).catch(() => {});
-    } else {
+  /** Chooses which non-loopback addresses can reach the server. `usb` never closes existing ones. */
+  async expose(scope: 'none' | 'usb' | 'all') {
+    if (scope === 'none') {
       for (const [host, server] of this.servers) if (host !== '127.0.0.1') { server.close(); server.closeAllConnections(); this.servers.delete(host); }
-      for (const c of this.clients.values()) if (!c.desktop) c.socket.terminate();
+    } else {
+      for (const a of lanAddresses()) if ((scope === 'all' || a.usb) && !this.servers.has(a.address)) await this.listen(a.address, this.port).catch(() => {});
     }
+    this.lanEnabled = this.servers.size > 1;
     this.changed();
   }
 

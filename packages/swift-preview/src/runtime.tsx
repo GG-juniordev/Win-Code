@@ -15,6 +15,11 @@ const desktop = params.has('canvas');
 const root = createRoot(document.getElementById('root')!);
 
 let socket: WebSocket | null = null;
+/** Fixed overrides used by the canvas to show variants side by side. */
+const override: Partial<PreviewConfig> = {
+  ...(params.has('scheme') ? { colorScheme: params.get('scheme') as 'light' | 'dark' } : {}),
+  ...(params.has('type') ? { dynamicType: Number(params.get('type')) } : {}),
+};
 let config: PreviewConfig = { selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false };
 let assets: PreviewAssets = { colors: {}, images: {} };
 let loaded = false;
@@ -94,7 +99,7 @@ function render() {
   } finally {
     rendering = false;
   }
-  if (pendingSentAt || error !== lastError || !desktop) send({ type: 'rendered', sentAt: pendingSentAt, previews: interp.previews.map((p) => p.name), unsupported: [...renderer.unsupported], error: error || undefined });
+  if (pendingSentAt || error !== lastError || !desktop) send({ type: 'rendered', sentAt: pendingSentAt, previews: interp.previews.map(({ name, file }) => ({ name, file })), unsupported: [...renderer.unsupported], error: error || undefined });
   pendingSentAt = 0;
   lastError = error;
   if (config.syncState) publishState();
@@ -115,7 +120,7 @@ function publishState() {
 function receive(m: ServerToRuntime) {
   switch (m.type) {
     case 'reset':
-      config = m.config;
+      config = { ...m.config, ...override };
       assets = m.assets;
       interp.setFiles(m.files);
       loaded = true;
@@ -128,7 +133,7 @@ function receive(m: ServerToRuntime) {
     case 'removeFile': interp.removeFile(m.path); break;
     case 'config':
       if (!m.config.syncState) sentState = new Map();
-      config = m.config;
+      config = { ...m.config, ...override };
       pendingSentAt = Date.now();
       break;
     case 'restart':

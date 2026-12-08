@@ -36,7 +36,7 @@ export type RuntimeToServer =
   | { type: 'log'; level: 'print' | 'error' | 'event'; text: string }
   | { type: 'state'; change: StateChange }
   | { type: 'select'; file: string; start: number; end: number; kind: string }
-  | { type: 'rendered'; sentAt: number; previews: string[]; unsupported: string[]; error?: string };
+  | { type: 'rendered'; sentAt: number; previews: { name: string; file: string }[]; unsupported: string[]; error?: string };
 
 export type ServerToIde = RuntimeToServer & { client: string; clientName: string; desktop: boolean };
 
@@ -73,7 +73,7 @@ export function parseRuntimeMessage(raw: string): RuntimeToServer | null {
         ? {
             type: 'rendered',
             sentAt: m.sentAt,
-            previews: m.previews.filter((p: unknown) => str(p, 200)).slice(0, 100),
+            previews: m.previews.filter((p: any) => p && str(p.name, 200) && str(p.file, 1000)).slice(0, 200).map((p: any) => ({ name: p.name, file: p.file })),
             unsupported: m.unsupported.filter((p: unknown) => str(p, 200)).slice(0, 100),
             error: str(m.error, 4000) ? m.error : undefined,
           }

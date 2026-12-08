@@ -31,6 +31,7 @@ export interface TypeInfo {
 
 export interface PreviewInfo {
   name: string;
+  file: string;
   build: () => Node[];
   layout: 'device' | 'fit';
   size?: [number, number];
@@ -91,7 +92,7 @@ export class Interp {
     for (const info of this.types.values()) {
       if (!info.inherits.includes('PreviewProvider')) continue;
       const decl = info.statics.get('previews');
-      if (decl?.get) this.previews.push({ name: info.name.replace(/_?Previews$/, '') || 'Preview', layout: 'device', build: () => this.buildBody(decl.get!, this.typeScope(info)) });
+      if (decl?.get) this.previews.push({ name: info.name.replace(/_?Previews$/, '') || 'Preview', file: info.file, layout: 'device', build: () => this.buildBody(decl.get!, this.typeScope(info)) });
     }
   }
 
@@ -104,6 +105,7 @@ export class Interp {
     const size = fixed?.k === 'call' ? (fixed.args.map((a) => (a.value.k === 'int' || a.value.k === 'float' ? a.value.v : 300)) as [number, number]) : undefined;
     this.previews.push({
       name: nameArg?.k === 'str' ? nameArg.parts.join('') : `Preview ${this.previews.length + 1}`,
+      file,
       layout: size || traits.some((t) => t.k === 'member' && t.name === 'sizeThatFitsLayout') ? 'fit' : 'device',
       size,
       build: () => this.buildBody(body.body, new Scope(this.globals, file)),

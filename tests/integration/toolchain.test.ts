@@ -1,0 +1,127 @@
+// Exercises the services against the real Swift toolchain and git.
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Builder, parseIssues, parseTestLine, parseTestList } from '../../src/main/services/build';
+import { Git } from '../../src/main/services/git';
+import { XcodeProject } from '../../src/main/services/pbxproj';
+import { run, Toolchain } from '../../src/main/services/toolchain';
+import { createProject, Workspace } from '../../src/main/services/workspace';
+
+const toolchain = new Toolchain(resolve('resources/swiftui'));
+const events: [string, any][] = [];
+const workspace = new Workspace(toolchain, () => {});
+const builder = new Builder(toolchain, workspace, (e, p) => events.push([e, p]));
+const output = () => events.filter(([e, p]) => e === 'run:output' && p.stream === 'stdout').map(([, p]) => p.text).join('');
+let dir = '';
+
+beforeAll(async () => { dir = await mkdtemp(join(tmpdir(), 'wincode-test-')); });
+afterAll(async () => { builder.dispose(); workspace.close(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {}); });
+
+describe('command line tool', () => {
+  it('builds, runs and streams output while the program is alive', async () => {
+    const root = await createProject('cli', 'Tool', dir, 'com.example');
+    await writeFile(join(root, 'Sources/Tool/main.swift'), 'import Foundation\nprint("ready")\nThread.sleep(forTimeInterval: 1.5)\nlet total = [1, 2, 3].reduce(0, +)\nprint("total", total)\n');
+    await workspace.open(root, true);
+    expect(workspace.project!.targets).toMatchObject([{ name: 'Tool', type: 'executable' }]);
+    const r = await builder.run(false, []);
+    expect(r.log.slice(-600)).toContain('Build complete');
+    expect(r.status).toBe('succeeded');
+    await expect.poll(output, { timeout: 8000 }).toContain('ready');
+    expect(events.some(([e]) => e === 'run:exited')).toBe(false);
+    await expect.poll(() => events.some(([e]) => e === 'run:exited'), { timeout: 8000 }).toBe(true);
+    expect(output()).toContain('total 6');
+  });
+
+  it('stops at a breakpoint and reads Swift variables', async () => {
+    events.length = 0;
+    await builder.setBreakpoints([{ file: join(workspace.root, 'Sources/Tool/main.swift'), line: 5, enabled: true }]);
+    await builder.run(true, []);
+    const stopped = () => events.find(([e, p]) => e === 'debug:event' && p.event === 'stopped')?.[1].body;
+    await expect.poll(stopped, { timeout: 30_000 }).toMatchObject({ reason: 'breakpoint' });
+    // Prints must reach the console before the program exits.
+    await expect.poll(output, { timeout: 5000 }).toContain('ready');
+    const { stackFrames } = (await builder.debugRequest('stackTrace', { threadId: stopped().threadId })) as any;
+    const value = (await builder.debugRequest('evaluate', { expression: 'total * 7', frameId: stackFrames[0].id, context: 'watch' })) as any;
+    expect(value.result).toBe('42');
+    await builder.debugRequest('continue', { threadId: stopped().threadId });
+    await expect.poll(() => events.some(([e]) => e === 'run:exited'), { timeout: 10_000 }).toBe(true);
+  });
+
+  it('reports compiler errors with locations', async () => {
+    await writeFile(join(workspace.root, 'Sources/Tool/main.swift'), 'let x: Int = "no"\n');
+    const r = await builder.build();
+    expect(r.status).toBe('failed');
+    expect(r.issues.find((i) => i.severity === 'error')).toMatchObject({ line: 1, message: expect.stringContaining('cannot convert') });
+  });
+});
+
+describe('library tests', () => {
+  it('lists and runs tests', async () => {
+    const root = await createProject('package', 'Lib', dir, 'com.example');
+    await writeFile(join(root, 'Tests/LibTests/Failing.swift'), 'import Testing\n@Suite struct Maths {\n  @Test func wrong() { #expect(1 == 2) }\n}\n');
+    await workspace.open(root, true);
+    const tests = await builder.listTests();
+    expect(tests.map((t) => t.name).sort()).toEqual(['greeting()', 'wrong()']);
+    events.length = 0;
+    const r = await builder.test();
+    expect(r.status).toBe('failed');
+    const done = Object.fromEntries(events.filter(([e]) => e === 'test:update').map(([, t]) => [t.name, t.status]));
+    expect(done).toEqual({ 'greeting()': 'passed', 'wrong()': 'failed' });
+  });
+});
+
+describe('iOS app project', () => {
+  it('creates, type-checks and edits an Xcode project', async () => {
+    const path = await createProject('ios-app', 'Demo', dir, 'com.example');
+    await workspace.open(path, true);
+    expect(workspace.project).toMatchObject({ name: 'Demo', kind: 'xcodeproj', usesSwiftUI: true, targets: [{ name: 'Demo', type: 'app' }] });
+    const r = await builder.build();
+    expect(r.issues).toEqual([]);
+    expect(r.status).toBe('succeeded');
+    const file = join(path, 'project.pbxproj');
+    const before = await readFile(file, 'utf8');
+    const p = new XcodeProject(before, workspace.root);
+    expect(p.settings().Debug.PRODUCT_BUNDLE_IDENTIFIER).toBe('com.example.Demo');
+    const after = p.withSetting('Debug', 'MARKETING_VERSION', '2.5 beta');
+    expect(new XcodeProject(after, workspace.root).settings().Debug.MARKETING_VERSION).toBe('2.5 beta');
+    expect(new XcodeProject(after, workspace.root).settings().Release.MARKETING_VERSION).toBe('1.0');
+    expect(after.split('\n').filter((l, i) => l !== before.split('\n')[i])).toHaveLength(1);
+  });
+  it('keeps file access inside the project', () => {
+    expect(() => workspace.inside('..\\other')).toThrow(/outside/);
+    expect(() => workspace.inside('C:\\Windows\\win.ini')).toThrow(/outside/);
+  });
+});
+
+describe('git', () => {
+  it('stages, commits, branches and blames', async () => {
+    const root = await mkdtemp(join(dir, 'repo-'));
+    const git = new Git(() => root);
+    await git.init();
+    await run('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
+    await run('git', ['config', 'user.name', 'Test'], { cwd: root });
+    await writeFile(join(root, 'a b.txt'), 'one\n');
+    expect((await git.status()).files).toEqual([{ path: 'a b.txt', index: '.', worktree: '?' }]);
+    await git.stage(['a b.txt']);
+    await git.unstage(['a b.txt']);
+    await git.stage(['a b.txt']);
+    await git.commit('First "commit"');
+    await writeFile(join(root, 'a b.txt'), 'one\ntwo\n');
+    expect((await git.status()).files[0]).toMatchObject({ worktree: 'M' });
+    expect(await git.show(join(root, 'a b.txt'), 'HEAD')).toBe('one\n');
+    await git.checkout('feature', true);
+    expect((await git.branches()).local.sort()).toEqual(['feature', 'main']);
+    expect((await git.log())[0].subject).toBe('First "commit"');
+    expect((await git.blame(join(root, 'a b.txt')))[0]).toMatchObject({ line: 1, author: 'Test' });
+  });
+});
+
+describe('parsers', () => {
+  it('parses diagnostics and test output', () => {
+    expect(parseIssues('C:\\a b\\x.swift:3:5: error: bad\n  |  `- error: bad\nC:\\a b\\x.swift:3:5: error: bad\n')).toHaveLength(1);
+    expect(parseTestList('LibTests.MathTests/testAdd\nLibTests.free()\nBuild complete!')).toMatchObject([{ suite: 'MathTests', name: 'testAdd' }, { suite: 'LibTests', name: 'free()' }]);
+    expect(parseTestLine("Test Case 'MathTests.testAdd' passed (0.002 seconds)")).toMatchObject({ suite: 'MathTests', name: 'testAdd', status: 'passed' });
+  });
+});
