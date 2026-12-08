@@ -64,7 +64,8 @@ export function TooltipHost() {
     const track = (e: PointerEvent) => { x = e.clientX; };
     const leave = () => { over = null; hide(true); };
     // A pressed control keeps quiet until the pointer leaves it.
-    const dismiss = () => hide(false);
+    // Focus moving inside the page also arrives here as a blur; only the window losing it counts.
+    const dismiss = (e: Event) => { if (e.type !== 'blur' || e.target === window) hide(false); };
     addEventListener('pointerover', enter, true);
     addEventListener('pointermove', track, { capture: true, passive: true });
     document.documentElement.addEventListener('pointerleave', leave);

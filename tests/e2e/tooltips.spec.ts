@@ -42,6 +42,8 @@ test('waits, then shows the label and shortcut in the specified style', async ()
   }));
   await nav('Bookmarks').hover();
   await page.waitForTimeout(250);
+  // Focus moving elsewhere in the page must not cancel a tooltip that is about to appear.
+  await page.evaluate(() => { const i = document.querySelector<HTMLElement>('.filter input')!; i.focus(); i.blur(); });
   await expect(tip()).toHaveCount(0);
   await expect(tip()).toHaveText('BookmarksCtrl+3');
   // The highlight fades in once and stays, also while the tooltip appears.
