@@ -1,0 +1,10 @@
+node_modules/
+out/
+dist/
+release/
+.build/
+.wincode/
+*.log
+test-results/
+.venv/
+resources/swiftui/
