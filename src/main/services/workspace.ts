@@ -262,7 +262,8 @@ export async function createProject(template: TemplateId, name: string, parent: 
   if (!/^[A-Za-z][\w-]*(\.[A-Za-z][\w-]*)*$/.test(bundlePrefix)) throw new Error('The organization identifier should look like com.example');
   const root = join(resolve(parent), name);
   await mkdir(root).catch((e) => { throw new Error(e.code === 'EEXIST' ? `“${name}” already exists in that folder` : e.message); });
-  for (const [path, content] of Object.entries(templateFiles(template, name, bundlePrefix))) {
+  const showcase = template === 'showcase' ? (await import('./showcase')).SHOWCASE : {};
+  for (const [path, content] of Object.entries(templateFiles(template, name, bundlePrefix, showcase))) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), content);
   }

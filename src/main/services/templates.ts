@@ -5,17 +5,14 @@ const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
 const INFO = { author: 'xcode', version: 1 };
 const header = (file: string, name: string) => `//\n//  ${file}\n//  ${name}\n//\n\n`;
 
-// The showcase app lives in examples/, where it is also the preview engine's stress test.
-const SHOWCASE = import.meta.glob('../../../examples/PulseGlassDemo/PulseGlassDemo/**/*.{swift,json}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
-
-export function templateFiles(template: TemplateId, name: string, bundlePrefix: string): Record<string, string> {
+export function templateFiles(template: TemplateId, name: string, bundlePrefix: string, showcase: Record<string, string> = {}): Record<string, string> {
   const type = name.replace(/\W/g, '_');
   const ignore = '.build/\n.swiftpm/\n.wincode/\nDerivedData/\nxcuserdata/\n*.xcuserstate\n';
   if (template === 'showcase') {
     return {
       '.gitignore': ignore,
       [`${name}.xcodeproj/project.pbxproj`]: pbxproj(name, `${bundlePrefix}.${name.replace(/_/g, '-')}`, '17.0'),
-      ...Object.fromEntries(Object.entries(SHOWCASE).map(([path, text]) => [`${name}/${path.split('/PulseGlassDemo/PulseGlassDemo/')[1]}`.replace('PulseGlassDemoApp', `${type}App`), text.replace(/PulseGlassDemoApp/g, `${type}App`)])),
+      ...Object.fromEntries(Object.entries(showcase).map(([path, text]) => [`${name}/${path.split('/PulseGlassDemo/PulseGlassDemo/')[1]}`.replace('PulseGlassDemoApp', `${type}App`), text.replace(/PulseGlassDemoApp/g, `${type}App`)])),
     };
   }
   if (template === 'ios-app') {
