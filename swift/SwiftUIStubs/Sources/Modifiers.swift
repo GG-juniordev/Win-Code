@@ -168,7 +168,7 @@ extension View {
     public func focused<V: Hashable>(_ binding: FocusState<V>.Binding, equals value: V) -> some View { _StubView() }
     public func swipeActions<T: View>(@ViewBuilder content: () -> T) -> some View { _StubView() }
     public func contextMenu<M: View>(@ViewBuilder menuItems: () -> M) -> some View { _StubView() }
-    public func searchable(text: Binding<String>, prompt: String = "Search") -> some View { _StubView() }
+    public func searchable(text: Binding<String>, prompt: some _Title = "Search") -> some View { _StubView() }
     public func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some View { _StubView() }
     public func environment<T: AnyObject & Observable>(_ object: T?) -> some View { _StubView() }
     public func environmentObject<T: ObservableObject>(_ object: T) -> some View { _StubView() }
@@ -177,7 +177,7 @@ extension View {
 // MARK: - Navigation and presentation
 
 extension View {
-    public func navigationTitle(_ title: String) -> some View { _StubView() }
+    public func navigationTitle(_ title: some _Title) -> some View { _StubView() }
     public func navigationBarTitleDisplayMode(_ mode: _TitleDisplayMode) -> some View { _StubView() }
     public func navigationBarHidden(_ hidden: Bool) -> some View { _StubView() }
     public func navigationBarBackButtonHidden(_ hidden: Bool = true) -> some View { _StubView() }
@@ -188,9 +188,9 @@ extension View {
     public func sheet<C: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> C) -> some View { _StubView() }
     public func sheet<I: Identifiable, C: View>(item: Binding<I?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (I) -> C) -> some View { _StubView() }
     public func fullScreenCover<C: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> C) -> some View { _StubView() }
-    public func alert<A: View>(_ title: String, isPresented: Binding<Bool>, @ViewBuilder actions: () -> A) -> some View { _StubView() }
-    public func alert<A: View, M: View>(_ title: String, isPresented: Binding<Bool>, @ViewBuilder actions: () -> A, @ViewBuilder message: () -> M) -> some View { _StubView() }
-    public func confirmationDialog<A: View>(_ title: String, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: () -> A) -> some View { _StubView() }
+    public func alert<A: View>(_ title: some _Title, isPresented: Binding<Bool>, @ViewBuilder actions: () -> A) -> some View { _StubView() }
+    public func alert<A: View, M: View>(_ title: some _Title, isPresented: Binding<Bool>, @ViewBuilder actions: () -> A, @ViewBuilder message: () -> M) -> some View { _StubView() }
+    public func confirmationDialog<A: View>(_ title: some _Title, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: () -> A) -> some View { _StubView() }
     public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { _StubView() }
     public func presentationDragIndicator(_ visibility: Visibility) -> some View { _StubView() }
 }
@@ -219,9 +219,12 @@ extension View {
     public func textInputAutocapitalization(_ value: TextInputAutocapitalization?) -> some View { _StubView() }
     public func autocorrectionDisabled(_ disable: Bool = true) -> some View { _StubView() }
     public func submitLabel(_ label: SubmitLabel) -> some View { _StubView() }
-    public func accessibilityLabel(_ label: String) -> some View { _StubView() }
-    public func accessibilityHint(_ hint: String) -> some View { _StubView() }
-    public func accessibilityValue(_ value: String) -> some View { _StubView() }
+    public func accessibilityLabel(_ label: some _Title) -> some View { _StubView() }
+    public func accessibilityHint(_ hint: some _Title) -> some View { _StubView() }
+    public func accessibilityValue(_ value: some _Title) -> some View { _StubView() }
+    public func accessibilityLabel(_ label: Text) -> some View { _StubView() }
+    public func accessibilityValue(_ value: Text) -> some View { _StubView() }
+    public func accessibilityHint(_ hint: Text) -> some View { _StubView() }
     public func accessibilityHidden(_ hidden: Bool) -> some View { _StubView() }
     public func accessibilityAddTraits(_ traits: AccessibilityTraits) -> some View { _StubView() }
     public func accessibilityIdentifier(_ identifier: String) -> some View { _StubView() }

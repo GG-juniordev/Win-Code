@@ -223,6 +223,11 @@ export function builtinStatic(interp: Interp, type: string, name: string, args: 
     case 'DispatchQueue': return name === 'main' || name === 'global' ? new Struct('_Queue', {}) : MISSING;
     case 'DispatchTime': return dbl(0);
     case 'Calendar': case 'Locale': case 'UserDefaults': case 'FileManager': case 'Bundle': return new Struct(`_${type}`, {});
+    case 'ContentUnavailableView': {
+      if (name !== 'search') return MISSING;
+      const text = String(arg(a, 'text') ?? '');
+      return new Node('ContentUnavailableView', [{ v: text ? `No Results for “${text}”` : 'No Results' }, { label: 'systemImage', v: 'magnifyingglass' }, { label: 'description', v: new Node('Text', [{ v: 'Check the spelling or try a new search.' }]) }]);
+    }
     case 'MainActor': return name === 'run' ? interp.call(a[a.length - 1].v, []) : MISSING;
   }
   return MISSING;
@@ -356,6 +361,7 @@ export function builtinMember(interp: Interp, v: any, name: string): any {
     if (name === 'degrees') return dbl(v.name === 'radians' ? (n * 180) / Math.PI : n);
     if (name === 'radians') return dbl(v.name === 'radians' ? n : (n * Math.PI) / 180);
   }
+  if (v instanceof Implicit && name === 'description') return v.type === 'Angle' ? `${num(first(v.args ?? []) ?? 0)}°` : v.name;
   if (name === 'objectWillChange' && v instanceof Obj) return new Struct('_Publisher', {});
   if (name === 'self') return v;
   if (name === 'hashValue') return hash(v).length;
@@ -398,6 +404,8 @@ export function builtinMethod(interp: Interp, v: any, name: string, args: CallAr
     const r = collectionMethod(interp, v, name, args, a, fn, ref);
     if (r !== MISSING) return r;
   }
+  // Collections were handled above, so this is Optional.map on a value that is present.
+  if ((name === 'map' || name === 'flatMap') && fn && args.length === 1 && !(v instanceof Binding) && !(v instanceof Node)) return apply(interp, fn, v);
   if (v instanceof DateVal) {
     if (name === 'addingTimeInterval' || name === 'operator+') return new DateVal(v.ms + num(a) * 1000);
     if (name === 'operator-') return a instanceof DateVal ? dbl((v.ms - a.ms) / 1000) : new DateVal(v.ms - num(a) * 1000);
@@ -590,11 +598,13 @@ function collectionMethod(interp: Interp, v: any, name: string, args: CallArg[],
   }
   return MISSING;
 }
+/** Closures nested inside have a `$1` of their own. */
+const refersToSecond = (n: any): boolean => Boolean(n) && typeof n === 'object' && (n.k === 'id' ? n.name === '$1' : !(n.k === 'closure' && !n.params) && Object.values(n).some(refersToSecond));
 const secondCache = new WeakMap<object, boolean>();
 /** True when a closure body without named parameters refers to `$1`. */
 export function usesSecond(body: object): boolean {
   let r = secondCache.get(body);
-  if (r === undefined) secondCache.set(body, (r = JSON.stringify(body).includes('"name":"$1"')));
+  if (r === undefined) secondCache.set(body, (r = refersToSecond(body)));
   return r;
 }
 const like = (interp: Interp, v: any, list: any[]) => (v instanceof Implicit && list.length ? interp.coerce(v, { n: typeNames(list[0])[0] }) : typeof v === 'number' && list[0] instanceof Dbl ? dbl(v) : v);

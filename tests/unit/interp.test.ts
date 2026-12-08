@@ -140,3 +140,21 @@ describe('view evaluation', () => {
     expect(kinds).toEqual(['.shiny', '.background', '.padding', 'Text']);
   });
 });
+
+describe('bugs found by PulseGlassDemo', () => {
+  const value = (src: string) => run(src.split('---')[1], src.split('---')[0]);
+
+  it('keeps nested types with the same name apart', () => {
+    expect(value(`
+      struct A { enum Filter: String, CaseIterable { case one, two }; var f: Filter = .two; var all: Int { Filter.allCases.count } }
+      struct B { enum Filter: String, CaseIterable { case x }; var f = Filter.x; var all: Int { Filter.allCases.count } }
+      struct Root { enum Tab: Int { case home = 3 }; var tab: Root.Tab = .home }
+      extension B { func label() -> String { f == .x ? "ex" : "?" } }
+      ---
+      print(A().f, A().all, B().f, B().all, B().label(), A.Filter(rawValue: "one")!, Root().tab.rawValue)`)).toBe('two 2 x 1 ex one 3');
+  });
+  it('maps optionals', () => expect(value('---let a: Int? = 4; let b: Int? = nil; print(a.map { $0 * 2 } ?? 0, b.map { $0 * 2 } ?? -1, b?.description ?? "none")')).toBe('8 -1 none'));
+  it('reads rawValue without self and creates nested enums from raw values', () => expect(value('struct W { enum K: Int { case a = 1, b, c; var next: Int { rawValue + 1 } } }---print(W.K(rawValue: 3)!, W.K.b.next, W.K(rawValue: 9) == nil)')).toBe('c 3 true'));
+  it('gives nested closures their own $1', () => expect(value('---let g = ["b": [3, 1], "a": [2]].sorted { $0.key < $1.key }.map { ($0.key, $0.value.sorted { $0 < $1 }) }; print(g[1].1)')).toBe('[1, 3]'));
+  it('continues implicit members', () => expect(value('struct P { var n: Int; static let all = [P(n: 5), P(n: 6)] }; func show(_ p: P) -> Int { p.n }---print(show(.all[1]))')).toBe('6'));
+});

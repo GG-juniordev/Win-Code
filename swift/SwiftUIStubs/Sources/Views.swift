@@ -14,6 +14,11 @@ public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation {
         public mutating func appendInterpolation(_ date: Date, style: Text.DateStyle) {}
     }
 }
+/// Titles can be strings or localized keys. Literals are treated as strings.
+public protocol _Title {}
+extension String: _Title {}
+extension Substring: _Title {}
+extension LocalizedStringKey: _Title {}
 public struct Text: View, Equatable {
     public typealias Body = Never
     public enum DateStyle: Sendable { case time, date, relative, offset, timer }
@@ -54,8 +59,8 @@ public struct Label<Title: View, Icon: View>: View {
     public init(@ViewBuilder title: () -> Title, @ViewBuilder icon: () -> Icon) {}
 }
 extension Label where Title == Text, Icon == Image {
-    public init(_ title: String, systemImage: String) {}
-    public init(_ title: String, image: String) {}
+    public init(_ title: some _Title, systemImage: String) {}
+    public init(_ title: some _Title, image: String) {}
 }
 public struct Spacer: View { public typealias Body = Never; public init(minLength: CGFloat? = nil) {} }
 public struct Divider: View { public typealias Body = Never; public init() {} }
@@ -142,17 +147,17 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
 extension Section where Footer == EmptyView { public init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Parent) {} }
 extension Section where Parent == EmptyView { public init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {} }
 extension Section where Parent == EmptyView, Footer == EmptyView { public init(@ViewBuilder content: () -> Content) {} }
-extension Section where Parent == Text, Footer == EmptyView { public init(_ title: String, @ViewBuilder content: () -> Content) {} }
+extension Section where Parent == Text, Footer == EmptyView { public init(_ title: some _Title, @ViewBuilder content: () -> Content) {} }
 public struct Form<Content: View>: View { public typealias Body = Never; public init(@ViewBuilder content: () -> Content) {} }
 public struct GroupBox<Content: View>: View {
     public typealias Body = Never
     public init(@ViewBuilder content: () -> Content) {}
-    public init(_ title: String, @ViewBuilder content: () -> Content) {}
+    public init(_ title: some _Title, @ViewBuilder content: () -> Content) {}
 }
 public struct DisclosureGroup<Content: View>: View {
     public typealias Body = Never
-    public init(_ title: String, @ViewBuilder content: @escaping () -> Content) {}
-    public init(_ title: String, isExpanded: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {}
+    public init(_ title: some _Title, @ViewBuilder content: @escaping () -> Content) {}
+    public init(_ title: some _Title, isExpanded: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {}
 }
 
 // MARK: - Controls
@@ -163,26 +168,26 @@ public struct Button<Label: View>: View {
     public init(role: ButtonRole?, action: @escaping @MainActor () -> Void, @ViewBuilder label: () -> Label) {}
 }
 extension Button where Label == Text {
-    public init(_ title: String, action: @escaping @MainActor () -> Void) {}
-    public init(_ title: String, role: ButtonRole?, action: @escaping @MainActor () -> Void) {}
+    public init(_ title: some _Title, action: @escaping @MainActor () -> Void) {}
+    public init(_ title: some _Title, role: ButtonRole?, action: @escaping @MainActor () -> Void) {}
 }
 extension Button where Label == SwiftUI.Label<Text, Image> {
-    public init(_ title: String, systemImage: String, action: @escaping @MainActor () -> Void) {}
-    public init(_ title: String, systemImage: String, role: ButtonRole?, action: @escaping @MainActor () -> Void) {}
+    public init(_ title: some _Title, systemImage: String, action: @escaping @MainActor () -> Void) {}
+    public init(_ title: some _Title, systemImage: String, role: ButtonRole?, action: @escaping @MainActor () -> Void) {}
 }
 public struct Toggle<Label: View>: View {
     public typealias Body = Never
     public init(isOn: Binding<Bool>, @ViewBuilder label: () -> Label) {}
 }
-extension Toggle where Label == Text { public init(_ title: String, isOn: Binding<Bool>) {} }
-extension Toggle where Label == SwiftUI.Label<Text, Image> { public init(_ title: String, systemImage: String, isOn: Binding<Bool>) {} }
+extension Toggle where Label == Text { public init(_ title: some _Title, isOn: Binding<Bool>) {} }
+extension Toggle where Label == SwiftUI.Label<Text, Image> { public init(_ title: some _Title, systemImage: String, isOn: Binding<Bool>) {} }
 public struct TextField: View {
     public typealias Body = Never
-    public init(_ title: String, text: Binding<String>) {}
-    public init(_ title: String, text: Binding<String>, axis: Axis) {}
-    public init(_ title: String, text: Binding<String>, prompt: Text?) {}
+    public init(_ title: some _Title, text: Binding<String>) {}
+    public init(_ title: some _Title, text: Binding<String>, axis: Axis) {}
+    public init(_ title: some _Title, text: Binding<String>, prompt: Text?) {}
 }
-public struct SecureField: View { public typealias Body = Never; public init(_ title: String, text: Binding<String>) {} }
+public struct SecureField: View { public typealias Body = Never; public init(_ title: some _Title, text: Binding<String>) {} }
 public struct TextEditor: View { public typealias Body = Never; public init(text: Binding<String>) {} }
 public struct Slider: View {
     public typealias Body = Never
@@ -194,15 +199,15 @@ public struct Stepper<Label: View>: View {
     public init<V: Strideable>(value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1, @ViewBuilder label: () -> Label) {}
 }
 extension Stepper where Label == Text {
-    public init<V: Strideable>(_ title: String, value: Binding<V>, step: V.Stride = 1) {}
-    public init<V: Strideable>(_ title: String, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1) {}
-    public init(_ title: String, onIncrement: (() -> Void)?, onDecrement: (() -> Void)?) {}
+    public init<V: Strideable>(_ title: some _Title, value: Binding<V>, step: V.Stride = 1) {}
+    public init<V: Strideable>(_ title: some _Title, value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1) {}
+    public init(_ title: some _Title, onIncrement: (() -> Void)?, onDecrement: (() -> Void)?) {}
 }
 public struct Picker<Label: View, Selection: Hashable, Content: View>: View {
     public typealias Body = Never
     public init(selection: Binding<Selection>, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {}
 }
-extension Picker where Label == Text { public init(_ title: String, selection: Binding<Selection>, @ViewBuilder content: () -> Content) {} }
+extension Picker where Label == Text { public init(_ title: some _Title, selection: Binding<Selection>, @ViewBuilder content: () -> Content) {} }
 public struct DatePickerComponents: OptionSet, Sendable {
     public let rawValue: Int
     public init(rawValue: Int) { self.rawValue = rawValue }
@@ -211,27 +216,27 @@ public struct DatePickerComponents: OptionSet, Sendable {
 }
 public struct DatePicker: View {
     public typealias Body = Never
-    public init(_ title: String, selection: Binding<Date>, displayedComponents: DatePickerComponents = [.date, .hourAndMinute]) {}
+    public init(_ title: some _Title, selection: Binding<Date>, displayedComponents: DatePickerComponents = [.date, .hourAndMinute]) {}
 }
-public struct ColorPicker: View { public typealias Body = Never; public init(_ title: String, selection: Binding<Color>) {} }
+public struct ColorPicker: View { public typealias Body = Never; public init(_ title: some _Title, selection: Binding<Color>) {} }
 public struct ProgressView: View {
     public typealias Body = Never
     public init() {}
-    public init(_ title: String) {}
+    public init(_ title: some _Title) {}
     public init<V: BinaryFloatingPoint>(value: V?, total: V = 1.0) {}
-    public init<V: BinaryFloatingPoint>(_ title: String, value: V?, total: V = 1.0) {}
+    public init<V: BinaryFloatingPoint>(_ title: some _Title, value: V?, total: V = 1.0) {}
 }
 public struct Link<Label: View>: View { public typealias Body = Never; public init(destination: URL, @ViewBuilder label: () -> Label) {} }
-extension Link where Label == Text { public init(_ title: String, destination: URL) {} }
+extension Link where Label == Text { public init(_ title: some _Title, destination: URL) {} }
 public struct Menu<Label: View, Content: View>: View {
     public typealias Body = Never
     public init(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {}
 }
-extension Menu where Label == Text { public init(_ title: String, @ViewBuilder content: () -> Content) {} }
-public struct ContentUnavailableView: View { public typealias Body = Never; public init(_ title: String, systemImage: String, description: Text? = nil) {} }
+extension Menu where Label == Text { public init(_ title: some _Title, @ViewBuilder content: () -> Content) {} }
+public struct ContentUnavailableView: View { public typealias Body = Never; public init(_ title: some _Title, systemImage: String, description: Text? = nil) {} }
 public struct LabeledContent<Label: View, Content: View>: View { public typealias Body = Never }
-extension LabeledContent where Label == Text { public init(_ title: String, @ViewBuilder content: () -> Content) {} }
-extension LabeledContent where Label == Text, Content == Text { public init(_ title: String, value: String) {} }
+extension LabeledContent where Label == Text { public init(_ title: some _Title, @ViewBuilder content: () -> Content) {} }
+extension LabeledContent where Label == Text, Content == Text { public init(_ title: some _Title, value: String) {} }
 
 // MARK: - Navigation
 
@@ -255,11 +260,11 @@ public struct NavigationLink<Label: View, Destination: View>: View {
     public init(destination: Destination, @ViewBuilder label: () -> Label) {}
 }
 extension NavigationLink where Label == Text {
-    public init(_ title: String, @ViewBuilder destination: () -> Destination) {}
-    public init(_ title: String, destination: Destination) {}
+    public init(_ title: some _Title, @ViewBuilder destination: () -> Destination) {}
+    public init(_ title: some _Title, destination: Destination) {}
 }
 extension NavigationLink where Destination == Never { public init<P: Hashable>(value: P?, @ViewBuilder label: () -> Label) {} }
-extension NavigationLink where Destination == Never, Label == Text { public init<P: Hashable>(_ title: String, value: P?) {} }
+extension NavigationLink where Destination == Never, Label == Text { public init<P: Hashable>(_ title: some _Title, value: P?) {} }
 public struct TabView<SelectionValue: Hashable, Content: View>: View {
     public typealias Body = Never
     public init(selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {}
@@ -267,11 +272,11 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View {
 extension TabView where SelectionValue == Int { public init(@ViewBuilder content: () -> Content) {} }
 public struct Tab<Content: View>: View {
     public typealias Body = Never
-    public init(_ title: String, systemImage: String, @ViewBuilder content: () -> Content) {}
-    public init<V: Hashable>(_ title: String, systemImage: String, value: V, @ViewBuilder content: () -> Content) {}
+    public init(_ title: some _Title, systemImage: String, @ViewBuilder content: () -> Content) {}
+    public init<V: Hashable>(_ title: some _Title, systemImage: String, value: V, @ViewBuilder content: () -> Content) {}
     public init(role: TabRole?, @ViewBuilder content: () -> Content) {}
     public init<V: Hashable>(value: V, role: TabRole?, @ViewBuilder content: () -> Content) {}
-    public init(_ title: String, systemImage: String, role: TabRole?, @ViewBuilder content: () -> Content) {}
+    public init(_ title: some _Title, systemImage: String, role: TabRole?, @ViewBuilder content: () -> Content) {}
 }
 public enum TabRole: Sendable { case search }
 public enum SpacerSizing: Sendable { case fixed, flexible }

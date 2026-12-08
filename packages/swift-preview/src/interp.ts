@@ -1,6 +1,7 @@
 // Tree-walking interpreter for the Swift subset used in SwiftUI previews.
 import type { Arg, Condition, Expr, FuncDecl, Param, Pattern, SourceFile, Span, Stmt, TypeDecl, TypeRef, VarDecl } from './ast';
 import { builtinCtor, builtinFunction, builtinMember, builtinMethod, builtinStatic, describe, iterate, MISSING, typeNames, usesSecond } from './builtins';
+import { disambiguate } from './scopes';
 import {
   Binding, Box, Cell, Closure, copy, Dbl, decode, Dict, encode, EnumVal, eq, Implicit, InOut, isNum, KeyPath, Lazy, Node, num, Obj, Range, Scope, SetVal,
   StateInit, Struct, SwiftError, Thrown, Tuple, TypeVal, type CallArg, type Env, type Ref,
@@ -74,7 +75,7 @@ export class Interp {
     this.aliases.clear();
     this.globals = new Scope(null);
     this.previews = [];
-    for (const file of this.files.values()) {
+    for (const file of disambiguate([...this.files.values()])) {
       for (const d of file.decls) {
         if (d.k === 'type') this.addType(d, file.path);
         else if (d.k === 'alias') this.aliases.set(d.name, d.type);
@@ -104,7 +105,7 @@ export class Interp {
     const fixed = traits.find((t) => t.k === 'call' && t.fn.k === 'member' && t.fn.name === 'fixedLayout');
     const size = fixed?.k === 'call' ? (fixed.args.map((a) => (a.value.k === 'int' || a.value.k === 'float' ? a.value.v : 300)) as [number, number]) : undefined;
     this.previews.push({
-      name: nameArg?.k === 'str' ? nameArg.parts.join('') : `Preview ${this.previews.length + 1}`,
+      name: nameArg?.k === 'str' ? nameArg.parts.join('') : `Preview ${this.previews.filter((p) => p.file === file).length + 1}`,
       file,
       layout: size || traits.some((t) => t.k === 'member' && t.name === 'sizeThatFitsLayout') ? 'fit' : 'device',
       size,
@@ -354,6 +355,12 @@ export class Interp {
       const r = this.staticMember(n, v.name, v.args);
       return r === MISSING ? new Implicit(v.name, v.args, null, n) : r;
     }
+    // `.samples[0]` or `.shared.name`: the first member belongs to the expected type, the rest to its value.
+    if (v instanceof Implicit && v.base && this.info(n)) {
+      const base = this.coerce(v.base, type);
+      if (base instanceof Implicit) return v;
+      return v.name === '[]' ? this.index(base, v.args!, { s: 0, z: 0 }, this.globals) : v.args ? this.callMethod(base, v.name, v.args) : this.getMember(base, v.name);
+    }
     if (Array.isArray(v)) {
       if (n === 'Set') return new SetVal(v.map((x) => this.coerce(x, type.a?.[0])));
       return n === 'Array' && type.a ? v.map((x) => this.coerce(x, type.a![0])) : v;
@@ -513,6 +520,8 @@ export class Interp {
       if (name === 'init') return this.construct(base.name, args, this.globals, node ?? { s: 0, z: 0 });
       const r = this.staticMember(base.name, name, args);
       if (r !== MISSING) return r;
+      // `Outer.Inner(…)` creates a nested type.
+      if (/^[A-Z]/.test(name) && this.info(name)) return this.construct(name, args, this.globals, node ?? { s: 0, z: 0 });
       return new Implicit(name, args, null, base.name);
     }
     const names = this.names(base);
@@ -702,6 +711,7 @@ export class Interp {
   private selfHas(scope: Scope, name: string): boolean {
     const self = scope.self?.get();
     if (self === undefined || self === null) return false;
+    if (self instanceof EnumVal && name === 'rawValue') return true;
     if ((self instanceof Struct || self instanceof Obj) && (this.storedDecl(self.t, name) || name in self.f)) return true;
     const names = this.names(self);
     if (this.findComputed(names, name) || this.findMethod(names, name, null)) return true;
@@ -710,6 +720,7 @@ export class Interp {
 
   index(base: any, args: CallArg[], node: Span, scope: Scope): any {
     const i = args[0]?.v;
+    if (base instanceof Implicit) return new Implicit('[]', args, base, base.type);
     if (base instanceof Binding) {
       return new Binding(() => this.index(base.get(), args, node, scope), (v) => {
         const c = base.get();
@@ -894,6 +905,7 @@ export class Interp {
       if (fn.base.k === 'id' && fn.base.name === 'super') return this.superCall(fn.name, this.args(e.args, scope), scope);
       const base = this.raw(fn.base, scope);
       if (base === CHAIN_NIL || (base === null && fn.opt)) return CHAIN_NIL;
+      if (base === null && (fn.name === 'map' || fn.name === 'flatMap')) return null;
       if (base === null) this.fail(`Unexpectedly found nil while calling “${fn.name}”`, e, scope);
       const args = this.args(e.args, scope);
       // Only value types need a reference, so mutations reach their storage.

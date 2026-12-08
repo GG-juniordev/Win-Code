@@ -7,7 +7,7 @@
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; position: fixed; inset: 0; }
 body {
   font-family: -apple-system, 'SF Pro Text', 'Inter Variable', 'Segoe UI Variable', system-ui, sans-serif;
-  font-size: 17px; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
+  font-size: 17px; font-feature-settings: 'calt' 0; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
 }
 #root, .sw-screen { position: absolute; inset: 0; overflow: hidden; }
 /* Keeps content clear of the Dynamic Island in landscape. Top and bottom insets are applied per view. */
@@ -38,7 +38,7 @@ p, h1 { margin: 0; }
 .sw-segments { position: relative; display: flex; padding: 2px; border-radius: 9px; height: 32px; }
 .sw-segments > i { position: absolute; left: 2px; top: 2px; bottom: 2px; border-radius: 7px; box-shadow: 0 3px 8px rgba(0, 0, 0, .12); transition: transform .25s cubic-bezier(.25, .8, .3, 1); }
 .sw-segments > button { position: relative; flex: 1 1 0; min-width: 0; display: grid; place-items: center; font-size: 13px; white-space: nowrap; overflow: hidden; }
-.sw-select { border: 0; outline: 0; background: none; text-align: right; font-size: 17px; }
+.sw-select { appearance: none; border: 0; outline: 0; text-align: right; font-size: 17px; padding-right: 18px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16' fill='none' stroke='%238e8e93' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 6 3-3 3 3M3 10l3 3 3-3'/%3E%3C/svg%3E") right center / 11px no-repeat; }
 .sw-date { border: 0; border-radius: 6px; padding: 6px 10px; background: rgba(118, 118, 128, .14); color: inherit; }
 .sw-color { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; }
 .sw-spinner { position: relative; width: 20px; height: 20px; }
@@ -47,14 +47,9 @@ p, h1 { margin: 0; }
 
 .sw-row { position: relative; display: grid; align-items: center; min-height: 44px; grid-template-columns: minmax(0, 1fr); }
 .sw-row > i { position: absolute; left: 16px; right: 0; bottom: 0; height: 1px; transform: scaleY(.5); transform-origin: bottom; }
-.sw-navbar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 44px; padding: 0 16px 0 8px; flex: none; }
-.sw-navbar > div { display: flex; align-items: center; gap: 16px; padding-left: 8px; }
-.sw-navbar > div:last-child { justify-content: flex-end; }
-.sw-navbar strong { font-weight: 600; white-space: nowrap; }
 .sw-title { font-weight: 700; line-height: 1.2; letter-spacing: .3px; padding: 3px 16px 8px; flex: none; }
 .sw-search { display: flex; align-items: center; gap: 6px; margin: 0 16px 10px; padding: 7px 8px; border-radius: 10px; flex: none; }
-.sw-toolbar { display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 0 16px; flex: none; }
-.sw-tabs { display: flex; flex: none; backdrop-filter: blur(20px); }
+.sw-tabs { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); }
 .sw-tabs button { position: relative; flex: 1; height: 49px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .sw-tabs b { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; padding: 0 5px; border-radius: 9px; background: #ff3b30; color: #fff; font-size: 12px; line-height: 18px; font-weight: 400; }
 .sw-pages { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; min-height: 0; }

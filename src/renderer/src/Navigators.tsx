@@ -213,7 +213,7 @@ function FindNav() {
         <div className="flex gap-3 text-[11px]"><Check checked={o.caseSensitive} onChange={(v) => option({ caseSensitive: v })}>Match case</Check><Check checked={o.wholeWord} onChange={(v) => option({ wholeWord: v })}>Word</Check><Check checked={o.regex} onChange={(v) => option({ regex: v })}>Regex</Check></div>
       </form>
       <List label="Search results">
-        {hits && <div className="heading">{hits.length ? `${hits.length} results in ${groups.length} files` : 'No results'}</div>}
+        {hits && <div className="heading">{hits.length ? `${hits.length} ${hits.length === 1 ? 'result' : 'results'} in ${groups.length} ${groups.length === 1 ? 'file' : 'files'}` : 'No results'}</div>}
         {groups.map(([file, list]) => (
           <div key={file}>
             <div className="row font-medium" style={{ paddingLeft: 8 }}><FileIcon name={baseName(file)} /><span className="label">{baseName(file)}</span><span className="badge">{list.length}</span></div>

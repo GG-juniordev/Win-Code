@@ -10,7 +10,7 @@
   --lg-bottom: rgba(0, 0, 0, .15);
   --lg-shadow: 0 8px 28px rgba(0, 0, 0, .13), 0 1px 4px rgba(0, 0, 0, .08);
   --lg-filter: blur(24px) saturate(180%) brightness(1.08);
-  --lg-lens: saturate(112%) brightness(1.06);
+  --lg-lens: saturate(108%) brightness(1.02);
 }
 .lg.lg-dark, .lg-host.lg-dark {
   --lg-fill: rgba(44, 44, 48, .48);
@@ -86,6 +86,15 @@
 .lg-bar.lg-back { padding: 0; width: 44px; }
 .lg-footer .lg-bar { height: 48px; min-width: 48px; border-radius: 24px; }
 .lg-search { flex: 1; justify-content: flex-start; gap: 8px; padding: 0 16px; }
+
+/* Before iOS 26 the bars are flat, and turn into frosted strips once content slides under them. */
+.classic .lg-header > div { height: 44px; padding: 0 16px 0 8px; }
+.classic .lg-header > div > div { gap: 16px; padding-left: 8px; align-items: center; }
+.classic .lg-bar { height: auto; min-width: 0; padding: 0; gap: 16px; }
+.classic .lg-header::before { inset: 0; background: rgba(249, 249, 249, .8); -webkit-mask: none; mask: none; -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); border-bottom: .5px solid rgba(60, 60, 67, .29); }
+.classic.lg-dark .lg-header::before { background: rgba(29, 29, 29, .8); border-color: rgba(84, 84, 88, .6); }
+.classic .lg-footer { justify-content: space-between; min-height: 44px; padding: 0 16px; background: var(--lg-page); border-top: .5px solid rgba(142, 142, 147, .4); }
+.classic .lg-footer .lg-bar { height: 44px; flex: 1; justify-content: space-between; }
 
 /* MARK: Tab bar */
 

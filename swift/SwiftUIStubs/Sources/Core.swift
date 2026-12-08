@@ -1,5 +1,6 @@
 // Declaration-only SwiftUI surface used for type-checking and completion on Windows.
 // Nothing here runs: the preview engine in packages/swift-preview interprets the source.
+@_exported import Combine
 @_exported import Foundation
 @_exported import Observation
 
@@ -61,7 +62,7 @@ extension Scene where Body == Never { public var body: Never { _stub() } }
 public struct WindowGroup<Content: View>: Scene {
     public typealias Body = Never
     public init(@ViewBuilder content: () -> Content) {}
-    public init(_ title: String, @ViewBuilder content: () -> Content) {}
+    public init(_ title: some _Title, @ViewBuilder content: () -> Content) {}
 }
 public enum ScenePhase: Comparable, Sendable { case background, inactive, active }
 
@@ -113,14 +114,6 @@ extension Binding: RandomAccessCollection where Value: MutableCollection, Value:
     public subscript<Subject>(dynamicMember keyPath: ReferenceWritableKeyPath<Value, Subject>) -> Binding<Subject> where Value: AnyObject { _stub() }
 }
 
-public protocol ObservableObject: AnyObject {}
-public final class ObservableObjectPublisher { public func send() {} }
-extension ObservableObject { public var objectWillChange: ObservableObjectPublisher { _stub() } }
-@propertyWrapper public struct Published<Value> {
-    public init(wrappedValue: Value) {}
-    public init(initialValue: Value) {}
-    public var wrappedValue: Value { get { _stub() } set {} }
-}
 @MainActor @preconcurrency @propertyWrapper public struct StateObject<ObjectType: ObservableObject> {
     public nonisolated init(wrappedValue thunk: @autoclosure @escaping () -> ObjectType) {}
     public var wrappedValue: ObjectType { _stub() }

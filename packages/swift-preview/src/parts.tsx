@@ -170,11 +170,11 @@ export function Sheet({ onClose, detent, background, children, full, handle, gla
   );
 }
 
-export function Popup({ style, label, children }: Div & { label: ReactNode }) {
+export function Popup({ style, label, name, children }: Div & { label: ReactNode; name?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div style={{ ...style, position: 'relative' }}>
-      <button type="button" className="sw-button" aria-haspopup="menu" aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{label}</button>
+      <button type="button" className="sw-button" aria-label={name} aria-haspopup="menu" aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{label}</button>
       {open && <div className="sw-scrim" onClick={(e) => { e.stopPropagation(); setOpen(false); }} />}
       {open && <div className="sw-menu" role="menu" onClick={() => setOpen(false)}>{children}</div>}
     </div>

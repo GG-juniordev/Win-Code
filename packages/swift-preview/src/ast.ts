@@ -10,6 +10,8 @@ export interface TypeRef {
   /** Name, or 'Array' | 'Dictionary' | 'Optional' | 'Tuple' | 'Function' for sugar. */
   n: string;
   a?: TypeRef[];
+  /** Enclosing type, for `Outer.Inner`. */
+  q?: string;
   /** `some`/`any` prefix. */
   opaque?: boolean;
 }

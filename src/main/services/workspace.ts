@@ -230,6 +230,7 @@ function searchPattern(o: SearchOptions): RegExp {
 }
 
 /** Creates a project from a template and returns the path to open. */
+export const isApp = (t: TemplateId) => t === 'ios-app' || t === 'showcase';
 export async function createProject(template: TemplateId, name: string, parent: string, bundlePrefix: string): Promise<string> {
   if (!/^[A-Za-z][\w-]{0,60}$/.test(name)) throw new Error('Use letters, numbers, hyphens or underscores, starting with a letter');
   if (!/^[A-Za-z][\w-]*(\.[A-Za-z][\w-]*)*$/.test(bundlePrefix)) throw new Error('The organization identifier should look like com.example');
@@ -239,5 +240,5 @@ export async function createProject(template: TemplateId, name: string, parent: 
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), content);
   }
-  return template === 'ios-app' ? join(root, `${name}.xcodeproj`) : root;
+  return isApp(template) ? join(root, `${name}.xcodeproj`) : root;
 }

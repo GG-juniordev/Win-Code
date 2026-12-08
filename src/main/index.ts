@@ -15,7 +15,7 @@ import { Git } from './services/git';
 import { XcodeProject } from './services/pbxproj';
 import { PreviewServer } from './services/previewServer';
 import { killTree, Toolchain } from './services/toolchain';
-import { createProject, Workspace } from './services/workspace';
+import { createProject, isApp, Workspace } from './services/workspace';
 
 // The UI is served from its own origin so module workers, WASM and CSP behave as on the web.
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
@@ -105,7 +105,7 @@ const handlers: Handlers = {
   'project:create': async (template, name, parent, prefix) => {
     const path = await createProject(template, name, parent, prefix);
     // Projects created here contain only our own template code.
-    saved.trusted.push(template === 'ios-app' ? dirname(path) : path);
+    saved.trusted.push(isApp(template) ? dirname(path) : path);
     save();
     return path;
   },

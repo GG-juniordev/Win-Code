@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Cloud, FolderOpen, Package, Plus, Search, Smartphone, SquareTerminal, Download, ExternalLink } from 'lucide-react';
+import { Cloud, FolderOpen, Package, Plus, Search, Smartphone, Sparkles, SquareTerminal, Download, ExternalLink } from 'lucide-react';
 import type { CloudRun, CloudStatus, DriverHealth, FileNode, RecentProject, TemplateId, ToolchainInfo } from '@shared/types';
 import { closeProject, debugEnabled, openProject, previewOnDevice, refreshTree, runArgs, trustProject, updateSettings } from './actions';
 import { IOSPicker } from './Canvas';
@@ -65,7 +65,7 @@ function NewProject() {
   const [name, setName] = useState('');
   const [prefix, setPrefix] = useState(localStorage.getItem('prefix') ?? 'com.example');
   const [parent, setParent] = useState(localStorage.getItem('parent') ?? '');
-  const options: [TemplateId, typeof Plus, string, string][] = [['ios-app', Smartphone, 'iOS App', 'SwiftUI app with live previews'], ['package', Package, 'Swift Package', 'Library with tests'], ['cli', SquareTerminal, 'Command Line Tool', 'Runs on this PC']];
+  const options: [TemplateId, typeof Plus, string, string][] = [['ios-app', Smartphone, 'iOS App', 'SwiftUI app with live previews'], ['showcase', Sparkles, 'Showcase App', 'A finished app to explore'], ['package', Package, 'Swift Package', 'Library with tests'], ['cli', SquareTerminal, 'Command Line Tool', 'Runs on this PC']];
   const create = async () => {
     const path = await attempt(api.invoke('project:create', template, name, parent, prefix));
     if (!path) return;
@@ -75,11 +75,11 @@ function NewProject() {
     await openProject(path);
   };
   return (
-    <Modal title="New Project" width={560} footer={<><button type="button" className="button" onClick={close}>Cancel</button><button type="button" className="button primary" disabled={!name || !parent} onClick={() => void create()}>Create</button></>}>
-      <div className="grid grid-cols-3 gap-3 p-4">{options.map(([id, I, title, text]) => <button key={id} type="button" aria-pressed={template === id} className="grid content-start justify-items-center gap-1.5 rounded-lg border p-4 text-center" style={{ borderColor: template === id ? 'var(--accent)' : 'var(--divider-inner)', background: template === id ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : undefined }} onClick={() => setTemplate(id)}><Icon as={I} size={30} className="text-accent" /><b>{title}</b><span className="text-[11px] text-secondary">{text}</span></button>)}</div>
+    <Modal title="New Project" width={640} footer={<><button type="button" className="button" onClick={close}>Cancel</button><button type="button" className="button primary" disabled={!name || !parent} onClick={() => void create()}>Create</button></>}>
+      <div className="grid grid-cols-4 gap-3 p-4">{options.map(([id, I, title, text]) => <button key={id} type="button" aria-pressed={template === id} className="grid content-start justify-items-center gap-1.5 rounded-lg border p-4 text-center" style={{ borderColor: template === id ? 'var(--accent)' : 'var(--divider-inner)', background: template === id ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : undefined }} onClick={() => setTemplate(id)}><Icon as={I} size={30} className="text-accent" /><b>{title}</b><span className="text-[11px] text-secondary">{text}</span></button>)}</div>
       <form className="wide-rows grid gap-2 px-4 pb-4" onSubmit={(e) => { e.preventDefault(); if (name && parent) void create(); }}>
         <Row name="Name"><input autoFocus className="field w-full" aria-label="Product name" value={name} placeholder="MyApp" onChange={(e) => setName(e.target.value)} /></Row>
-        {template === 'ios-app' && <><Row name="Organization"><input className="field w-full" aria-label="Organization identifier" value={prefix} onChange={(e) => setPrefix(e.target.value)} /></Row><Row name="Bundle ID"><span className="text-secondary">{prefix}.{name || 'MyApp'}</span></Row></>}
+        {(template === 'ios-app' || template === 'showcase') && <><Row name="Organization"><input className="field w-full" aria-label="Organization identifier" value={prefix} onChange={(e) => setPrefix(e.target.value)} /></Row><Row name="Bundle ID"><span className="text-secondary">{prefix}.{name || 'MyApp'}</span></Row></>}
         <Row name="Location"><span className="flex gap-2"><input className="field flex-1" aria-label="Location" value={parent} placeholder="Choose a folder" onChange={(e) => setParent(e.target.value)} /><button type="button" className="button" onClick={() => void api.invoke('project:pickFolder').then((p) => p && setParent(p))}>Choose…</button></span></Row>
         <button type="submit" hidden />
       </form>

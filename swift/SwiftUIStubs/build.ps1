@@ -8,8 +8,12 @@ $plugin = "$Out\PreviewMacroPlugin.exe"
 if ($LASTEXITCODE) { Write-Host 'Plugin build failed'; exit 1 }
 Get-ChildItem $Out -Include *.lib, *.exp -Recurse | Remove-Item
 
+# Modules that SwiftUI itself imports come first.
+& swiftc -emit-module -wmo -module-name Combine -parse-as-library -swift-version 5 "$PSScriptRoot\Combine\Combine.swift" -emit-module-path "$Out\Combine.swiftmodule"
+if ($LASTEXITCODE) { Write-Host 'Combine stub build failed'; exit 1 }
+
 $sources = Get-ChildItem "$PSScriptRoot\Sources\*.swift" | ForEach-Object FullName
-& swiftc -emit-module -wmo -module-name SwiftUI -parse-as-library -swift-version 5 `
+& swiftc -emit-module -wmo -module-name SwiftUI -parse-as-library -swift-version 5 -I $Out `
     -load-plugin-executable "$plugin#WinCodePreviewMacros" `
     @sources -emit-module-path "$Out\SwiftUI.swiftmodule"
 if ($LASTEXITCODE) { Write-Host 'Stub module build failed'; exit 1 }

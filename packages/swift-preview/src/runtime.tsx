@@ -26,6 +26,7 @@ let assets: PreviewAssets = { colors: {}, images: {} };
 let loaded = false;
 let scheduled = false;
 let rendering = false;
+let streak = 0;
 let generation = 0;
 let pendingSentAt = 0;
 let lastError = '';
@@ -55,7 +56,10 @@ function schedule() {
   // Writes made while evaluating a body must not trigger another pass.
   if (scheduled || rendering || !loaded) return;
   scheduled = true;
-  queueMicrotask(() => { scheduled = false; render(); });
+  const run = () => { scheduled = false; render(); };
+  // A view that changes state every time it appears would otherwise freeze the page.
+  if (++streak > 30) setTimeout(run, 30); else queueMicrotask(run);
+  if (streak === 1) setTimeout(() => { streak = 0; }, 0);
 }
 
 function nodes(): { nodes: Node[]; layout: 'device' | 'fit'; size?: [number, number]; path: string } | null {
@@ -94,8 +98,12 @@ function render() {
       const { layout, size, path } = found;
       const safe = layout === 'fit' ? { top: 0, bottom: 0 } : safeArea();
       const tree = renderer.render(found.nodes, { dark, scale: config.dynamicType, safe, selectable: config.selectable, assets, ios: config.ios }, path);
+      // From here React runs onAppear and onChange handlers, whose changes must count.
+      rendering = false;
       const box = layout === 'fit' ? <div className="sw-fit" style={{ width: size?.[0] ?? '100%', height: size?.[1] ?? '100%' }}>{tree}</div> : tree;
-      flushSync(() => root.render(<div className={`sw-screen ${layout}${config.selectable ? ' selecting' : ''}`} key={path} style={{ background: dark ? '#000' : '#fff' }}>{box}</div>));
+      flushSync(() => root.render(<div className={`sw-screen ${layout}${config.selectable ? ' selecting' : ''}`} key={path} style={{ background: renderer.dark ? '#000' : '#fff' }}>{box}</div>));
+      html.classList.toggle('dark', renderer.dark);
+      html.style.background = renderer.dark ? '#000' : '#fff';
     }
   } catch (e) {
     // Keep the last good tree on screen and report the problem to the IDE.

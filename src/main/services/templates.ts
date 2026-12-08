@@ -5,9 +5,19 @@ const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
 const INFO = { author: 'xcode', version: 1 };
 const header = (file: string, name: string) => `//\n//  ${file}\n//  ${name}\n//\n\n`;
 
+// The showcase app lives in examples/, where it is also the preview engine's stress test.
+const SHOWCASE = import.meta.glob('../../../examples/PulseGlassDemo/PulseGlassDemo/**/*.{swift,json}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+
 export function templateFiles(template: TemplateId, name: string, bundlePrefix: string): Record<string, string> {
   const type = name.replace(/\W/g, '_');
   const ignore = '.build/\n.swiftpm/\n.wincode/\nDerivedData/\nxcuserdata/\n*.xcuserstate\n';
+  if (template === 'showcase') {
+    return {
+      '.gitignore': ignore,
+      [`${name}.xcodeproj/project.pbxproj`]: pbxproj(name, `${bundlePrefix}.${name.replace(/_/g, '-')}`, '17.0'),
+      ...Object.fromEntries(Object.entries(SHOWCASE).map(([path, text]) => [`${name}/${path.split('/PulseGlassDemo/PulseGlassDemo/')[1]}`.replace('PulseGlassDemoApp', `${type}App`), text.replace(/PulseGlassDemoApp/g, `${type}App`)])),
+    };
+  }
   if (template === 'ios-app') {
     return {
       '.gitignore': ignore,
@@ -59,11 +69,11 @@ struct ContentView: View {
 }
 
 /** An Xcode 16 project whose source folder is synchronized, so adding files never edits it. */
-function pbxproj(name: string, bundleId: string): string {
+function pbxproj(name: string, bundleId: string, minimum = '26.0'): string {
   const id = (n: number) => `A1C0DE00000000000000${n.toString(16).toUpperCase().padStart(4, '0')}`;
   const [PROJECT, MAIN, PRODUCTS, APP, SOURCES, TARGET, PHASE_S, PHASE_F, PHASE_R, LIST_P, LIST_T, DEBUG_P, RELEASE_P, DEBUG_T, RELEASE_T] = Array.from({ length: 15 }, (_, i) => id(i + 1));
   const config = (cid: string, label: string, settings: Record<string, string>) => `\t\t${cid} /* ${label} */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n${Object.entries(settings).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `\t\t\t\t${/^[\w.]+$/.test(k) ? k : `"${k}"`} = ${/^[\w.\/]+$/.test(v) ? v : JSON.stringify(v)};\n`).join('')}\t\t\t};\n\t\t\tname = ${label};\n\t\t};\n`;
-  const shared = { ALWAYS_SEARCH_USER_PATHS: 'NO', CLANG_ENABLE_MODULES: 'YES', CLANG_ENABLE_OBJC_ARC: 'YES', IPHONEOS_DEPLOYMENT_TARGET: '26.0', SDKROOT: 'iphoneos' };
+  const shared = { ALWAYS_SEARCH_USER_PATHS: 'NO', CLANG_ENABLE_MODULES: 'YES', CLANG_ENABLE_OBJC_ARC: 'YES', IPHONEOS_DEPLOYMENT_TARGET: minimum, SDKROOT: 'iphoneos' };
   const target = {
     ASSETCATALOG_COMPILER_APPICON_NAME: 'AppIcon', ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: 'AccentColor', CODE_SIGN_STYLE: 'Automatic', CURRENT_PROJECT_VERSION: '1', DEVELOPMENT_TEAM: '', ENABLE_PREVIEWS: 'YES', GENERATE_INFOPLIST_FILE: 'YES',
     INFOPLIST_KEY_UIApplicationSceneManifest_Generation: 'YES', INFOPLIST_KEY_UILaunchScreen_Generation: 'YES', INFOPLIST_KEY_UISupportedInterfaceOrientations: 'UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight',

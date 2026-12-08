@@ -34,7 +34,7 @@ export interface RecentProject {
   openedAt: number;
 }
 
-export type TemplateId = 'ios-app' | 'package' | 'cli';
+export type TemplateId = 'ios-app' | 'showcase' | 'package' | 'cli';
 
 export type Severity = 'error' | 'warning' | 'note';
 

@@ -565,7 +565,7 @@ class Parser {
       if (args) t.a = args;
       while (this.is('.') && this.peek().t === 'id') {
         this.p++;
-        t = { n: this.ident() };
+        t = { q: t.n, n: this.ident() };
         const inner = this.typeArgs();
         if (inner) t.a = inner;
       }
