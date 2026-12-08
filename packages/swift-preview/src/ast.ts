@@ -134,6 +134,8 @@ export interface FuncDecl extends Span {
   params: Param[];
   ret?: TypeRef;
   body?: Stmt[];
+  /** Setter of a subscript. */
+  set?: { name: string; body: Stmt[] };
   isStatic: boolean;
   isMutating: boolean;
   isAsync: boolean;

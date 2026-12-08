@@ -393,6 +393,8 @@ class Parser {
         if (kw === 'init' && (this.eat('?') || this.eat('!'))) name = 'init';
         this.generics();
         const params = kw === 'deinit' ? [] : this.params();
+        // `subscript(id: Int)` is used as `x[3]`: only a separate label is written by the caller.
+        if (kw === 'subscript') for (const p of params) if (p.label === p.name) p.label = undefined;
         let isAsync = false;
         for (;;) {
           if (this.eat('async')) isAsync = true;
@@ -402,8 +404,11 @@ class Parser {
         const ret = this.eat('->') ? this.type() : undefined;
         this.whereClause();
         let body: Stmt[] | undefined;
-        if (this.is('{')) body = kw === 'subscript' ? (this.accessors().get ?? []) : this.block();
-        const f: FuncDecl = { k: 'func', name, params, ret, body, isStatic, isMutating: mods.has('mutating'), isAsync, attrs, ...span() };
+        let set: FuncDecl['set'];
+        if (this.is('{')) {
+          if (kw === 'subscript') { const x = this.accessors(); body = x.get ?? []; set = x.set; } else body = this.block();
+        }
+        const f: FuncDecl = { k: 'func', name, params, ret, body, set, isStatic, isMutating: mods.has('mutating'), isAsync, attrs, ...span() };
         return f;
       }
       case 'struct':

@@ -1,0 +1,18 @@
+{
+  "identifier" : "A7145001",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "9.99",
+      "familyShareable" : true,
+      "internalID" : "A7145002",
+      "localizations" : [ { "description" : "Everything, forever", "displayName" : "Atlas Pro", "locale" : "en_US" } ],
+      "productID" : "com.example.atlas.pro",
+      "referenceName" : "Pro",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {},
+  "subscriptionGroups" : [],
+  "version" : { "major" : 4, "minor" : 0 }
+}

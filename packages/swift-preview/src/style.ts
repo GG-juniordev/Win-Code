@@ -110,6 +110,15 @@ export function fill(v: any, c: StyleContext): string | undefined {
   if (kind === 'AngularGradient') return `conic-gradient(from 90deg at ${cx}% ${cy}%, ${stops})`;
   return `radial-gradient(circle ${num(named(args, 'endRadius') ?? 100)}px at ${cx}% ${cy}%, ${stops})`;
 }
+/** Colours of a gradient with their positions from 0 to 1. */
+export function gradientColors(args: CallArg[], c: StyleContext): [string, number][] {
+  const inner = named(args, 'gradient');
+  if (inner) return gradientColors(inner.args, c);
+  const stops = named(args, 'stops') as any[] | undefined;
+  if (stops) return stops.map((s) => [color(named(s.args, 'color'), c) ?? 'transparent', num(named(s.args, 'location'))]);
+  const colors = (named(args, 'colors') ?? []) as any[];
+  return colors.map((x, i) => [color(x, c) ?? 'transparent', colors.length > 1 ? i / (colors.length - 1) : 0]);
+}
 function gradientStops(args: CallArg[], c: StyleContext): string {
   const inner = named(args, 'gradient');
   if (inner) return gradientStops(inner.args, c);

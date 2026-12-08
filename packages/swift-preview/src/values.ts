@@ -2,7 +2,8 @@
 // nil is null and Void is undefined. Everything else uses the classes below.
 import type { Param, Span, Stmt } from './ast';
 
-export class Dbl { constructor(readonly v: number) {} }
+/** Double, CGFloat, Float and Decimal. Decimals print without a trailing “.0” and drop rounding noise. */
+export class Dbl { constructor(readonly v: number, readonly dec = false) {} }
 export class Struct {
   boxes?: Record<string, Box>;
   env?: Env;
@@ -186,7 +187,7 @@ export function encode(v: any, depth = 0): any {
   const sub = (x: any) => encode(x, depth + 1);
   const fields = (f: Record<string, any>) => Object.fromEntries(Object.entries(f).map(([k, x]) => [k, sub(x)]).filter(([, x]) => x !== undefined));
   if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) return v;
-  if (v instanceof Dbl) return { $: 'd', v: Number.isFinite(v.v) ? v.v : String(v.v) };
+  if (v instanceof Dbl) return { $: 'd', v: Number.isFinite(v.v) ? v.v : String(v.v), ...(v.dec && { c: 1 }) };
   if (Array.isArray(v)) return v.map(sub);
   if (v instanceof Struct) return { $: 's', t: v.t, f: fields(v.f) };
   if (v instanceof Obj) return { $: 'o', t: v.t, f: fields(v.f) };
@@ -209,7 +210,7 @@ export function decode(x: any, current?: any): any {
     return into;
   };
   switch (x.$) {
-    case 'd': return new Dbl(Number(x.v));
+    case 'd': return new Dbl(Number(x.v), Boolean(x.c));
     case 's': return new Struct(String(x.t), fields(x.f));
     case 'o': {
       if (current instanceof Obj && current.t === x.t) { fields(x.f, current.f); return current; }

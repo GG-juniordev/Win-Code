@@ -4,7 +4,7 @@ import {
   Accessibility, Activity, AlarmClock, AlertCircle, AlertTriangle, AlignCenter, AlignJustify, AlignLeft, AlignRight, Aperture, Apple, Archive, ArrowDown, ArrowDownCircle, ArrowDownLeft, ArrowLeft, ArrowLeftRight, ArrowRight,
   ArrowRightCircle, ArrowUp, ArrowUpCircle, ArrowUpDown, ArrowUpRight, ArrowUpToLine, Asterisk, Atom, AtSign, Award, Baby, BadgeCheck, Banknote, Barcode, Bath, Battery, BatteryCharging, BatteryLow, Bed, Beer, Bell, BellDot,
   BellOff, Bike, Bird, Bitcoin, Bluetooth, Bold, Book, Bookmark, BookMarked, BookOpen, Box, Brain, Briefcase, Brush, Bug, Building2, Bus, Cable, Cake, Calculator, Calendar, CalendarCheck, CalendarPlus, CalendarX, Camera, Car,
-  Carrot, Cat, ChartBar, ChartLine, ChartNoAxesColumn, ChartPie, ChartScatter, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle, CircleAlert, CircleArrowLeft, CircleDot, CircleEllipsis,
+  Carrot, Cat, ChartLine, ChartNoAxesColumn, ChartPie, ChartScatter, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, Circle, CircleAlert, CircleArrowLeft, CircleDot, CircleEllipsis,
   CircleHelp, CircleMinus, CircleParking, CirclePause, CirclePlay, CirclePlus, CircleStop, CircleUser, CircleX, Clapperboard, Clipboard, ClipboardList, Clock, Cloud, CloudDownload, CloudDrizzle, CloudFog, CloudLightning, CloudMoon,
   CloudOff, CloudRain, CloudSnow, CloudSun, CloudUpload, Code, Coffee, Cog, Coins, Columns2, Compass, Contact, CookingPot, Copy, CornerUpLeft, CornerUpRight, Cpu, CreditCard, Crop, Crown, Database, Diamond, Dices, Divide, Dog,
   DollarSign, DoorClosed, DoorOpen, Download, Drama, Droplet, Dumbbell, Ear, Earth, Ellipsis, Equal, Eraser, Euro, Expand, Eye, EyeOff, FastForward, File, FileMinus, FilePlus, FileText, Film, Filter, Fingerprint, Fish,
@@ -25,7 +25,7 @@ const MAP: Record<string, LucideIcon> = {
   'arrow.down': ArrowDown, 'arrow.down.circle': ArrowDownCircle, 'arrow.left': ArrowLeft, 'arrow.backward': ArrowLeft, 'arrow.right': ArrowRight, 'arrow.forward': ArrowRight, 'arrow.right.circle': ArrowRightCircle,
   'arrow.up': ArrowUp, 'arrow.up.circle': ArrowUpCircle, 'arrow.up.arrow.down': ArrowUpDown, 'at': AtSign, 'battery.100': Battery, 'bell': Bell, 'bell.slash': BellOff, 'bold': Bold,
   'book': Book, 'book.closed': Book, 'bookmark': Bookmark, 'briefcase': Briefcase, 'ant': Bug, 'ladybug': Bug, 'building.2': Building2, 'building': Building2, 'function': Calculator, 'calendar': Calendar, 'camera': Camera, 'car': Car,
-  'chart.bar': ChartBar, 'chart.line.uptrend.xyaxis': ChartLine, 'chart.xyaxis.line': ChartLine, 'chart.pie': ChartPie, 'checkmark': Check, 'checkmark.circle': CheckCircle2, 
+  'chart.bar': ChartNoAxesColumn, 'chart.line.uptrend.xyaxis': ChartLine, 'chart.xyaxis.line': ChartLine, 'chart.pie': ChartPie, 'checkmark': Check, 'checkmark.circle': CheckCircle2, 
   'chevron.down': ChevronDown, 'chevron.left': ChevronLeft, 'chevron.backward': ChevronLeft, 'chevron.right': ChevronRight, 'chevron.forward': ChevronRight, 'chevron.up': ChevronUp, 
   'circle': Circle, 'questionmark.circle': CircleHelp, 'minus.circle': CircleMinus, 'plus.circle': CirclePlus, 'person.circle': CircleUser, 'person.crop.circle': CircleUser, 'xmark.circle': CircleX,
   'doc.on.clipboard': Clipboard, 'clipboard': Clipboard, 'clock': Clock, 'cloud': Cloud, 'cloud.rain': CloudRain, 'cloud.sun': CloudSun, 'chevron.left.forwardslash.chevron.right': Code, 'cup.and.saucer': Coffee,
@@ -81,6 +81,9 @@ const MAP: Record<string, LucideIcon> = {
 // Filled glyphs whose inner strokes must be knocked out of the filled shape.
 const KNOCKOUT = new Set([CheckCircle2, AlertCircle, AlertTriangle, CircleHelp, CircleMinus, CirclePlus, CircleX, Info, Clock, ArrowDownCircle, ArrowRightCircle, ArrowUpCircle, SquareCheck, Settings, CircleUser, Calendar, CircleEllipsis, CirclePlay, CirclePause, CircleStop, CircleArrowLeft, CircleParking, BadgeCheck, ShieldCheck, ShieldAlert, Volleyball, Cog]);
 
+/** Glyphs made only of lines. Filling them would join their ends, so `.fill` draws them thicker. */
+const LINES = new Set([ChartNoAxesColumn, ChartLine]);
+
 const FILL = /\.fill(?=\.|$)/;
 /** The look-alike for an SF Symbol. Variants such as `.fill` or `.badge.plus` fall back to their base symbol. */
 export function glyph(name: string): LucideIcon | undefined {
@@ -107,11 +110,12 @@ export function Symbol({ name, size, weight, fit, paint }: { name: string; size:
       </svg>
     );
   }
-  const stroke = weight >= 700 ? 2.8 : weight >= 600 ? 2.4 : weight <= 300 ? 1.2 : 1.9;
+  const lines = filled && LINES.has(Icon);
+  const stroke = lines ? 4 : weight >= 700 ? 2.8 : weight >= 600 ? 2.4 : weight <= 300 ? 1.2 : 1.9;
   const knock = filled && KNOCKOUT.has(Icon);
   const linear = /^linear-gradient\((?:to ([\w ]+), )?(.*)\)$/s.exec(paint ?? '');
   const ink = linear ? `url(#${id})` : 'currentColor';
-  const icon = <Icon style={style} strokeWidth={stroke} stroke={ink} fill={filled ? ink : 'none'} className={knock ? 'sym-knockout' : mirror ? 'sw-mirror' : undefined} aria-hidden />;
+  const icon = <Icon style={style} strokeWidth={stroke} stroke={ink} fill={filled && !lines ? ink : 'none'} className={knock ? 'sym-knockout' : mirror ? 'sw-mirror' : undefined} aria-hidden />;
   if (!linear) return icon;
   const stops = linear[2].split(/,(?![^(]*\))/).map((c) => c.trim());
   const to = linear[1] ?? 'bottom';

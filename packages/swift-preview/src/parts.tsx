@@ -1,5 +1,5 @@
 // Interactive React pieces used by the renderer.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 type Div = { style?: CSSProperties; children?: ReactNode };
@@ -18,6 +18,86 @@ export function Measured({ style, render }: { style: CSSProperties; render: (w: 
     return () => o.disconnect();
   }, []);
   return <div ref={ref} style={style}>{size && render(size[0], size[1])}</div>;
+}
+
+/** Clips its content to a path that depends on its size. */
+export function Clipped({ style, path, children }: { style: CSSProperties; path: (w: number, h: number) => string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const latest = useRef(path);
+  latest.current = path;
+  const clip = () => { const el = ref.current!; el.style.clipPath = `path("${latest.current(el.offsetWidth, el.offsetHeight)}")`; };
+  useLayoutEffect(clip);
+  useLayoutEffect(() => { const o = new ResizeObserver(clip); o.observe(ref.current!); return () => o.disconnect(); }, []);
+  return <div ref={ref} style={style}>{children}</div>;
+}
+
+/** Draws again on every step of a TimelineView's schedule. */
+export function Ticker({ from, every, paused, render }: { from: number; every: number; paused: boolean; render: (now: number) => ReactElement }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (paused) return;
+    let id: ReturnType<typeof setTimeout>;
+    const next = () => { const past = (((Date.now() - from) % every) + every) % every; id = setTimeout(() => { tick((n) => n + 1); next(); }, every - past + 1); };
+    next();
+    return () => clearTimeout(id);
+  }, [from, every, paused]);
+  return render(Date.now());
+}
+
+/** Steps through the phases of a phase animator: forever, or once each time the trigger changes. */
+export function Phases({ count, seconds, trigger, render }: { count: number; seconds: (phase: number) => number; trigger?: string; render: (phase: number) => ReactElement }) {
+  const [at, setAt] = useState({ phase: 0, started: trigger === undefined });
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    setAt({ phase: 1 % count, started: true });
+  }, [trigger, count]);
+  useEffect(() => {
+    if (!at.started || count < 2) return;
+    if (trigger !== undefined && at.phase === 0) { setAt({ phase: 0, started: false }); return; }
+    const id = setTimeout(() => setAt((a) => ({ ...a, phase: (a.phase + 1) % count })), Math.max(30, seconds(at.phase) * 1000));
+    return () => clearTimeout(id);
+  }, [at, count]);
+  return render(at.phase % count);
+}
+
+/** Shows the first option whose natural size fits the space, as ViewThatFits does. */
+export function Fits({ style, axes, options }: { style: CSSProperties; axes: { h: boolean; v: boolean }; options: ReactNode[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState(0);
+  const space = useRef('');
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const check = () => {
+      const inner = el.firstElementChild as HTMLElement | null;
+      if (!inner) return;
+      const { width, height } = el.style;
+      Object.assign(el.style, { width: '100%', height: '100%' });
+      const room = [el.clientWidth, el.clientHeight];
+      Object.assign(el.style, { width, height });
+      const key = String(axes.h ? room[0] : room[1]);
+      // More or less room than last time: start again with the first option.
+      if (space.current !== key) { space.current = key; if (at) { setAt(0); return; } }
+      const was = [inner.style.width, inner.style.height];
+      Object.assign(inner.style, { width: 'max-content', height: 'max-content' });
+      const big = (axes.h && inner.offsetWidth > room[0] + 0.5) || (axes.v && room[1] > 0 && inner.offsetHeight > room[1] + 0.5);
+      [inner.style.width, inner.style.height] = was;
+      if (big && at < options.length - 1) setAt(at + 1);
+    };
+    check();
+    const o = new ResizeObserver(check);
+    if (el.parentElement) o.observe(el.parentElement);
+    return () => o.disconnect();
+  }, [at, options.length, axes.h, axes.v]);
+  return <div ref={ref} style={style}>{options[Math.min(at, options.length - 1)]}</div>;
+}
+
+export interface PreferenceSink { set(id: string, value: any): void; remove(id: string): void }
+/** Reports a preference value to the views above that listen for it. */
+export function Prefer({ style, sinks, id, value, name, children }: { style: CSSProperties; sinks: PreferenceSink[]; id: string; value: any; name: string; children: ReactNode }) {
+  useEffect(() => { for (const s of sinks) s.set(id, value); }, [name, id, sinks.length]);
+  useEffect(() => () => { for (const s of sinks) s.remove(id); }, [id]);
+  return <div style={style}>{children}</div>;
 }
 
 export function Pressable({ style, disabled, onPress, render, label }: { style: CSSProperties; disabled: boolean; onPress: () => void; render: (pressed: boolean) => ReactNode; label?: string }) {

@@ -1,0 +1,10 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%lld days" : { "localizations" : { "it" : { "variations" : { "plural" : { "one" : { "stringUnit" : { "state" : "translated", "value" : "%lld giorno" } }, "other" : { "stringUnit" : { "state" : "translated", "value" : "%lld giorni" } } } } } } },
+    "Next up: %@" : { "localizations" : { "it" : { "stringUnit" : { "state" : "translated", "value" : "Prossimo: %@" } } } },
+    "Spending" : { "localizations" : { "it" : { "stringUnit" : { "state" : "translated", "value" : "Spese" } } } },
+    "Trips" : { "localizations" : { "it" : { "stringUnit" : { "state" : "translated", "value" : "Viaggi" } } } }
+  },
+  "version" : "1.0"
+}

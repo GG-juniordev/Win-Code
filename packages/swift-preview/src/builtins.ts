@@ -1,5 +1,8 @@
 // Standard library and Foundation behaviour available to previewed code.
+import { graphicsMethod, NOT_DRAWN, shapeIn } from './canvas';
+import { codableMethod, dataText, decodingDetail, isCodableObject, makeCoder, makeData, NOT_CODABLE, textData } from './codable';
 import { compare, type Interp } from './interp';
+import { StreamVal } from './stream';
 import {
   Binding, Closure, copy, DateVal, Dbl, Dict, EnumVal, eq, hash, Implicit, InOut, isNum, KeyPath, native, Node, num, Obj, PathVal, Range, SetVal, StateInit, Struct,
   SwiftError, Thrown, Tuple, TypeVal, UrlVal, UuidVal, type CallArg, type Ref,
@@ -48,7 +51,7 @@ export function describe(interp: Interp, v: any, nested = false): string {
   if (v === undefined) return '()';
   if (typeof v === 'string') return nested ? JSON.stringify(v) : v;
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
-  if (v instanceof Dbl) return formatDouble(v.v);
+  if (v instanceof Dbl) return v.dec ? String(v.v) : formatDouble(v.v);
   const sub = (x: any) => describe(interp, x, true);
   if (Array.isArray(v)) return `[${v.map(sub).join(', ')}]`;
   if (v instanceof SetVal) return `[${[...v.m.values()].map(sub).join(', ')}]`;
@@ -64,7 +67,7 @@ export function describe(interp: Interp, v: any, nested = false): string {
   if (v instanceof UuidVal || v instanceof UrlVal) return v.s;
   if (v instanceof DateVal) return new Date(v.ms).toISOString().replace('T', ' ').replace(/\..*/, ' +0000');
   if (v instanceof Range) return `${describe(interp, v.lo)}${v.closed ? '...' : '..<'}${describe(interp, v.hi)}`;
-  if (v instanceof Implicit) return v.name;
+  if (v instanceof Implicit) return v.type === 'DecodingError' ? decodingDetail(v) : v.name;
   if (v instanceof TypeVal) return v.name;
   if (v instanceof Closure) return '(Function)';
   if (v instanceof Node) return v.kind;
@@ -100,6 +103,7 @@ export function builtinCtor(interp: Interp, name: string, args: CallArg[]): any 
       if (arg(args, 'format') !== undefined) return format(a, args.slice(1).filter((x) => x.label !== 'locale').map((x) => x.v), interp);
       if (arg(args, 'repeating') !== undefined) return String(a).repeat(num(arg(args, 'count')));
       if (arg(args, 'localized') !== undefined) return a;
+      if (args[0]?.label === 'data' || args[0]?.label === 'decoding') return dataText(a) ?? (Array.isArray(a) ? dataText(makeData(a)) : null);
       if (arg(args, 'radix') !== undefined) return num(a).toString(num(arg(args, 'radix')));
       return args.length ? (Array.isArray(a) ? a.join('') : describe(interp, a)) : '';
     case 'Locale': return new Struct('_Locale', { identifier: String(arg(args, 'identifier') ?? interp.locale) });
@@ -112,6 +116,15 @@ export function builtinCtor(interp: Interp, name: string, args: CallArg[]): any 
     case 'Double': case 'CGFloat': case 'Float':
       if (typeof a === 'string') return a.trim() === a && a !== '' && Number.isFinite(Number(a)) ? dbl(Number(a)) : null;
       return dbl(a === undefined ? 0 : num(a));
+    case 'Decimal': return typeof a === 'string' || arg(args, 'string') ? (Number.isFinite(Number(a)) ? new Dbl(Number(a), true) : null) : new Dbl(a === undefined ? 0 : num(a), true);
+    case 'NSDecimalNumber': case 'NSNumber': return a;
+    case 'Data': if (arg(args, 'contentsOf') !== undefined) throw new Thrown(new Implicit('fileReadUnknown', [], null, 'CocoaError')); return a instanceof Struct ? a : makeData(args.length ? iterate(interp, a).map(num) : []);
+    case 'JSONDecoder': case 'JSONEncoder': return makeCoder(name);
+    case 'AsyncStream': case 'AsyncThrowingStream': {
+      const s = new StreamVal((f, x) => interp.run(() => interp.call(f, x)));
+      interp.call(args.at(-1)!.v, [{ v: s.continuation }]);
+      return s;
+    }
     case 'Bool': return typeof a === 'string' ? (a === 'true' ? true : a === 'false' ? false : null) : Boolean(a);
     case 'Array':
       if (arg(args, 'repeating') !== undefined) return Array.from({ length: num(arg(args, 'count')) }, () => copy(a));
@@ -135,10 +148,12 @@ export function builtinCtor(interp: Interp, name: string, args: CallArg[]): any 
     case 'CGSize': return new Struct('CGSize', { width: dbl(num(arg(args, 'width') ?? 0)), height: dbl(num(arg(args, 'height') ?? 0)) });
     case 'CGPoint': return new Struct('CGPoint', { x: dbl(num(arg(args, 'x') ?? 0)), y: dbl(num(arg(args, 'y') ?? 0)) });
     case 'CGRect': return makeRect(num(arg(args, 'x') ?? 0), num(arg(args, 'y') ?? 0), num(arg(args, 'width') ?? 0), num(arg(args, 'height') ?? 0));
-    case 'Binding': return new Binding(() => interp.call(arg(args, 'get'), []), (v) => interp.call(arg(args, 'set') ?? args[1].v, [{ v }]));
+    case 'Binding': return new Binding(() => interp.call(arg(args, 'get') ?? a, []), (v) => interp.call(arg(args, 'set') ?? args[1].v, [{ v }]));
     case 'State': case 'StateObject': case 'ObservedObject': case 'Published': case 'Bindable': return new StateInit(a instanceof Closure ? interp.call(a, []) : a);
     case 'NavigationPath': return [];
     case 'Path': {
+      const kind = { roundedRect: 'RoundedRectangle', ellipseIn: 'Ellipse' }[args[0]?.label ?? ''] ?? 'Rectangle';
+      if (a instanceof Struct) return shapeIn(kind, a, args) ?? new PathVal();
       const p = new PathVal();
       if (a instanceof Closure) interp.call(a, [{ v: new InOut({ get: () => p, set: () => {} }) }]);
       return p;
@@ -230,6 +245,11 @@ export function builtinStatic(interp: Interp, type: string, name: string, args: 
       const text = String(arg(a, 'text') ?? '');
       return new Node('ContentUnavailableView', [{ v: text ? `No Results for “${text}”` : 'No Results' }, { label: 'systemImage', v: 'magnifyingglass' }, { label: 'description', v: new Node('Text', [{ v: 'Check the spelling or try a new search.' }]) }]);
     }
+    case 'AsyncStream': case 'AsyncThrowingStream': {
+      if (name !== 'makeStream') return MISSING;
+      const s = new StreamVal((f, x) => interp.run(() => interp.call(f, x)));
+      return new Tuple([s, s.continuation], ['stream', 'continuation']);
+    }
     case 'MainActor': return name === 'run' ? interp.call(a[a.length - 1].v, []) : MISSING;
   }
   return MISSING;
@@ -305,6 +325,7 @@ export function builtinMember(interp: Interp, v: any, name: string): any {
       case 'isUppercase': return v !== v.toLowerCase();
       case 'isLowercase': return v !== v.toUpperCase();
       case 'description': return v;
+      case 'utf8': return [...new TextEncoder().encode(v)];
       case 'indices': return new Range(0, [...v].length, false);
       case 'startIndex': return 0;
       case 'endIndex': return [...v].length;
@@ -316,6 +337,10 @@ export function builtinMember(interp: Interp, v: any, name: string): any {
       case 'description': return describe(interp, v);
       case 'magnitude': return v instanceof Dbl ? dbl(Math.abs(n)) : Math.abs(n);
       case 'isNaN': return Number.isNaN(n);
+      case 'doubleValue': return dbl(n);
+      case 'decimalValue': return new Dbl(n, true);
+      case 'intValue': return Math.trunc(n);
+      case 'stringValue': return String(n);
       case 'isInfinite': return !Number.isFinite(n) && !Number.isNaN(n);
     }
   }
@@ -354,6 +379,15 @@ export function builtinMember(interp: Interp, v: any, name: string): any {
   if (v instanceof DateVal) {
     if (name === 'timeIntervalSince1970') return dbl(v.ms / 1000);
     if (name === 'timeIntervalSinceNow') return dbl((v.ms - Date.now()) / 1000);
+  }
+  if (v instanceof Struct && v.t === 'Data') {
+    if (name === 'count') return v.f.bytes.length;
+    if (name === 'isEmpty') return !v.f.bytes;
+  }
+  if (name === 'localizedDescription') {
+    // LocalizedError supplies the text; decoding errors use Foundation's.
+    if ((v instanceof EnumVal || v instanceof Struct) && interp.info(v.t)?.computed.has('errorDescription')) { const text = interp.getMember(v, 'errorDescription'); if (text !== null) return text; }
+    if (v instanceof Implicit && v.type === 'DecodingError') return `The data couldn’t be read because it ${v.name === 'keyNotFound' || v.name === 'valueNotFound' ? 'is missing' : 'isn’t in the correct format'}.`;
   }
   if (v instanceof EnumVal) {
     if (name === 'hashValue') return hash(v).length;
@@ -422,8 +456,22 @@ export function builtinMethod(interp: Interp, v: any, name: string, args: CallAr
       return undefined;
     }
     if (v.t === '_Task' || v.t === '_Publisher') { if (name === 'send') interp.host.changed(); return undefined; }
-    if (v.t === '_UserDefaults') return name === 'set' ? undefined : name === 'bool' ? false : name === 'integer' ? 0 : null;
+    if (v.t === '_UserDefaults') {
+      const key = arg(args, 'forKey');
+      if (name === 'set') { if (a === null) interp.defaults.delete(key); else interp.defaults.set(key, copy(a)); return undefined; }
+      if (name === 'removeObject') { interp.defaults.delete(key); return undefined; }
+      const found = copy(interp.defaults.get(key) ?? null);
+      return found ?? (name === 'bool' ? false : name === 'integer' ? 0 : name === 'double' || name === 'float' ? dbl(0) : null);
+    }
+    if (v.t === 'GraphicsContext') { const r = graphicsMethod((f, x) => interp.call(f, x), v, name, args); if (r !== NOT_DRAWN) return r; }
   }
+  if (isCodableObject(v)) { const r = codableMethod(interp, v, name, args); if (r !== NOT_CODABLE) return r; }
+  if (v instanceof Obj && v.t === '_Continuation') {
+    const s = v.f.$.stream as StreamVal;
+    if (name === 'yield') { s.push(a); return undefined; }
+    if (name === 'finish') { s.finish('finished', arg(args, 'throwing') ? new Thrown(a) : undefined); return undefined; }
+  }
+  if (v instanceof Node && name === 'path' && args[0]?.label === 'in') { const p = shapeIn(v.kind, a, v.args); if (p) return p; }
   if (v instanceof Obj && v.t === 'Timer' && name === 'invalidate') { clearInterval(v.f.$id?.id); return undefined; }
   if (v instanceof Binding && name === 'animation') return v;
   if (v instanceof Implicit) {
@@ -458,6 +506,7 @@ function formatted(interp: Interp, v: any, style: any): string {
       opts.maximumFractionDigits = p instanceof Range ? num(p.hi) : num(p);
     }
     if (find('percent')) return new Intl.NumberFormat(interp.locale, { style: 'percent', maximumFractionDigits: 2, ...opts }).format(v instanceof Dbl ? v.v : v / 100);
+    if (find('grouping')?.args?.[0]?.v?.name === 'never') opts.useGrouping = false;
     const currency = find('currency');
     if (currency) return new Intl.NumberFormat(interp.locale, { style: 'currency', currency: String(first(currency.args!)), ...opts }).format(num(v));
     return new Intl.NumberFormat(interp.locale, { maximumFractionDigits: 6, ...opts }).format(num(v));
@@ -475,6 +524,11 @@ function stringMethod(v: string, name: string, args: CallArg[], a: any, ref?: Re
     case 'contains': return typeof a === 'string' ? v.includes(a) : MISSING;
     case 'localizedCaseInsensitiveContains': case 'localizedStandardContains': return v.toLowerCase().includes(String(a).toLowerCase());
     case 'trimmingCharacters': return v.trim();
+    case 'data': return textData(v);
+    case 'compare': case 'localizedCompare': case 'localizedStandardCompare': case 'caseInsensitiveCompare': case 'localizedCaseInsensitiveCompare': {
+      const c = name === 'compare' ? (v < a ? -1 : v > a ? 1 : 0) : v.localeCompare(a, undefined, { numeric: name === 'localizedStandardCompare', sensitivity: /[Ii]nsensitive/.test(name) ? 'accent' : 'variant' });
+      return new Implicit(c < 0 ? 'orderedAscending' : c > 0 ? 'orderedDescending' : 'orderedSame');
+    }
     case 'replacingOccurrences': return v.split(a).join(arg(args, 'with'));
     case 'replacing': return v.split(a).join(args[1].v);
     case 'components': return v.split(a);
@@ -527,6 +581,7 @@ function collectionMethod(interp: Interp, v: any, name: string, args: CallArg[],
       if (v instanceof SetVal) return v.m.has(hash(a));
       if (v instanceof Range) return num(a) >= num(v.lo ?? -Infinity) && (v.hi === null || (v.closed ? num(a) <= num(v.hi) : num(a) < num(v.hi)));
       return list().some((x) => eq(x, a));
+    case 'count': return fn ? list().filter((x) => tupled(x)).length : MISSING;
     case 'allSatisfy': return list().every((x) => tupled(x));
     case 'first': return fn ? (list().find((x) => tupled(x)) ?? null) : MISSING;
     case 'last': return fn ? ([...list()].reverse().find((x) => tupled(x)) ?? null) : MISSING;
@@ -665,6 +720,8 @@ function pathMethod(p: PathVal, name: string, args: CallArg[]): boolean {
       p.d += `${p.d ? 'L' : 'M'}${at(s)}A${r} ${r} 0 0 ${flag} ${at(mid)}A${r} ${r} 0 0 ${flag} ${at(s + dir * sweep)}`;
       return true;
     }
+    case 'addRoundedRect': p.d += shapeIn('RoundedRectangle', a, args)?.d ?? ''; return true;
+    case 'addPath': p.d += a instanceof PathVal ? a.d : ''; return true;
     case 'closeSubpath': p.d += 'Z'; return true;
   }
   return false;

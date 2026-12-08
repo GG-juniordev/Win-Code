@@ -206,6 +206,7 @@ function receive(m: ServerToRuntime) {
       timers.forEach((t) => clearInterval(t));
       timers.clear();
       interp.store.clear();
+      interp.restart();
       renderer.resetLocal();
       sentState = new Map();
       flushSync(() => root.render(null));

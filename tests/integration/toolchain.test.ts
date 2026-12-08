@@ -1,5 +1,5 @@
 // Exercises the services against the real Swift toolchain and git.
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -29,6 +29,12 @@ describe('SwiftUI stubs', () => {
     await writeFile(file, `import SwiftUI\n${items.join('\n')}\n`);
     const r = await toolchain.run('swiftc', ['-typecheck', '-parse-as-library', '-swift-version', '5', ...toolchain.stubFlags(), file, resolve('tests/fixtures/Glass.swift'), resolve('tests/fixtures/Shop.swift')]);
     expect(r.stderr).not.toContain('error:');
+    expect(r.code).toBe(0);
+  });
+  it.each(['examples/PulseGlassDemo', 'tests/fixtures/Atlas'])('type-check %s without warnings', async (root) => {
+    const files = (await readdir(root, { recursive: true })).filter((f) => f.endsWith('.swift')).map((f) => resolve(root, f));
+    const r = await toolchain.run('swiftc', ['-typecheck', '-parse-as-library', '-swift-version', '5', ...toolchain.stubFlags(), ...files], dir);
+    expect(r.stderr.match(/.*(error|warning): .*/g) ?? []).toEqual([]);
     expect(r.code).toBe(0);
   });
 });

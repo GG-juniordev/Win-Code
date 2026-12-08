@@ -2,9 +2,9 @@
 import { Store, STOREKIT, storeKitSource } from './storekit';
 import type { Profiler } from './profiler';
 import { keyOf, LOCALIZED, LOCALIZED_LABELS, translate, type Strings } from './localize';
-import type { Arg, Condition, Expr, FuncDecl, Param, Pattern, SourceFile, Span, Stmt, TypeDecl, TypeRef, VarDecl } from './ast';
+import type { Arg, Attr, Condition, Expr, FuncDecl, Param, Pattern, SourceFile, Span, Stmt, TypeDecl, TypeRef, VarDecl } from './ast';
 import { builtinCtor, builtinFunction, builtinMember, builtinMethod, builtinStatic, describe, iterate, MISSING, typeNames, usesSecond } from './builtins';
-import { disambiguate } from './scopes';
+import { disambiguate, shortName } from './scopes';
 import {
   Binding, Box, Cell, Closure, copy, Dbl, decode, Dict, encode, EnumVal, eq, Implicit, InOut, isNum, KeyPath, Lazy, Node, num, Obj, Range, Scope, SetVal,
   StateInit, Struct, SwiftError, Thrown, Tuple, TypeVal, type CallArg, type Env, type Ref,
@@ -14,7 +14,7 @@ const CHAIN_NIL = Symbol('nil');
 const STATE_WRAPPERS = new Set(['State', 'StateObject', 'FocusState', 'GestureState', 'AppStorage', 'SceneStorage', 'Bindable']);
 const ENV_WRAPPERS = new Set(['Environment', 'EnvironmentObject']);
 const STEP_LIMIT = 4_000_000;
-const DOUBLE_TYPES = new Set(['Double', 'CGFloat', 'Float', 'TimeInterval']);
+const DOUBLE_TYPES = new Set(['Double', 'CGFloat', 'Float', 'TimeInterval', 'Decimal']);
 
 type Signal = undefined | 'break' | 'continue' | 'fallthrough' | { ret: any };
 
@@ -30,6 +30,8 @@ export interface TypeInfo {
   staticMethods: Map<string, FuncDecl[]>;
   cells: Map<string, Cell>;
   cases: TypeDecl['cases'];
+  /** Types declared inside this one, by the name written in the source. */
+  nested: Map<string, string>;
   isMain: boolean;
 }
 
@@ -60,6 +62,10 @@ export class Interp {
   private steps = 0;
   private depth = 0;
   private initKeys = new WeakMap<object, string>();
+  /** Types the app declares with @propertyWrapper. */
+  private wrappers = new Set<string>();
+  /** Contents of UserDefaults. */
+  readonly defaults = new Map<string, any>();
 
   constructor(readonly host: Host) {}
 
@@ -69,11 +75,14 @@ export class Interp {
     this.files = new Map(files.map((f) => [f.path, f]));
     this.link();
   }
+  /** Starts the app afresh: globals, static properties and singletons get their first values again. */
+  restart() { this.link(); }
   updateFile(file: SourceFile) { this.files.set(file.path, file); this.link(); }
   removeFile(path: string) { this.files.delete(path); this.link(); }
 
   private link() {
     this.types.clear();
+    this.wrappers.clear();
     this.funcs.clear();
     this.aliases.clear();
     this.globals = new Scope(null);
@@ -123,7 +132,7 @@ export class Interp {
     if (!info) {
       info = {
         name, kind: d.kind, inherits: [], file, stored: [], computed: new Map(), methods: new Map(), statics: new Map(),
-        staticMethods: new Map(), cells: new Map(), cases: [], isMain: false,
+        staticMethods: new Map(), cells: new Map(), cases: [], nested: new Map(), isMain: false,
       };
       this.types.set(name, info);
     }
@@ -131,8 +140,9 @@ export class Interp {
     else info.inherits.push(...d.inherits);
     info.cases.push(...d.cases);
     if (d.attrs.some((a) => a.name === 'main')) info.isMain = true;
+    if (d.attrs.some((a) => a.name === 'propertyWrapper')) this.wrappers.add(name);
     for (const m of d.members) {
-      if (m.k === 'type') this.addType(m, file);
+      if (m.k === 'type') { this.addType(m, file); if (m.kind !== 'extension') info.nested.set(shortName(m.name), m.name); }
       else if (m.k === 'alias') { if (m.type.n !== m.name) this.aliases.set(m.name, m.type); }
       else if (m.k === 'func') {
         this.funcFile.set(m, file);
@@ -288,17 +298,11 @@ export class Interp {
       const c = info.cases.find((x, i) => eq(this.rawValue(info, i), raw));
       return c ? new EnumVal(name, c.name) : null;
     }
-    const isClass = info.kind === 'class' || info.kind === 'actor';
-    const f: Record<string, any> = {};
-    const self = isClass ? new Obj(name, f) : new Struct(name, f);
-    const ts = this.typeScope(info);
-    ts.self = new Cell(self);
-    const stored = this.allStored(name);
-    for (const d of stored) this.initField(d, f, ts);
+    const { self, f, scope: ts, stored } = this.instance(info);
     const init = this.findInit(info, args);
     if (init) {
       const r = this.invoke(init, args, ts);
-      return r === null ? null : ts.self.v;
+      return r === null ? null : ts.self!.v;
     }
     // Memberwise initialiser: match labels in order, then trailing closures.
     const free = stored.filter((d) => !(d.isLet && d.init) && !d.attrs.some((a) => ENV_WRAPPERS.has(a.name)));
@@ -308,7 +312,9 @@ export class Interp {
       if (!d) this.fail(`${name} has no parameter named “${a.label ?? '_'}”`, node, scope);
       used.add(d);
       const isBinding = d.attrs.some((x) => x.name === 'Binding');
-      if (a.v instanceof Closure && d.attrs.some((x) => x.name === 'ViewBuilder')) {
+      const w = this.wrapperOf(d);
+      if (w) f[d.name] = this.wrapped(d, w, [a], ts);
+      else if (a.v instanceof Closure && d.attrs.some((x) => x.name === 'ViewBuilder')) {
         a.v.builder = true;
         f[d.name] = isFunctionType(d) ? a.v : this.call(a.v, []);
       } else f[d.name] = isBinding ? (a.v instanceof Implicit ? builtinStatic(this, 'Binding', a.v.name, a.v.args) : a.v) : copy(this.coerce(a.v, d.type));
@@ -317,7 +323,27 @@ export class Interp {
     if (missing) this.fail(`Missing argument for parameter “${missing.name}” in call to ${name}`, node, scope);
     return self;
   }
+  /** A new value with only its default property values. */
+  instance(info: TypeInfo) {
+    const f: Record<string, any> = {};
+    const self = info.kind === 'class' || info.kind === 'actor' ? new Obj(info.name, f) : new Struct(info.name, f);
+    const scope = this.typeScope(info);
+    scope.self = new Cell(self);
+    const stored = this.allStored(info.name);
+    for (const d of stored) this.initField(d, f, scope);
+    return { self, f, scope, stored };
+  }
+  /** The app's own property wrapper on a property, such as `@Clamped(0...10)`. */
+  private wrapperOf(d: VarDecl | undefined) { return this.wrappers.size ? d?.attrs.find((a) => this.wrappers.has(a.name)) : undefined; }
+  private wrapped(d: VarDecl, w: Attr, value: CallArg[], scope: Scope): any {
+    return this.construct(w.name, [...value.map((x) => ({ label: 'wrappedValue', v: copy(this.coerce(x.v, d.type)) })), ...this.args(w.args ?? [], scope)], scope, d);
+  }
   private initField(d: VarDecl, f: Record<string, any>, scope: Scope) {
+    const w = this.wrapperOf(d);
+    if (w) {
+      if (d.init || w.args?.length || d.type?.n === 'Optional') f[d.name] = this.wrapped(d, w, d.init ? [{ v: this.ev(d.init, scope) }] : w.args?.length ? [] : [{ v: null }], scope);
+      return;
+    }
     if (d.init) {
       const make = () => copy(this.coerce(this.ev(d.init!, scope), d.type));
       if (d.isLazy || d.attrs.some((a) => STATE_WRAPPERS.has(a.name))) f[d.name] = new Lazy(make);
@@ -352,7 +378,8 @@ export class Interp {
     if (!type || v === null || v === undefined) return v;
     const n = this.info(type.n) ? type.n : (this.aliases.get(type.n)?.n ?? type.n);
     if (n === 'Optional') return v instanceof Implicit && v.name === 'none' ? null : this.coerce(v, type.a![0]);
-    if (typeof v === 'number') return DOUBLE_TYPES.has(n) ? new Dbl(v) : v;
+    if (typeof v === 'number') return DOUBLE_TYPES.has(n) ? new Dbl(v, n === 'Decimal') : v;
+    if (v instanceof Dbl) return n === 'Decimal' && !v.dec ? new Dbl(v.v, true) : v;
     if (v instanceof Implicit && !v.base) {
       if (v.type && v.type !== n) return v;
       if (DOUBLE_TYPES.has(n)) return new Dbl(num(v));
@@ -562,7 +589,11 @@ export class Interp {
     if (base instanceof Struct || base instanceof Obj) {
       const d = this.storedDecl(base.t, name);
       if (d) return this.getField(base, d);
+      // Values handed to the app that act like wrapped properties, such as `configuration.isOn`.
+      if (base.f[`$${name}`] instanceof Binding) return base.f[`$${name}`].get();
       if (name in base.f) return base.f[name];
+      const w = name[0] === '$' ? this.storedDecl(base.t, name.slice(1)) : undefined;
+      if (this.wrapperOf(w)) return this.getMember(base.f[w!.name], 'projectedValue');
       if (name === 'self') return base;
     }
     if (base instanceof TypeVal) {
@@ -616,6 +647,7 @@ export class Interp {
     }
     if (!(d.name in s.f)) this.initField(d, s.f, Object.assign(this.typeScope(this.info(s.t)!), { self: new Cell(s) }));
     if (s.f[d.name] instanceof Lazy) s.f[d.name] = force(s.f[d.name]);
+    if (this.wrapperOf(d)) return this.getMember(s.f[d.name], 'wrappedValue');
     return s.f[d.name];
   }
   private envValue(s: Struct, wrapper: string, args: Arg[] | undefined, d: VarDecl): any {
@@ -644,7 +676,7 @@ export class Interp {
     const d = this.storedDecl(base.t, name);
     if (!d) {
       const c = this.findComputed([base.t], name);
-      if (!c) { base.f[name] = v; return; }
+      if (!c) { if (base.f[`$${name}`] instanceof Binding) base.f[`$${name}`].set(v); else base.f[name] = v; return; }
       const scope = new Scope(this.selfScope(base));
       scope.def(c.d.set?.name ?? 'newValue', this.coerce(v, c.d.type));
       if (c.d.set) this.exec(c.d.set.body, scope);
@@ -653,6 +685,7 @@ export class Interp {
     const value = copy(this.coerce(v, d.type));
     const box = base instanceof Struct ? base.boxes?.[name] : undefined;
     const old = d.didSet || d.willSet ? copy(this.getField(base, d)) : undefined;
+    const w = this.wrapperOf(d);
     const observe = (o: VarDecl['didSet'], arg: any) => {
       if (!o) return;
       const scope = new Scope(this.selfScope(base));
@@ -660,7 +693,9 @@ export class Interp {
       this.exec(o.body, scope);
     };
     if (old !== undefined) observe(d.willSet, value);
-    if (box) box.set(value);
+    if (w && d.name in base.f) this.setMember(base.f[d.name], 'wrappedValue', value);
+    else if (w) base.f[d.name] = this.wrapped(d, w, [{ v: value }], this.selfScope(base));
+    else if (box) box.set(value);
     else if (d.attrs.some((a) => a.name === 'Binding') && !(value instanceof Binding)) (base.f[name] as Binding).set(value);
     else base.f[name] = value;
     if (old !== undefined) observe(d.didSet, old);
@@ -702,6 +737,7 @@ export class Interp {
               if (!(num(i) >= 0 && num(i) < c.length)) this.fail('Index out of range', e, scope);
               c[num(i)] = v;
             } else if (c instanceof Struct && c.t === 'EnvironmentValues') c.f.$set?.(args[0].v, v);
+            else this.setIndex(c, args, v);
             base.set(c);
           },
         };
@@ -734,13 +770,22 @@ export class Interp {
     return !(self instanceof Struct || self instanceof Obj) && !(self instanceof Node) && builtinMember(this, self, name) !== MISSING;
   }
 
+  /** Runs the setter of a subscript the app declares. */
+  private setIndex(base: any, args: CallArg[], v: any) {
+    const fn = base === null ? undefined : this.findMethod(this.names(base), 'subscript', args);
+    if (!fn?.set) return;
+    const scope = new Scope(this.selfScope(base));
+    this.params(fn.params, args, scope, scope);
+    scope.def(fn.set.name, copy(this.coerce(v, fn.ret)));
+    this.exec(fn.set.body, scope);
+  }
   index(base: any, args: CallArg[], node: Span, scope: Scope): any {
     const i = args[0]?.v;
     if (base instanceof Implicit) return new Implicit('[]', args, base, base.type);
     if (base instanceof Binding) {
       return new Binding(() => this.index(base.get(), args, node, scope), (v) => {
         const c = base.get();
-        if (c instanceof Dict) c.set(i, v); else c[num(i)] = v;
+        if (c instanceof Dict) { if (v === null) c.m.delete(hashOf(c, i)); else c.set(i, v); } else if (Array.isArray(c)) c[num(i)] = v; else this.setIndex(c, args, v);
         base.set(c);
       });
     }
@@ -835,6 +880,8 @@ export class Interp {
         if (e.l.k === 'id' && e.l.name === '_') { this.ev(e.r, scope); return undefined; }
         const ref = this.ref(e.l, scope);
         let v = this.ev(e.r, scope);
+        // `name? += "x"` does nothing when the chain is nil.
+        if (e.op !== '=' && ref.get() === null) return undefined;
         if (e.op !== '=') v = this.arith(e.op.slice(0, -1), ref.get(), v, e, scope);
         else if (v instanceof Implicit) v = this.coerceLike(v, ref.get());
         else if (typeof v === 'number' && ref.get() instanceof Dbl) v = new Dbl(v);
@@ -888,6 +935,7 @@ export class Interp {
       const self = scope.self?.get();
       if (self instanceof Struct || self instanceof Obj) {
         const d = this.storedDecl(self.t, n);
+        if (this.wrapperOf(d)) return this.getMember(self.f[n], 'projectedValue');
         const direct = d?.attrs.some((a) => a.name === 'Binding') && self.f[n];
         if (direct instanceof Binding) return direct;
         return new Binding(() => this.getMember(self, n), (v) => this.setMember(self, n, v));
@@ -999,6 +1047,8 @@ export class Interp {
 
   arith(op: string, l: any, r: any, node: Span, scope: Scope): any {
     if (op === '...' || op === '..<') return new Range(l, r, op === '...');
+    // Comparing with nil never reaches the type's own `==`.
+    if ((op === '==' || op === '!=') && (l === null || r === null)) return (l === r) === (op === '==');
     const custom = (l instanceof Struct || r instanceof Struct || l instanceof EnumVal || l instanceof Obj) && this.operator(op, l, r);
     if (custom) return custom.v;
     switch (op) {
@@ -1046,7 +1096,8 @@ export class Interp {
       default: return this.fail(`The “${op}” operator is not supported`, node, scope);
     }
     if (!float && !Number.isSafeInteger(v)) this.fail('Arithmetic overflow', node, scope);
-    return float ? new Dbl(v) : v;
+    const dec = (l instanceof Dbl && l.dec) || (r instanceof Dbl && r.dec);
+    return float ? new Dbl(dec ? Number(v.toPrecision(15)) : v, dec) : v;
   }
   private operator(op: string, l: any, r: any): { v: any } | null {
     const names = [...this.names(l ?? r), ...this.names(r ?? l)];
