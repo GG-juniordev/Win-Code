@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import type { PreviewAssets, PreviewConfig, RuntimeToServer, ServerToRuntime } from '@shared/previewProtocol';
 import { timers } from './builtins';
 import { Interp } from './interp';
+import { isRTL, RTL_PSEUDO } from './localize';
 import { Renderer } from './render';
 import { takeAnimation, usePaletteFor } from './style';
 import { Node, SwiftError } from './values';
@@ -21,7 +22,7 @@ const override: Partial<PreviewConfig> = {
   ...(params.has('scheme') ? { colorScheme: params.get('scheme') as 'light' | 'dark' } : {}),
   ...(params.has('type') ? { dynamicType: Number(params.get('type')) } : {}),
 };
-let config: PreviewConfig = { selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, ios: 26 };
+let config: PreviewConfig = { selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, ios: 26, language: '' };
 let assets: PreviewAssets = { colors: {}, images: {} };
 let loaded = false;
 let scheduled = false;
@@ -80,6 +81,11 @@ function render() {
   html.classList.toggle('ios26', config.ios >= 26);
   usePaletteFor(config.ios);
   interp.ios = config.ios;
+  const pseudo = config.language === RTL_PSEUDO;
+  interp.locale = (pseudo ? '' : config.language) || (assets.sourceLanguage && assets.sourceLanguage !== 'en' ? assets.sourceLanguage : 'en-US');
+  const rtl = pseudo || isRTL(interp.locale);
+  html.dir = rtl ? 'rtl' : 'ltr';
+  html.lang = interp.locale;
   html.style.background = dark ? '#000' : '#fff';
   if (animation) {
     html.style.setProperty('--t', animation);
@@ -97,7 +103,7 @@ function render() {
     } else {
       const { layout, size, path } = found;
       const safe = layout === 'fit' ? { top: 0, bottom: 0 } : safeArea();
-      const tree = renderer.render(found.nodes, { dark, scale: config.dynamicType, safe, selectable: config.selectable, assets, ios: config.ios }, path);
+      const tree = renderer.render(found.nodes, { dark, scale: config.dynamicType, safe, selectable: config.selectable, assets, ios: config.ios, rtl }, path);
       // From here React runs onAppear and onChange handlers, whose changes must count.
       rendering = false;
       const box = layout === 'fit' ? <div className="sw-fit" style={{ width: size?.[0] ?? '100%', height: size?.[1] ?? '100%' }}>{tree}</div> : tree;
@@ -135,6 +141,7 @@ function receive(m: ServerToRuntime) {
     case 'reset':
       config = { ...m.config, ...override, selectable: desktop && m.config.selectable };
       assets = m.assets;
+      interp.setStrings(assets.strings ?? {});
       interp.setFiles(m.files);
       loaded = true;
       pendingSentAt = Date.now();
@@ -142,6 +149,11 @@ function receive(m: ServerToRuntime) {
     case 'file':
       interp.updateFile(m.file);
       pendingSentAt = m.sentAt;
+      break;
+    case 'strings':
+      assets = { ...assets, strings: m.strings, sourceLanguage: m.sourceLanguage };
+      interp.setStrings(m.strings);
+      pendingSentAt = Date.now();
       break;
     case 'removeFile': interp.removeFile(m.path); break;
     case 'config':
@@ -228,5 +240,10 @@ for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(typ
 addEventListener('error', (e) => send({ type: 'log', level: 'error', text: e.message }));
 addEventListener('unhandledrejection', (e) => interp.report(e.reason));
 addEventListener('resize', schedule);
+// The canvas is a separate page, so WinCode's shortcuts have to be passed on while it has the focus.
+if (desktop) addEventListener('keydown', ({ key, code, ctrlKey, altKey, shiftKey, target }) => {
+  const typing = (target as Element).closest?.('input, textarea') && ctrlKey && !altKey && /^[acvxyz]$/i.test(key);
+  if ((ctrlKey || altKey || /^F\d+$/.test(key)) && !typing) parent.postMessage({ wincodeKey: { key, code, ctrlKey, altKey, shiftKey } }, '*');
+});
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 connect();

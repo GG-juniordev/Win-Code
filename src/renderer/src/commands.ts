@@ -117,6 +117,10 @@ const normal = (key: string) => { const p = key.split('+'); const k = key.endsWi
 const byKey = new Map(Object.values(commands).flatMap((c) => [c.key, c.alias].filter((k) => k !== undefined).map((k) => [normal(k), c] as const)));
 
 export function setupKeys() {
+  addEventListener('message', (e) => {
+    const k = e.data?.wincodeKey;
+    if (k && e.origin === new URL(get().server?.localUrl ?? 'http://none').origin) dispatchEvent(new KeyboardEvent('keydown', { key: String(k.key), code: String(k.code), ctrlKey: k.ctrlKey === true, altKey: k.altKey === true, shiftKey: k.shiftKey === true }));
+  });
   addEventListener('keydown', (e) => {
     // AltGr types characters on many layouts, so it never triggers Ctrl+Alt commands.
     if (e.getModifierState('AltGraph')) return;

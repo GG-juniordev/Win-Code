@@ -98,6 +98,8 @@ export function Symbol({ name, size, weight, fit, paint }: { name: string; size:
   const Icon = glyph(name);
   const px = size * 1.18;
   const style = fit ? { width: '100%', height: '100%' } : { width: px, height: px, flex: 'none' };
+  // Names such as chevron.forward follow the reading direction; chevron.right never does.
+  const mirror = /\b(forward|backward)\b/.test(name) && !/^(forward|backward|go)/.test(name);
   if (!Icon) {
     return (
       <svg viewBox="0 0 24 24" style={style} fill="none" stroke="currentColor" strokeWidth={1.5} strokeDasharray="3 2.5" data-missing-symbol={name}>
@@ -110,7 +112,7 @@ export function Symbol({ name, size, weight, fit, paint }: { name: string; size:
   const knock = filled && KNOCKOUT.has(Icon);
   const linear = /^linear-gradient\((?:to ([\w ]+), )?(.*)\)$/s.exec(paint ?? '');
   const ink = linear ? `url(#${id})` : 'currentColor';
-  const icon = <Icon style={style} strokeWidth={stroke} stroke={ink} fill={filled ? ink : 'none'} className={knock ? 'sym-knockout' : undefined} aria-hidden />;
+  const icon = <Icon style={style} strokeWidth={stroke} stroke={ink} fill={filled ? ink : 'none'} className={knock ? 'sym-knockout' : mirror ? 'sw-mirror' : undefined} aria-hidden />;
   if (!linear) return icon;
   const stops = linear[2].split(/,(?![^(]*\))/).map((c) => c.trim());
   const to = linear[1] ?? 'bottom';

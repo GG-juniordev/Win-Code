@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { StringsEditor } from './StringsEditor';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Columns2, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { FileNode, Issue } from '@shared/types';
@@ -42,15 +43,18 @@ export function EditorGroup({ index }: { index: number }) {
         {index === count - 1 && ui && <Tool icon={canvas ? PanelRightClose : PanelRightOpen} size={13} label="Show or hide the canvas" onClick={() => set({ canvasOpen: !canvas })} />}
         <Tool icon={Columns2} size={13} label="Add editor on right" disabled={!tab || count > 2} onClick={splitEditor} />
       </div>
-      {!tab ? <Empty title="No Editor">Choose a file in the navigator, or press Ctrl+Shift+O to open one by name.</Empty> : isPane(tab) ? <Pane tab={tab} /> : isPlist(tab) ? <PlistPane key={tab} path={tab} /> : <CodeEditor key={index} path={tab} />}
+      {!tab ? <Empty title="No Editor">Choose a file in the navigator, or press Ctrl+Shift+O to open one by name.</Empty> : isPane(tab) ? <Pane tab={tab} /> : visual(tab) ? <VisualPane key={tab} path={tab} /> : <CodeEditor key={index} path={tab} />}
     </section>
   );
 }
 
-const isPlist = (tab: string) => /\.(plist|entitlements)$/i.test(tab);
-function PlistPane({ path }: { path: string }) {
-  const [mode, setMode] = useState<'outline' | 'source'>('outline');
-  return <><div className="grid place-items-center border-b border-divider p-1"><Segmented value={mode} onChange={setMode} options={[['outline', 'Property List'], ['source', 'Source']]} /></div>{mode === 'outline' ? <PlistEditor path={path} /> : <CodeEditor path={path} />}</>;
+/** Files with a visual editor next to their source. */
+const VISUAL: [RegExp, string, (p: { path: string }) => React.ReactNode][] = [[/\.(plist|entitlements)$/i, 'Property List', PlistEditor], [/\.xcstrings$/i, 'String Catalog', StringsEditor]];
+const visual = (tab: string) => VISUAL.find(([r]) => r.test(tab));
+function VisualPane({ path }: { path: string }) {
+  const [mode, setMode] = useState<'visual' | 'source'>('visual');
+  const [, name, Editor] = visual(path)!;
+  return <><div className="grid place-items-center border-b border-divider p-1"><Segmented value={mode} onChange={setMode} options={[['visual', name], ['source', 'Source']]} /></div>{mode === 'visual' ? <Editor path={path} /> : <CodeEditor path={path} />}</>;
 }
 
 // MARK: Jump bar

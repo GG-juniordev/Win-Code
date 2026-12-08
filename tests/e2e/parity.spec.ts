@@ -1,0 +1,79 @@
+// Xcode features added for parity, used in the real app.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { _electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+
+let app: ElectronApplication;
+let page: Page;
+let dir = '';
+const problems: string[] = [];
+const shot = (name: string) => page.screenshot({ path: `out/shots/${name}.png` });
+const at = (f: string) => join(dir, 'Demo', f);
+const tree = () => page.getByLabel('Project files');
+export const open = async (file: string) => { await tree().getByRole('button', { name: file, exact: true }).click(); await expect(page.getByRole('tab', { name: file })).toHaveAttribute('aria-selected', 'true'); };
+const canvas = () => page.frameLocator('iframe[title*="preview"]').first();
+async function tap(target: Locator) {
+  await expect(target).toBeVisible();
+  const inner = await target.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: innerWidth }; });
+  const frame = await page.locator('.bezel-screen iframe').first().evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width }; });
+  const k = frame.width / inner.w;
+  await page.mouse.click(frame.x + inner.x * k, frame.y + inner.y * k);
+}
+
+test.describe.configure({ mode: 'serial' });
+test.beforeAll(async () => {
+  mkdirSync('out/shots', { recursive: true });
+  dir = mkdtempSync(join(tmpdir(), 'wincode-parity-'));
+  app = await _electron.launch({ ...(process.env.WINCODE_EXE ? { executablePath: process.env.WINCODE_EXE, args: [] } : { args: ['.'] }), env: { ...process.env, WINCODE_USER_DATA: join(dir, 'data') } as Record<string, string> });
+  page = await app.firstWindow();
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+  page.on('dialog', (d) => void d.dismiss().catch(() => {}));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1440, height: 900 }));
+  await page.getByText('Create New Project').click();
+  const dialog = page.getByRole('dialog', { name: 'New Project' });
+  await dialog.getByLabel('Product name').fill('Demo');
+  await dialog.getByLabel('Location').fill(dir);
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('tab', { name: 'ContentView.swift' })).toBeVisible();
+});
+test.afterAll(async () => { await page?.keyboard.press('Control+Alt+S').catch(() => {}); await page?.waitForTimeout(300).catch(() => {}); await app?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
+
+test('edits a String Catalog and previews it in Arabic', async () => {
+  writeFileSync(at('Demo/ContentView.swift'), 'import SwiftUI\n\nstruct ContentView: View {\n    @State private var count = 2\n    var body: some View {\n        VStack(alignment: .leading) {\n            Label("Welcome", systemImage: "star")\n            Text("\\(count) items")\n            Button("Add") { count += 1 }\n        }\n        .padding()\n    }\n}\n\n#Preview {\n    ContentView()\n}\n');
+  await expect(canvas().getByText('Welcome')).toBeVisible();
+  await page.keyboard.press('Control+N');
+  const dialog = page.getByRole('dialog', { name: 'New File' });
+  await dialog.getByLabel('Template').selectOption({ label: 'String Catalog' });
+  await dialog.getByLabel('File name').fill('Localizable');
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await page.getByRole('button', { name: 'Collect From Code' }).click();
+  await expect(page.locator('.strings tbody tr')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Add language' }).click();
+  await page.getByRole('menuitem', { name: 'Arabic' }).click();
+  const fill = async (label: string, text: string) => { await page.getByLabel(label, { exact: true }).fill(text); await page.keyboard.press('Enter'); };
+  await fill('Welcome in Arabic', 'مرحبًا');
+  await fill('Add in Arabic', 'أضف');
+  await page.getByText('%@ items').first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Vary by Plural' }).click();
+  await fill('%@ items, two, Arabic', 'عنصران');
+  await fill('%@ items, few, Arabic', '%@ عناصر');
+  await page.getByRole('button', { name: 'Device Settings' }).click();
+  await page.getByLabel('Language', { exact: true }).selectOption('ar');
+  await page.keyboard.press('Escape');
+  await expect(canvas().getByText('مرحبًا')).toBeVisible();
+  await expect(canvas().getByText('عنصران')).toBeVisible();
+  await shot('parity-strings');
+  await tap(canvas().getByRole('button', { name: 'أضف' }));
+  await expect(canvas().getByText(/[3٣] عناصر/)).toBeVisible();
+  await shot('parity-strings');
+  await page.keyboard.press('Control+S');
+  await expect.poll(() => readFileSync(join(dir, 'Demo', 'Demo', 'Localizable.xcstrings'), 'utf8')).toContain('"value" : "عنصران"');
+  await page.getByRole('button', { name: 'Device Settings' }).click();
+  await page.getByLabel('Language', { exact: true }).selectOption('');
+  await page.keyboard.press('Escape');
+  await expect(canvas().getByText('Welcome')).toBeVisible();
+});
+
+test('logged no unexpected errors', () => { expect(problems).toEqual([]); });

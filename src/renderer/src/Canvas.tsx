@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, CirclePlay, Grid2x2, Link2, MousePointer2, RefreshCw, Smartphone, SunMoon } from 'lucide-react';
 import { IOS_VERSIONS, iosLabel, type IOSVersion } from '@shared/previewProtocol';
+import { isRTL, RTL_PSEUDO } from '@preview/localize';
 import { previewOnDevice, simulator } from './actions';
+import { languageName } from './stringCatalog';
 import { configure, restartPreview } from './preview';
 import { activeTab, FRAMES, get, set, toast, useStore, type DeviceFrame } from './store';
 import { contextMenu, Empty, Icon, IssueIcon, MenuButton, Segmented, Tool } from './ui';
@@ -22,6 +24,7 @@ function StatusIcons({ color }: { color: string }) {
 
 function Phone({ frame, scale, variant, url }: { frame: DeviceFrame; scale: number; variant: Variant; url: string }) {
   const [time, setTime] = useState(clock);
+  const rtl = useStore((s) => s.preview.language === RTL_PSEUDO || isRTL(s.preview.language));
   useEffect(() => { const t = setInterval(() => setTime(clock()), 5000); return () => clearInterval(t); }, []);
   const edge = frame.island ? 14 : frame.id.startsWith('ipad') ? 26 : 16;
   const tall = frame.id === 'iphonese' ? 88 : 0;
@@ -38,7 +41,7 @@ function Phone({ frame, scale, variant, url }: { frame: DeviceFrame; scale: numb
           {tall > 0 && <i style={{ position: 'absolute', bottom: 22, left: w / 2 - 30, width: 60, height: 60, borderRadius: '50%', border: '2px solid #3a3a3c' }} />}
           <div className="bezel-screen" style={{ left: edge, top: edge + tall, width: frame.width, height: frame.height, borderRadius: frame.radius }}>
             <iframe title={`${frame.name} preview${variant.label ? ` (${variant.label})` : ''}`} src={query} width={frame.width} height={frame.height} sandbox="allow-scripts allow-same-origin allow-forms" />
-            <div className="statusbar" style={{ height: frame.top, color: ink, padding: frame.island ? '8px 30px 0 52px' : '0 10px', fontSize: frame.island ? 17 : 12 }}><span>{time}</span><StatusIcons color={ink} /></div>
+            <div className="statusbar" dir={rtl ? 'rtl' : 'ltr'} style={{ height: frame.top, color: ink, paddingTop: frame.island ? 8 : 0, paddingInline: frame.island ? '52px 30px' : 10, fontSize: frame.island ? 17 : 12 }}><span>{time}</span><StatusIcons color={ink} /></div>
             {frame.island && <i className="island" />}
             {frame.bottom > 0 && <i className="home-indicator" style={{ background: ink }} />}
           </div>
@@ -104,7 +107,7 @@ export function Canvas() {
         <Tool icon={MousePointer2} label="Selectable" on={preview.selectable} disabled={Boolean(running)} onClick={() => { configure({ selectable: true }); set({ inspector: 'attributes', inspectorOpen: true }); }} />
         <i className="bar-sep" />
         <MenuButton title="Variants" className={`tool ${variants !== 'none' ? 'on' : ''}`} items={() => [{ label: 'Single Device', checked: variants === 'none', run: () => setVariants('none') }, { label: 'Color Scheme Variants', checked: variants === 'scheme', run: () => setVariants('scheme') }, { label: 'Dynamic Type Variants', checked: variants === 'type', run: () => setVariants('type') }]}><Icon as={Grid2x2} size={15} /></MenuButton>
-        <MenuButton title="Device Settings" content={() => <DeviceSettings />}><Icon as={SunMoon} size={15} /></MenuButton>
+        <MenuButton title="Device Settings" className={`tool ${preview.language ? 'on' : ''}`} content={() => <DeviceSettings />}><Icon as={SunMoon} size={15} /></MenuButton>
         <MenuButton className="tool label-tool device" title="Preview device" items={() => FRAMES.map((f) => ({ label: f.name, checked: f.id === frame.id, run: () => set({ destination: simulator(f.id) }) }))}><span>{frame.name}</span><ChevronDown size={10} /></MenuButton>
         <MenuButton title="iOS Version" className="tool label-tool" items={() => IOS_VERSIONS.map((v) => ({ label: iosLabel(v), checked: v === preview.ios, run: () => configure({ ios: v }) }))}><span>iOS {preview.ios}</span><ChevronDown size={10} /></MenuButton>
         <span className="flex-1" />
@@ -126,11 +129,13 @@ export function IOSPicker({ className = 'field w-full' }: { className?: string }
 
 function DeviceSettings() {
   const preview = useStore((s) => s.preview);
+  const languages = useStore((s) => s.languages);
   return (
     <div className="grid gap-2 p-2" style={{ width: 230 }}>
       <b>Canvas Device Settings</b>
       <div className="inspector-row"><span className="name">Color Scheme</span><Segmented value={preview.colorScheme} onChange={(colorScheme) => configure({ colorScheme })} options={[['light', 'Light'], ['dark', 'Dark']]} /></div>
       <div className="inspector-row"><span className="name">Dynamic Type</span><select className="field" aria-label="Dynamic Type" value={preview.dynamicType} onChange={(e) => configure({ dynamicType: Number(e.target.value) })}>{TYPE_SIZES.map(([l, n]) => <option key={l} value={n}>{l}</option>)}</select></div>
+      <div className="inspector-row"><span className="name">Language</span><select className="field" aria-label="Language" value={preview.language} onChange={(e) => configure({ language: e.target.value })}><option value="">App Language</option>{languages.map((l) => <option key={l} value={l}>{languageName(l)}</option>)}<option value={RTL_PSEUDO}>Right-to-Left Pseudolanguage</option></select></div>
     </div>
   );
 }

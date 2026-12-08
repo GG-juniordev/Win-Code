@@ -11,7 +11,7 @@ import type { PreviewConfig, ServerToIde } from '@shared/previewProtocol';
 const ROOT = 'examples/PulseGlassDemo/PulseGlassDemo';
 const names = (readdirSync(ROOT, { recursive: true }) as string[]).filter((f) => f.endsWith('.swift'));
 const files = () => names.map((f) => parseSwift(f, readFileSync(`${ROOT}/${f}`, 'utf8')));
-const config: PreviewConfig = { ios: 26, selected: 'app', colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false };
+const config: PreviewConfig = { ios: 26, selected: 'app', colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '' };
 const messages: ServerToIde[] = [];
 let server: PreviewServer;
 let browser: Browser;
@@ -49,6 +49,27 @@ describe('PulseGlassDemo', () => {
       await page.waitForTimeout(250);
       await shot(`preview-${i}`);
       expect.soft([r.previews[i].name, one.unsupported, logs('error')]).toEqual([r.previews[i].name, [], []]);
+    }
+  });
+
+  it('translates and mirrors every screen in Arabic', async () => {
+    const strings = { Today: { ar: 'اليوم' }, Library: { ar: 'المكتبة' }, Settings: { ar: 'الإعدادات' }, Notifications: { ar: 'الإشعارات' }, Recent: { ar: 'الأخيرة' } };
+    for (const ios of [26, 18] as const) {
+      messages.length = 0;
+      server.send({ type: 'restart' });
+      server.send({ type: 'reset', files: files(), config: { ...config, ios, language: 'ar' }, assets: { colors: {}, images: {}, strings, sourceLanguage: 'en' } });
+      await expect.poll(last).toBeDefined();
+      expect([last()!.error, last()!.unsupported]).toEqual([undefined, []]);
+      const tabs = await page.getByRole('tab').evaluateAll((els) => els.map((e) => [e.textContent, e.getBoundingClientRect().left] as const));
+      expect(tabs.map(([t]) => t)).toEqual(['اليوم', 'المكتبة', 'الإعدادات']);
+      expect(tabs[0][1]).toBeGreaterThan(tabs[2][1]);
+      await shot(`rtl-${ios}-today`);
+      await page.getByRole('tab', { name: 'المكتبة' }).click();
+      await page.waitForTimeout(400);
+      await shot(`rtl-${ios}-library`);
+      await page.getByRole('tab', { name: 'الإعدادات' }).click();
+      await page.waitForTimeout(400);
+      await shot(`rtl-${ios}-settings`);
     }
   });
 

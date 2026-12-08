@@ -89,7 +89,7 @@ test('finds, renames and splits files', async () => {
   await nav('Find');
   await page.getByLabel('Find in project').fill('extra');
   await page.keyboard.press('Enter');
-  await expect(page.getByText(/results in/)).toBeVisible();
+  await expect(page.getByText(/results? in/)).toBeVisible();
   await page.getByLabel('Search results').getByRole('button').first().click();
   await expect(page.getByRole('tab', { name: 'Extra.swift', exact: true })).toBeVisible();
   await nav('Project');

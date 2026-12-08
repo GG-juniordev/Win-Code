@@ -76,6 +76,8 @@ export interface State {
   devices: Device[];
   server: PreviewServerInfo | null;
   preview: PreviewConfig;
+  /** Languages the project has translations for. */
+  languages: string[];
   previews: { name: string; file: string }[];
   previewError: string;
   unsupported: string[];
@@ -97,7 +99,7 @@ export const useStore = create<State>(() => ({
   buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, extensions: [], reports: [], activity: 'Ready', busy: false,
   tests: null, testError: '', breakpoints: [], breakpointsOn: true, bookmarks: [],
   running: null, paused: null, stats: [], console: [],
-  destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false }, previews: [], previewError: '', unsupported: [], latency: null,
+  destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '' }, languages: [], previews: [], previewError: '', unsupported: [], latency: null,
   git: null, lspReady: false, toast: null, question: null,
 }));
 

@@ -117,25 +117,27 @@ export function SwipeRow({ style, children, actions }: Div & { actions: { label:
   const [x, setX] = useState(0);
   const from = useRef<{ x: number; y: number; at: number; on: boolean } | null>(null);
   const width = actions.length * 74;
+  // Positions are measured from the trailing edge, which is on the left in right-to-left layouts.
+  const dir = useRef(1);
   return (
     <div style={{ ...style, position: 'relative', overflow: 'hidden', touchAction: 'pan-y' }}
-      onPointerDown={(e) => { from.current = { x: e.clientX, y: e.clientY, at: x, on: false }; }}
+      onPointerDown={(e) => { dir.current = getComputedStyle(e.currentTarget).direction === 'rtl' ? -1 : 1; from.current = { x: e.clientX, y: e.clientY, at: x, on: false }; }}
       onPointerMove={(e) => {
         const f = from.current;
         if (!f || !e.buttons) return;
-        const dx = e.clientX - f.x;
+        const dx = (e.clientX - f.x) * dir.current;
         if (!f.on && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - f.y)) { f.on = true; e.currentTarget.setPointerCapture(e.pointerId); }
         if (f.on) setX(Math.min(0, Math.max(-width - 20, f.at + dx)));
       }}
       onPointerUp={() => { if (from.current?.on) setX(x < -width / 2 ? -width : 0); from.current = null; }}
       onClickCapture={(e) => { if (x !== 0 && !(e.target as Element).closest('[data-swipe]')) { e.stopPropagation(); setX(0); } }}
     >
-      <div style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: -x, display: 'flex', overflow: 'hidden' }} data-swipe>
+      <div style={{ position: 'absolute', insetInlineEnd: 0, top: 0, bottom: 0, width: -x, display: 'flex', overflow: 'hidden' }} data-swipe>
         {actions.map((a, i) => (
           <button key={i} type="button" className="sw-button" style={{ flex: 1, background: a.color, color: '#fff', fontSize: 15, justifyContent: 'center', minWidth: 0 }} onClick={() => { setX(0); a.run(); }}>{a.label}</button>
         ))}
       </div>
-      <div style={{ transform: `translateX(${x}px)`, transition: from.current?.on ? 'none' : 'transform .25s' }}>{children}</div>
+      <div style={{ transform: `translateX(${x * dir.current}px)`, transition: from.current?.on ? 'none' : 'transform .25s' }}>{children}</div>
     </div>
   );
 }

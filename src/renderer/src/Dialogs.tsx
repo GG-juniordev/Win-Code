@@ -94,6 +94,7 @@ const FILES: [string, string, (n: string) => string][] = [
   ['Swift File', 'swift', () => 'import Foundation\n'],
   ['Observable Model', 'swift', (n) => `import Foundation\nimport Observation\n\n@Observable\nfinal class ${n} {\n}\n`],
   ['Swift Testing Suite', 'swift', (n) => `import Testing\n\n@Suite struct ${n} {\n    @Test func example() {\n        #expect(true)\n    }\n}\n`],
+  ['String Catalog', 'xcstrings', () => '{\n  "sourceLanguage" : "en",\n  "strings" : {\n\n  },\n  "version" : "1.0"\n}'],
   ['Asset Catalog', 'xcassets', () => ''], ['Empty File', '', () => ''],
 ];
 function NewFile() {

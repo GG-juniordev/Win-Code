@@ -1,5 +1,6 @@
 // Messages between the IDE, the preview server and preview runtimes (canvas or phone).
 import type { SourceFile } from '@preview/ast';
+import type { Strings } from '@preview/localize';
 
 /** iOS releases the preview can imitate, newest first. */
 export const IOS_VERSIONS = [26, 18, 17] as const;
@@ -15,11 +16,15 @@ export interface PreviewConfig {
   /** Click selects views instead of interacting. */
   selectable: boolean;
   syncState: boolean;
+  /** Language code, the right-to-left pseudolanguage, or empty for the app's own language. */
+  language: string;
 }
 
 export interface PreviewAssets {
   colors: Record<string, { light: string; dark: string }>;
   images: Record<string, string>;
+  strings?: Strings;
+  sourceLanguage?: string;
 }
 
 export type IdeToServer =
@@ -27,6 +32,7 @@ export type IdeToServer =
   | { type: 'file'; file: SourceFile; sentAt: number }
   | { type: 'removeFile'; path: string }
   | { type: 'config'; config: PreviewConfig }
+  | { type: 'strings'; strings: Strings; sourceLanguage: string }
   | { type: 'restart' };
 
 export interface StateChange {

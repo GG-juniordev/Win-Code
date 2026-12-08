@@ -67,6 +67,7 @@ export interface RenderOptions {
   safe: { top: number; bottom: number };
   selectable: boolean;
   ios: number;
+  rtl?: boolean;
   assets: { colors: StyleContext['assetColors']; images: Record<string, string> };
 }
 
@@ -109,7 +110,7 @@ export class Renderer {
     this.screen = { overlays: [] };
     const ctx: Ctx = {
       dark: opts.dark, tint: systemColor('blue', opts.dark), assetColors: opts.assets.colors, color: systemColor('primary', opts.dark), scale: opts.scale, font: textStyle('body', opts.scale), fontOver: {}, safe: opts.safe,
-      env: { values: { colorScheme: new Implicit(opts.dark ? 'dark' : 'light'), horizontalSizeClass: new Implicit('compact'), verticalSizeClass: new Implicit('regular'), isEnabled: true, scenePhase: new Implicit('active'), dynamicTypeSize: new Implicit('large'), openURL: native((u: UrlVal) => this.open(u)), dismiss: native(() => {}) }, objects: {} },
+      env: { values: { colorScheme: new Implicit(opts.dark ? 'dark' : 'light'), horizontalSizeClass: new Implicit('compact'), verticalSizeClass: new Implicit('regular'), isEnabled: true, scenePhase: new Implicit('active'), dynamicTypeSize: new Implicit('large'), layoutDirection: new Implicit(opts.rtl ? 'rightToLeft' : 'leftToRight'), locale: new Struct('_Locale', { identifier: this.interp.locale }), openURL: native((u: UrlVal) => this.open(u)), dismiss: native(() => {}) }, objects: {} },
       disabled: false, text: {}, edge: true, styles: {}, imageScale: 1,
     };
     const box = this.group(nodes, ctx, path);
@@ -383,7 +384,7 @@ export class Renderer {
         return this.leaf(true, false, (st) => (
           <div style={st}>
             <button type="button" className="sw-button" aria-expanded={open} onClick={toggle} style={{ width: '100%', justifyContent: 'space-between', color: ctx.color, minHeight: 32 }}>
-              {title()}<span style={{ color: ctx.tint, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .2s' }}><Symbol name="chevron.right" size={14} weight={600} /></span>
+              {title()}<span style={{ color: ctx.tint, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .2s' }} className="sw-mirror"><Symbol name="chevron.right" size={14} weight={600} /></span>
             </button>
             {body?.el({ marginTop: 4 })}
           </div>
@@ -419,7 +420,7 @@ export class Renderer {
 
   private textCss(ctx: Ctx): CSSProperties {
     return {
-      ...fontCss(ctx.font), color: ctx.color, textAlign: ctx.align === 'center' ? 'center' : ctx.align === 'end' ? 'right' : 'left', whiteSpace: 'pre-wrap', overflowWrap: 'break-word',
+      ...fontCss(ctx.font), color: ctx.color, textAlign: ctx.align === 'center' ? 'center' : (ctx.align === 'end') !== (nameOf(ctx.env.values.layoutDirection) === 'rightToLeft') ? 'right' : 'left', unicodeBidi: 'plaintext', whiteSpace: 'pre-wrap', overflowWrap: 'break-word',
       ...(ctx.lines === 1 ? { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : ctx.lines ? { display: '-webkit-box', WebkitLineClamp: ctx.lines, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : {}),
       ...ctx.text,
     };
@@ -435,8 +436,8 @@ export class Renderer {
     const style = named(n.args, 'style') ?? named(n.args, 'format');
     if (v instanceof DateVal && named(n.args, 'style')) {
       const s = nameOf(style);
-      if (s === 'time') return new Date(v.ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      if (s === 'date') return new Date(v.ms).toLocaleDateString('en-US', { dateStyle: 'long' });
+      if (s === 'time') return new Date(v.ms).toLocaleTimeString(this.interp.locale, { hour: 'numeric', minute: '2-digit' });
+      if (s === 'date') return new Date(v.ms).toLocaleDateString(this.interp.locale, { dateStyle: 'long' });
       const sec = Math.abs(Math.round((v.ms - Date.now()) / 1000));
       return s === 'timer' ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : sec < 60 ? `${sec} sec` : `${Math.floor(sec / 60)} min`;
     }
@@ -614,9 +615,9 @@ export class Renderer {
   }
   private row(b: Box, ctx: Ctx, chevron: boolean): Box {
     return this.leaf(true, false, (st) => (
-      <div style={{ ...st, ...rowCss, textAlign: 'left' }}>
+      <div style={{ ...st, ...rowCss, textAlign: 'start' }}>
         {b.el({ flex: '1 1 auto', minWidth: 0, justifyContent: 'flex-start', justifyItems: 'start' }, 'l')}
-        {chevron && <span style={{ color: systemColor('tertiary', ctx.dark), flex: 'none', display: 'flex' }}><Symbol name="chevron.right" size={13} weight={700} /></span>}
+        {chevron && <span className="sw-mirror" style={{ color: systemColor('tertiary', ctx.dark), flex: 'none', display: 'flex' }}><Symbol name="chevron.right" size={13} weight={700} /></span>}
       </div>
     ));
   }
@@ -667,7 +668,7 @@ export class Renderer {
       const i = options.findIndex((o) => same(o.tag));
       return this.leaf(true, false, (st) => (
         <div className="sw-segments" role="radiogroup" aria-label={title} style={{ ...st, background: systemColor('systemGray5', ctx.dark), color: ctx.color }}>
-          {i >= 0 && <i style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(${i * 100}%)`, background: ctx.dark ? '#636366' : '#fff' }} />}
+          {i >= 0 && <i style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(calc(${i * 100}% * var(--dir)))`, background: ctx.dark ? '#636366' : '#fff' }} />}
           {options.map((o, k) => <button key={o.it.path} type="button" role="radio" aria-checked={k === i} disabled={ctx.disabled} style={{ fontWeight: k === i ? 600 : 500 }} onClick={() => set(k)}>{this.view(o.it.node, { ...ctx, font: { size: 13, weight: k === i ? 600 : 500, line: 1.2 } }, o.it.path).el({})}</button>)}
         </div>
       ));
@@ -753,7 +754,7 @@ export class Renderer {
       let del: any;
       let bgRow: string | undefined;
       let sep = i < items.length - 1;
-      let insets = this.ios26 ? '14px 16px' : '11px 16px';
+      let insets: CSSProperties = { paddingBlock: this.ios26 ? 14 : 11, paddingInline: 16 };
       const actions: { label: ReactNode; color: string; run: () => void }[] = [];
       for (let x: Node | undefined = it.node; x; x = x.child) {
         if (x.kind === '.onDelete') del = x.args[0]?.v;
@@ -772,7 +773,7 @@ export class Renderer {
       if (del) actions.push({ label: 'Delete', color: systemColor('red', ctx.dark), run: () => this.act(del, [new SetVal([indexOf(it.node) ?? i])], 'Delete row') });
       const b = this.view(it.node, inner, it.path);
       const content = (
-        <div className="sw-row" style={{ background: bgRow ?? cell, padding: insets }}>
+        <div className="sw-row" style={{ background: bgRow ?? cell, ...insets }}>
           {b.el({ width: b.h ? '100%' : undefined, maxWidth: '100%', justifySelf: 'start' }, 'c')}
           {sep && <i style={{ background: systemColor('separator', ctx.dark) }} />}
         </div>
@@ -899,7 +900,7 @@ export class Renderer {
         {!nav.hidden && (
           <header className="lg-header" style={{ paddingTop: outer.top }}>
             <div>
-              <div>{below && !nav.hideBack && pill('back', <button type="button" className="sw-button" aria-label={below.nav.title ?? 'Back'} style={classic ? { gap: 3, color: ctx.tint } : { width: 44, height: 44, justifyContent: 'center' }} onClick={() => pop()}><Symbol name="chevron.left" size={19} weight={600} />{classic && (below.nav.title ?? 'Back')}</button>, { cls: ' lg-back' })}{leading}</div>
+              <div>{below && !nav.hideBack && pill('back', <button type="button" className="sw-button" aria-label={below.nav.title ?? 'Back'} style={classic ? { gap: 3, color: ctx.tint } : { width: 44, height: 44, justifyContent: 'center' }} onClick={() => pop()}><span className="sw-mirror" style={{ display: 'flex' }}><Symbol name="chevron.left" size={19} weight={600} /></span>{classic && (below.nav.title ?? 'Back')}</button>, { cls: ' lg-back' })}{leading}</div>
               {middle.length ? <strong>{middle}</strong> : <strong data-collapsed={!inline || undefined} aria-hidden={!inline || undefined}>{inline || nav.scroll ? nav.title : ''}</strong>}
               <div>{trailing}</div>
             </div>
@@ -989,7 +990,7 @@ export class Renderer {
       <div style={{ ...st, position: 'relative', minHeight: 0, marginTop: -top, marginBottom: -bottom }}>
         <div style={{ ...cellGrid, position: 'absolute', inset: 0, paddingTop: safe.top, paddingBottom: safe.bottom }}>{b.el(place(b, 'center', 'center'), items[at]?.it.path)}</div>
         <nav className="lg-tabs" role="tablist" data-split={extra.length > 0 || undefined} style={{ bottom: lift }}>
-          <div className={this.lg(ctx, ' lg-interactive lg-tabbar')}><Surface />{chosen >= 0 && <i className="lg-pill" style={{ width: `calc((100% - 8px) / ${main.length})`, translate: `${chosen * 100}% 0` }} />}{main.map((i) => button(i, false))}</div>
+          <div className={this.lg(ctx, ' lg-interactive lg-tabbar')}><Surface />{chosen >= 0 && <i className="lg-pill" style={{ width: `calc((100% - 8px) / ${main.length})`, translate: `calc(${chosen * 100}% * var(--dir)) 0` }} />}{main.map((i) => button(i, false))}</div>
           {extra.map((i) => <div key={items[i].it.path} className={this.lg(ctx, ' lg-interactive lg-tabbar')}>{button(i, true)}<Surface shape={new Implicit('circle')} /></div>)}
         </nav>
       </div>
@@ -1066,6 +1067,17 @@ export class Renderer {
     const child = n.child!;
     if (['.fill', '.stroke', '.strokeBorder', '.trim'].includes(n.kind)) return this.shape(n, ctx);
     const env = this.environment(n, ctx);
+    const key = n.kind === '.environment' && v instanceof KeyPath ? v.path[0] : '';
+    if (env && key === 'layoutDirection') {
+      const b = this.view(child, env, path);
+      return { ...b, el: (style, k) => <div key={k} dir={nameOf(a[1].v) === 'rightToLeft' ? 'rtl' : 'ltr'} style={{ ...cellGrid, ...style }}>{b.el(place(b, 'center', 'center'), 'c')}</div> };
+    }
+    if (env && key === 'locale') {
+      const id = a[1].v instanceof Struct ? a[1].v.f.identifier : named(a[1].v?.args ?? [], 'identifier');
+      const before = this.interp.locale;
+      if (typeof id === 'string') this.interp.locale = id.replace(/_/g, '-');
+      try { return this.view(child, env, path); } finally { this.interp.locale = before; }
+    }
     if (env) return this.view(child, env, path);
     const opt = (l: string) => { const x = named(a, l); return x === undefined || x === null ? undefined : num(x); };
     const inner = (over: Partial<Ctx> = {}) => this.view(child, { ...ctx, ...over }, path);
@@ -1078,7 +1090,7 @@ export class Renderer {
         const insets = v instanceof Node && v.kind === 'EdgeInsets' ? insetCss(v) : null;
         const amount = num(isNum(v) ? v : a[1]?.v ?? 16);
         const e = isNum(v) || v === undefined ? { t: true, r: true, b: true, l: true } : edges(v);
-        return this.wrap(inner({ edge: false }), { padding: insets ?? [e.t, e.r, e.b, e.l].map((x) => `${x ? Math.max(0, amount) : 0}px`).join(' '), ...(amount < 0 ? { margin: [e.t, e.r, e.b, e.l].map((x) => `${x ? amount : 0}px`).join(' ') } : {}) });
+        return this.wrap(inner({ edge: false }), insets ?? logical(amount < 0 ? 'margin' : 'padding', [e.t, e.r, e.b, e.l].map((x) => (x ? amount : 0))));
       }
       case '.frame': {
         const b = inner({ edge: false, axis: undefined });
@@ -1346,7 +1358,9 @@ const fontCss = (f: FontSpec): CSSProperties => ({ fontSize: f.size, fontWeight:
 const isSpacer = (n: Node, axis: 'h' | 'v', dir: 'h' | 'v') => n.kind === 'Spacer' && axis !== dir;
 const point = (x: number, y: number) => new Struct('CGPoint', { x: new Dbl(x), y: new Dbl(y) });
 const origin = (v: any) => (v ? unitPoint(v).map((n) => `${n * 100}%`).join(' ') : undefined);
-const insetCss = (n: Node) => ['top', 'trailing', 'bottom', 'leading'].map((l) => `${num(named(n.args, l) ?? 0)}px`).join(' ');
+/** Top, trailing, bottom and leading lengths that swap sides in right-to-left layouts. */
+const logical = (kind: 'padding' | 'margin', [t, r, b, l]: number[]): CSSProperties => ({ [`${kind}Block`]: `${t}px ${b}px`, [`${kind}Inline`]: `${l}px ${r}px` });
+const insetCss = (n: Node) => logical('padding', ['top', 'trailing', 'bottom', 'leading'].map((l) => num(named(n.args, l) ?? 0)));
 const firstStop = (v: any): any => (named(v?.args ?? [], 'colors') ?? named(named(v?.args ?? [], 'gradient')?.args ?? [], 'colors') ?? [])[0];
 const baseImage = (n: Node): Node => { while (n.kind.startsWith('.') && n.child) n = n.child; return n; };
 const chainHas = (n: Node | undefined, kind: string): boolean => { for (; n; n = n.child) if (n.kind === kind) return true; return false; };

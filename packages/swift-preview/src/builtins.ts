@@ -102,7 +102,8 @@ export function builtinCtor(interp: Interp, name: string, args: CallArg[]): any 
       if (arg(args, 'localized') !== undefined) return a;
       if (arg(args, 'radix') !== undefined) return num(a).toString(num(arg(args, 'radix')));
       return args.length ? (Array.isArray(a) ? a.join('') : describe(interp, a)) : '';
-    case 'Character': case 'Substring': case 'LocalizedStringKey': return describe(interp, a);
+    case 'Locale': return new Struct('_Locale', { identifier: String(arg(args, 'identifier') ?? interp.locale) });
+    case 'Character': case 'Substring': case 'LocalizedStringKey': case 'LocalizedStringResource': return describe(interp, a);
     case 'Int': case 'Int64': case 'Int32': case 'UInt': case 'UInt8': {
       if (typeof a !== 'string') return Math.trunc(num(a));
       const radix = arg(args, 'radix');
@@ -222,7 +223,8 @@ export function builtinStatic(interp: Interp, type: string, name: string, args: 
       return MISSING;
     case 'DispatchQueue': return name === 'main' || name === 'global' ? new Struct('_Queue', {}) : MISSING;
     case 'DispatchTime': return dbl(0);
-    case 'Calendar': case 'Locale': case 'UserDefaults': case 'FileManager': case 'Bundle': return new Struct(`_${type}`, {});
+    case 'Locale': return new Struct('_Locale', { identifier: interp.locale });
+    case 'Calendar': case 'UserDefaults': case 'FileManager': case 'Bundle': return new Struct(`_${type}`, {});
     case 'ContentUnavailableView': {
       if (name !== 'search') return MISSING;
       const text = String(arg(a, 'text') ?? '');
@@ -444,7 +446,7 @@ function formatted(interp: Interp, v: any, style: any): string {
     const opts: Intl.DateTimeFormatOptions = {};
     if (date !== 'omitted') opts.dateStyle = ({ numeric: 'short', abbreviated: 'medium', long: 'long', complete: 'full' } as any)[date] ?? 'short';
     if (time !== 'omitted') opts.timeStyle = 'short';
-    return new Intl.DateTimeFormat('en-US', opts).format(v.ms);
+    return new Intl.DateTimeFormat(interp.locale, opts).format(v.ms);
   }
   if (isNum(v)) {
     const opts: Intl.NumberFormatOptions = {};
@@ -454,12 +456,12 @@ function formatted(interp: Interp, v: any, style: any): string {
       opts.minimumFractionDigits = p instanceof Range ? num(p.lo ?? 0) : num(p);
       opts.maximumFractionDigits = p instanceof Range ? num(p.hi) : num(p);
     }
-    if (find('percent')) return new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2, ...opts }).format(v instanceof Dbl ? v.v : v / 100);
+    if (find('percent')) return new Intl.NumberFormat(interp.locale, { style: 'percent', maximumFractionDigits: 2, ...opts }).format(v instanceof Dbl ? v.v : v / 100);
     const currency = find('currency');
-    if (currency) return new Intl.NumberFormat('en-US', { style: 'currency', currency: String(first(currency.args!)), ...opts }).format(num(v));
-    return new Intl.NumberFormat('en-US', { maximumFractionDigits: 6, ...opts }).format(num(v));
+    if (currency) return new Intl.NumberFormat(interp.locale, { style: 'currency', currency: String(first(currency.args!)), ...opts }).format(num(v));
+    return new Intl.NumberFormat(interp.locale, { maximumFractionDigits: 6, ...opts }).format(num(v));
   }
-  if (Array.isArray(v)) return new Intl.ListFormat('en-US').format(v.map((x) => describe(interp, x)));
+  if (Array.isArray(v)) return new Intl.ListFormat(interp.locale).format(v.map((x) => describe(interp, x)));
   return describe(interp, v);
 }
 

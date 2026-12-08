@@ -1,11 +1,13 @@
 // Keeps preview runtimes in sync with the editor.
 import type { SourceFile } from '@preview/ast';
 import { unguarded } from '@preview/availability';
+import { canonical, type Strings } from '@preview/localize';
 import { parseSwift } from '@preview/parser';
 import { IOS_VERSIONS, type IOSVersion, type PreviewAssets, type PreviewConfig, type ServerToIde } from '@shared/previewProtocol';
 import type { FileNode, Issue } from '@shared/types';
 import { docFor, listeners } from './editor';
 import { revealOffsets } from './navigate';
+import type { Catalog } from './stringCatalog';
 import ParseWorker from './parse.worker?worker';
 import { activeTab, api, get, log, set, useStore } from './store';
 
@@ -92,6 +94,28 @@ export async function resetPreview() {
   await api.invoke('preview:send', { type: 'reset', files: paths.map((p) => parsed.get(p)).filter((f): f is SourceFile => Boolean(f)), config: get().preview, assets });
 }
 
+const stringCatalogs = (n: FileNode | null): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? stringCatalogs(c) : c.name.endsWith('.xcstrings') ? [c.path] : []));
+/** Translations from every String Catalog, preferring unsaved edits. */
+async function loadStrings(): Promise<{ strings: Strings; sourceLanguage: string }> {
+  const strings: Strings = {};
+  const languages = new Set<string>();
+  let sourceLanguage = 'en';
+  for (const p of stringCatalogs(get().tree)) {
+    let c: Catalog;
+    try { c = JSON.parse(docFor(p)?.model.getValue() ?? (await api.invoke('fs:read', p))); } catch { continue; }
+    sourceLanguage = c.sourceLanguage ?? sourceLanguage;
+    for (const [key, e] of Object.entries(c.strings ?? {})) for (const [language, l] of Object.entries(e.localizations ?? {})) {
+      languages.add(language);
+      const plural = l.variations?.plural;
+      const t = plural ? Object.fromEntries(Object.entries(plural).flatMap(([k, u]) => (u.stringUnit?.value ? [[k, u.stringUnit.value]] : []))) : l.stringUnit?.value;
+      if (t && (typeof t === 'string' || Object.keys(t).length)) (strings[canonical(key)] ??= {})[language] = t;
+    }
+  }
+  languages.delete(sourceLanguage);
+  set({ languages: [...languages].sort() });
+  return { strings, sourceLanguage };
+}
+
 async function loadAssets(tree: FileNode | null): Promise<PreviewAssets> {
   const out: PreviewAssets = { colors: {}, images: {} };
   const catalogs = (n: FileNode | null): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? catalogs(c) : c.name.endsWith('.xcassets') ? [c.path] : []));
@@ -102,7 +126,7 @@ async function loadAssets(tree: FileNode | null): Promise<PreviewAssets> {
       if (file) out.images[item.name] = await api.invoke('fs:readDataUrl', `${item.path}\\${file}`).catch(() => '');
     }
   }
-  return out;
+  return { ...out, ...(await loadStrings()) };
 }
 
 export interface CatalogItem { name: string; path: string; kind: 'color' | 'image' | 'icon' | 'other'; contents: any }
@@ -162,7 +186,9 @@ function followEditor() {
 
 export function setupPreview() {
   let timer = 0;
+  let strings = 0;
   listeners.changed.add((path, model) => {
+    if (path.endsWith('.xcstrings')) { clearTimeout(strings); strings = window.setTimeout(() => void loadStrings().then((s) => api.invoke('preview:send', { type: 'strings', ...s })), 150); }
     if (!path.endsWith('.swift') || !get().project?.usesSwiftUI || /\\[^\\]*Tests\\/.test(path)) return;
     const sentAt = Date.now();
     clearTimeout(timer);

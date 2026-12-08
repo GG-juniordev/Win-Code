@@ -9,7 +9,7 @@ import { parseSwift } from '@preview/parser';
 import { LIBRARY } from '../../src/renderer/src/libraryItems';
 import type { PreviewConfig, ServerToIde } from '@shared/previewProtocol';
 
-const config: PreviewConfig = { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false };
+const config: PreviewConfig = { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '' };
 const read = (f: string) => readFileSync(`tests/fixtures/${f}`, 'utf8');
 const messages: ServerToIde[] = [];
 let server: PreviewServer;

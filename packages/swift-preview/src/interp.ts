@@ -1,4 +1,5 @@
 // Tree-walking interpreter for the Swift subset used in SwiftUI previews.
+import { keyOf, LOCALIZED, LOCALIZED_LABELS, translate, type Strings } from './localize';
 import type { Arg, Condition, Expr, FuncDecl, Param, Pattern, SourceFile, Span, Stmt, TypeDecl, TypeRef, VarDecl } from './ast';
 import { builtinCtor, builtinFunction, builtinMember, builtinMethod, builtinStatic, describe, iterate, MISSING, typeNames, usesSecond } from './builtins';
 import { disambiguate } from './scopes';
@@ -896,7 +897,25 @@ export class Interp {
     return this.invoke(fn, args, new Scope(this.globals, this.funcFile.get(fn)));
   }
 
-  args(list: Arg[], scope: Scope): CallArg[] { return list.map((a) => ({ label: a.label, v: this.ev(a.value, scope) })); }
+  /** Arguments of a call. Literals that `callee` would localize are looked up in the String Catalog. */
+  args(list: Arg[], scope: Scope, callee?: string): CallArg[] {
+    const lookup = callee !== undefined && this.hasStrings && !this.types.has(callee);
+    return list.map((a, i) => ({ label: a.label, v: lookup && ((i === 0 && !a.label && LOCALIZED.has(callee)) || (a.label && LOCALIZED_LABELS.has(a.label))) ? this.localized(a.value, scope) : this.ev(a.value, scope) }));
+  }
+  private strings: Strings = {};
+  private hasStrings = false;
+  setStrings(s: Strings) { this.strings = s; this.hasStrings = Object.keys(s).length > 0; }
+  private localized(e: Expr, scope: Scope): any {
+    if (e.k === 'cond') return this.localized(this.ev(e.c, scope) ? e.a : e.b, scope);
+    if (e.k !== 'str') return this.ev(e, scope);
+    const values = e.parts.flatMap((p) => {
+      if (typeof p === 'string') return [];
+      // `\(n, specifier:)` and `\(n, format:)` format the value; plain numbers also choose the plural form.
+      const v = this.ev(p.e, scope);
+      return [{ text: p.format ? this.raw({ ...e, parts: [p] }, scope) : isNum(v) ? builtinMethod(this, v, 'formatted', []) : describe(this, v), number: isNum(v) ? num(v) : undefined }];
+    });
+    return translate(this.strings, keyOf(e), this.locale, values) ?? this.raw(e, scope);
+  }
 
   private evalCall(e: Expr & { k: 'call' }, scope: Scope): any {
     const fn = e.fn;
@@ -907,7 +926,7 @@ export class Interp {
       if (base === CHAIN_NIL || (base === null && fn.opt)) return CHAIN_NIL;
       if (base === null && (fn.name === 'map' || fn.name === 'flatMap')) return null;
       if (base === null) this.fail(`Unexpectedly found nil while calling “${fn.name}”`, e, scope);
-      const args = this.args(e.args, scope);
+      const args = this.args(e.args, scope, base instanceof Node || base instanceof Struct ? fn.name : undefined);
       // Only value types need a reference, so mutations reach their storage.
       const needsRef = !(base instanceof Node) && !(base instanceof TypeVal) && !(base instanceof Obj);
       const span = { s: e.s, z: e.z };
@@ -931,8 +950,8 @@ export class Interp {
         if (scope.type && this.info(scope.type)?.staticMethods.has(name)) return this.staticMember(scope.type, name, this.args(e.args, scope));
         if (this.funcs.has(name)) return this.callGlobal(name, this.args(e.args, scope));
         if (name === 'Self' && scope.type) return this.construct(scope.type, this.args(e.args, scope), scope, e);
-        if (/^[A-Z]/.test(name)) return this.construct(name, this.args(e.args, scope), scope, e);
-        const r = builtinFunction(this, name, this.args(e.args, scope));
+        if (/^[A-Z]/.test(name) && name !== 'NSLocalizedString') return this.construct(name, this.args(e.args, scope, name), scope, e);
+        const r = builtinFunction(this, name, this.args(e.args, scope, name));
         if (r !== MISSING) return r;
         if (this.isView(self)) return this.callMethod(self, name, this.args(e.args, scope), undefined, e, scope.file);
       }
@@ -1030,6 +1049,8 @@ export class Interp {
 
   /** iOS release being previewed. Each one stands for its latest update, so 18 passes a check for 18.4. */
   ios = 26;
+  /** Language and region used for translations, numbers and dates. */
+  locale = 'en-US';
   private available(c: Condition & { k: 'avail' }): boolean { return (c.ios === undefined || Math.floor(c.ios) <= this.ios) !== c.not; }
 
   private conds(list: Condition[], scope: Scope): boolean {
