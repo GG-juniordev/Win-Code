@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { XcodeTooltip } from './Tooltip';
 import { Accessibility, ChevronDown, CirclePlay, Grid2x2, Link2, MousePointer2, RefreshCw, Smartphone, SunMoon } from 'lucide-react';
 import { IOS_VERSIONS, iosLabel, type IOSVersion } from '@shared/previewProtocol';
 import { isRTL, RTL_PSEUDO } from '@preview/localize';
@@ -40,7 +41,7 @@ function Phone({ frame, scale, variant, url }: { frame: DeviceFrame; scale: numb
           <div className="bezel-inner" style={{ borderRadius: frame.radius ? frame.radius + edge - 4 : 50 }} />
           {tall > 0 && <i style={{ position: 'absolute', bottom: 22, left: w / 2 - 30, width: 60, height: 60, borderRadius: '50%', border: '2px solid #3a3a3c' }} />}
           <div className="bezel-screen" style={{ left: edge, top: edge + tall, width: frame.width, height: frame.height, borderRadius: frame.radius }}>
-            <iframe title={`${frame.name} preview${variant.label ? ` (${variant.label})` : ''}`} src={query} width={frame.width} height={frame.height} sandbox="allow-scripts allow-same-origin allow-forms" />
+            <iframe aria-label={`${frame.name} preview${variant.label ? ` (${variant.label})` : ''}`} src={query} width={frame.width} height={frame.height} sandbox="allow-scripts allow-same-origin allow-forms" />
             <div className="statusbar" dir={rtl ? 'rtl' : 'ltr'} style={{ height: frame.top, color: ink, paddingTop: frame.island ? 8 : 0, paddingInline: frame.island ? '52px 30px' : 10, fontSize: frame.island ? 17 : 12 }}><span>{time}</span><StatusIcons color={ink} /></div>
             {frame.island && <i className="island" />}
             {frame.bottom > 0 && <i className="home-indicator" style={{ background: ink }} />}
@@ -95,7 +96,7 @@ export function Canvas() {
       <div className="canvas-chips">
         {running ? <span className="chip" style={{ background: 'var(--success)', color: '#fff' }}>Running</span> : here.map((p) => <button key={p.i} type="button" className="chip" aria-pressed={preview.selected === p.i} onClick={() => configure({ selected: p.i })}>{p.name}</button>)}
         {!running && !here.length && previews.length > 0 && typeof preview.selected === 'number' && previews[preview.selected] && <span className="text-[11px] text-tertiary">{previews[preview.selected].name} · no previews in this file</span>}
-        {latency !== null && <span className="ml-auto px-1 text-[10px] whitespace-nowrap text-tertiary tabular-nums" title="Time from the last edit to the updated preview">{latency} ms</span>}
+        {latency !== null && <XcodeTooltip label="Time from the last edit to the updated preview"><span className="ml-auto px-1 text-[10px] whitespace-nowrap text-tertiary tabular-nums">{latency} ms</span></XcodeTooltip>}
       </div>
       {error && <div className="canvas-notice" role="alert"><IssueIcon severity="error" /><span className="flex-1">Preview paused: {error}</span><button type="button" className="button" onClick={restartPreview}>Resume</button></div>}
       {!error && unsupported.length > 0 && <div className="canvas-notice"><IssueIcon severity="warning" /><button type="button" className="flex-1 text-left" onClick={() => set({ navigator: 'issues', navigatorOpen: true })}>Not shown: {unsupported.slice(0, 3).join(', ')}{unsupported.length > 3 ? ` and ${unsupported.length - 3} more` : ''}</button></div>}
@@ -108,16 +109,16 @@ export function Canvas() {
         <Tool icon={MousePointer2} label="Selectable" on={preview.selectable} disabled={Boolean(running)} onClick={() => { configure({ selectable: true, accessibility: false }); set({ inspector: 'attributes', inspectorOpen: true }); }} />
         <Tool icon={Accessibility} label="Accessibility Inspector" on={preview.accessibility} onClick={() => { set({ spoken: null }); configure({ accessibility: !preview.accessibility, selectable: false }); }} />
         <i className="bar-sep" />
-        <MenuButton title="Variants" className={`tool ${variants !== 'none' ? 'on' : ''}`} items={() => [{ label: 'Single Device', checked: variants === 'none', run: () => setVariants('none') }, { label: 'Color Scheme Variants', checked: variants === 'scheme', run: () => setVariants('scheme') }, { label: 'Dynamic Type Variants', checked: variants === 'type', run: () => setVariants('type') }]}><Icon as={Grid2x2} size={15} /></MenuButton>
-        <MenuButton title="Device Settings" className={`tool ${preview.language ? 'on' : ''}`} content={() => <DeviceSettings />}><Icon as={SunMoon} size={15} /></MenuButton>
-        <MenuButton className="tool label-tool device" title="Preview device" items={() => FRAMES.map((f) => ({ label: f.name, checked: f.id === frame.id, run: () => set({ destination: simulator(f.id) }) }))}><span>{frame.name}</span><ChevronDown size={10} /></MenuButton>
-        <MenuButton title="iOS Version" className="tool label-tool" items={() => IOS_VERSIONS.map((v) => ({ label: iosLabel(v), checked: v === preview.ios, run: () => configure({ ios: v }) }))}><span>iOS {preview.ios}</span><ChevronDown size={10} /></MenuButton>
+        <MenuButton label="Variants" className={`tool ${variants !== 'none' ? 'on' : ''}`} items={() => [{ label: 'Single Device', checked: variants === 'none', run: () => setVariants('none') }, { label: 'Color Scheme Variants', checked: variants === 'scheme', run: () => setVariants('scheme') }, { label: 'Dynamic Type Variants', checked: variants === 'type', run: () => setVariants('type') }]}><Icon as={Grid2x2} size={15} /></MenuButton>
+        <MenuButton label="Device Settings" className={`tool ${preview.language ? 'on' : ''}`} content={() => <DeviceSettings />}><Icon as={SunMoon} size={15} /></MenuButton>
+        <MenuButton className="tool label-tool device" label="Preview device" items={() => FRAMES.map((f) => ({ label: f.name, checked: f.id === frame.id, run: () => set({ destination: simulator(f.id) }) }))}><span>{frame.name}</span><ChevronDown size={10} /></MenuButton>
+        <MenuButton label="iOS Version" className="tool label-tool" items={() => IOS_VERSIONS.map((v) => ({ label: iosLabel(v), checked: v === preview.ios, run: () => configure({ ios: v }) }))}><span>iOS {preview.ios}</span><ChevronDown size={10} /></MenuButton>
         <span className="flex-1" />
-        <button type="button" className="tool" title="Preview on Device" aria-label="Preview on device" onClick={onDevice} onContextMenu={(e) => contextMenu(e, phones().map((d) => ({ label: d.name, run: () => void previewOnDevice(d.id) })))}><Icon as={Smartphone} size={15} /></button>
+        <XcodeTooltip label="Preview on Device"><button type="button" className="tool" aria-label="Preview on device" onClick={onDevice} onContextMenu={(e) => contextMenu(e, phones().map((d) => ({ label: d.name, run: () => void previewOnDevice(d.id) })))}><Icon as={Smartphone} size={15} /></button></XcodeTooltip>
         <Tool icon={Link2} label="Sync Device State" on={preview.syncState} onClick={() => { configure({ syncState: !preview.syncState }); toast(preview.syncState ? 'Devices now keep their own state' : 'Canvas and phone now mirror each other'); }} />
-        <Tool icon={RefreshCw} size={13} label="Refresh Canvas" onClick={restartPreview} />
+        <Tool icon={RefreshCw} size={13} label="Refresh Canvas" shortcut="Ctrl+Alt+P" onClick={restartPreview} />
         <i className="bar-sep" />
-        <MenuButton title="Zoom" className="tool label-tool" align="end" items={() => [{ label: 'Zoom to Fit', checked: zoom === null, run: () => setZoom(null) }, {}, { label: 'Zoom In', run: () => step(0.1) }, { label: 'Zoom Out', run: () => step(-0.1) }, {}, ...[0.5, 0.75, 1].map((z) => ({ label: `${z * 100}%`, checked: zoom === z, run: () => setZoom(z) }))]}><span className="tabular-nums">{Math.round(scale * 100)}%</span><ChevronDown size={10} /></MenuButton>
+        <MenuButton label="Zoom" className="tool label-tool" align="end" items={() => [{ label: 'Zoom to Fit', checked: zoom === null, run: () => setZoom(null) }, {}, { label: 'Zoom In', run: () => step(0.1) }, { label: 'Zoom Out', run: () => step(-0.1) }, {}, ...[0.5, 0.75, 1].map((z) => ({ label: `${z * 100}%`, checked: zoom === z, run: () => setZoom(z) }))]}><span className="tabular-nums">{Math.round(scale * 100)}%</span><ChevronDown size={10} /></MenuButton>
       </div>
     </aside>
   );

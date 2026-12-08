@@ -173,7 +173,7 @@ async function listTests() {
   set({ tests });
 }
 export async function runTests(filter?: string) {
-  if (get().busy) return;
+  if (get().busy) { toast('Wait for the current build or test to finish'); return; }
   // New or renamed tests have to be listed before their results can be shown.
   if (!get().tests?.length || (filter && !get().tests!.some((t) => t.id.startsWith(filter)))) { set({ activity: 'Building Tests…' }); await loadTests(); }
   if (get().testError) { set({ activity: 'Test Failed' }); return; }

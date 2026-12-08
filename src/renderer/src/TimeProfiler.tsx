@@ -1,4 +1,5 @@
 // Call tree of the last Time Profiler recording.
+import { XcodeTooltip } from './Tooltip';
 import { useMemo, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { openFile } from './navigate';
@@ -28,7 +29,7 @@ export function TimeProfiler() {
     <tr key={n.key} onDoubleClick={() => { if (n.file) void openFile(n.file, n.line); }}>
       <td><i className="weight" style={{ width: `${(n.total / all) * 100}%` }} /><span>{((n.total / all) * 100).toFixed(1)}%</span></td>
       <td>{amount(n.total)}</td><td>{n.self ? amount(n.self) : ''}</td>
-      <td><div className="flex items-center" style={{ paddingLeft: depth * 14 }}><button type="button" className="twist" aria-label={open.has(n.key) ? `Collapse ${n.name}` : `Expand ${n.name}`} style={{ visibility: n.children.length ? 'visible' : 'hidden', rotate: open.has(n.key) ? '90deg' : undefined }} onClick={() => flip(n)}><ChevronRight size={11} /></button>{n.file?.toLowerCase().startsWith(root) ? <button type="button" className="symbol own" title={`${n.name}, ${n.file}`} onClick={() => void openFile(n.file!, n.line)}>{n.name}</button> : <span className="symbol text-secondary">{n.name}</span>}</div></td>
+      <td><div className="flex items-center" style={{ paddingLeft: depth * 14 }}><button type="button" className="twist" aria-label={open.has(n.key) ? `Collapse ${n.name}` : `Expand ${n.name}`} style={{ visibility: n.children.length ? 'visible' : 'hidden', rotate: open.has(n.key) ? '90deg' : undefined }} onClick={() => flip(n)}><ChevronRight size={11} /></button>{n.file?.toLowerCase().startsWith(root) ? <XcodeTooltip label={`${n.name}, ${n.file}`}><button type="button" className="symbol own" onClick={() => void openFile(n.file!, n.line)}>{n.name}</button></XcodeTooltip> : <span className="symbol text-secondary">{n.name}</span>}</div></td>
       <td className="text-tertiary">{n.file ? `${baseName(n.file)}${n.line ? `:${n.line}` : ''}` : ''}</td>
     </tr>,
     ...(open.has(n.key) ? rows(n.children, depth + 1) : []),

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { XcodeTooltip } from './Tooltip';
 import { Cloud, FolderOpen, Package, Plus, Search, Smartphone, Sparkles, SquareTerminal, Download, ExternalLink } from 'lucide-react';
 import type { CloudRun, CloudStatus, DriverHealth, FileNode, RecentProject, TemplateId, ToolchainInfo } from '@shared/types';
 import { closeProject, debugEnabled, openProject, previewOnDevice, refreshTree, runArgs, trustProject, updateSettings } from './actions';
@@ -56,7 +57,7 @@ export function Welcome() {
           {tools?.found && !tools.stubsAvailable && <p className="text-warning">SwiftUI support files are missing. Run “pnpm stubs” in the WinCode folder.</p>}
         </section>
         <div className="scroll list" aria-label="Recent projects">
-          {recent.length ? recent.map((r) => <button key={r.path} type="button" className="row" title={r.path} onClick={() => void openProject(r.path)}>{r.path.endsWith('.xcodeproj') ? <ProjectIcon size={26} /> : <FileIcon name="Package.swift" size={26} />}<span className="label"><b>{r.name}</b><br /><span className="meta">{home(r.path.replace(/\\[^\\]+\.xcodeproj$/, ''))}</span></span></button>) : <Empty title="No Recent Projects">Projects you open appear here.</Empty>}
+          {recent.length ? recent.map((r) => <XcodeTooltip key={r.path} label={r.path}><button type="button" className="row" onClick={() => void openProject(r.path)}>{r.path.endsWith('.xcodeproj') ? <ProjectIcon size={26} /> : <FileIcon name="Package.swift" size={26} />}<span className="label"><b>{r.name}</b><br /><span className="meta">{home(r.path.replace(/\\[^\\]+\.xcodeproj$/, ''))}</span></span></button></XcodeTooltip>) : <Empty title="No Recent Projects">Projects you open appear here.</Empty>}
         </div>
       </div>
     </main>
@@ -248,7 +249,7 @@ function CloudBuilds() {
       {!status ? <Empty>Checking GitHub…</Empty> : (
         <>
           <Section title="GitHub Actions"><Row name="Repository">{status.repo ?? 'None'}</Row><Row name="Status"><span className="inline-flex items-center gap-1.5 select-text"><i className={`dot ${status.ready ? 'ok' : 'warn'}`} />{status.ready ? 'Ready' : status.problem}</span></Row>{!status.workflowInstalled && status.repo && <button type="button" className="button w-44" onClick={() => void install()}>Add Build Workflow</button>}</Section>
-          <div className="list py-1">{runs.map((r) => <div key={r.id} className="row" style={{ paddingLeft: 10, height: 30 }}><Icon as={Cloud} size={14} className={r.conclusion === 'success' ? 'text-success' : r.conclusion === 'failure' ? 'text-error' : 'text-secondary'} /><span className="label">{r.title} <span className="meta">{r.branch} · {new Date(r.createdAt).toLocaleString()} · {r.conclusion || r.status.replace('_', ' ')}</span></span><button type="button" className="button" onClick={async () => { const text = await attempt(api.invoke('cloud:log', r.id)); if (text !== undefined) setLog({ id: r.id, text }); }}>Log</button>{r.conclusion === 'success' && <button type="button" className="tool" aria-label="Download build" title="Download build" onClick={() => void download(r.id)}><Download size={14} /></button>}<button type="button" className="tool" aria-label="Open on GitHub" title="Open on GitHub" onClick={() => void api.invoke('app:openExternal', r.url)}><ExternalLink size={13} /></button></div>)}</div>
+          <div className="list py-1">{runs.map((r) => <div key={r.id} className="row" style={{ paddingLeft: 10, height: 30 }}><Icon as={Cloud} size={14} className={r.conclusion === 'success' ? 'text-success' : r.conclusion === 'failure' ? 'text-error' : 'text-secondary'} /><span className="label">{r.title} <span className="meta">{r.branch} · {new Date(r.createdAt).toLocaleString()} · {r.conclusion || r.status.replace('_', ' ')}</span></span><button type="button" className="button" onClick={async () => { const text = await attempt(api.invoke('cloud:log', r.id)); if (text !== undefined) setLog({ id: r.id, text }); }}>Log</button>{r.conclusion === 'success' && <XcodeTooltip label="Download build"><button type="button" className="tool" aria-label="Download build" onClick={() => void download(r.id)}><Download size={14} /></button></XcodeTooltip>}<XcodeTooltip label="Open on GitHub"><button type="button" className="tool" aria-label="Open on GitHub" onClick={() => void api.invoke('app:openExternal', r.url)}><ExternalLink size={13} /></button></XcodeTooltip></div>)}</div>
           {log && <pre className="console m-2 rounded-md bg-editor" style={{ maxHeight: 240, overflow: 'auto', fontSize: 11 }}>{log.text.slice(-40_000)}</pre>}
         </>
       )}

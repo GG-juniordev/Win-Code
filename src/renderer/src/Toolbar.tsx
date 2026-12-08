@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { XcodeTooltip } from './Tooltip';
 import type { PreviewServerInfo } from '@shared/types';
 import { ChevronDown, CircleCheck, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, TabletSmartphone, X } from 'lucide-react';
 import { issueCounts, qr, refreshGit, simulator } from './actions';
@@ -91,7 +92,7 @@ function QrContent({ message }: { message?: string }) {
       )}
       <p role="status" aria-label="Server status" className="flex items-start gap-1.5 rounded-md border border-divider p-1.5"><i className={`dot mt-1 ${status.level}`} style={{ flex: 'none' }} /><span className="min-w-0 select-text break-words">{status.text}</span></p>
       {iphone && !options.some((o) => o.usb) && <p className="flex items-start gap-1.5 rounded-md border border-divider p-1.5"><i className="dot warn mt-1" style={{ flex: 'none' }} /><span>{iphone.name} is plugged in. To preview over the cable, turn on Personal Hotspot.{iphone.state === 'limited' && ' If USB Tethering doesn’t appear, install Apple Devices from the Microsoft Store and tap Trust on the phone.'}</span></p>}
-      <p aria-label="Connected clients" className="flex items-center gap-1.5"><i className={`dot ${phones.length ? 'ok' : ''}`} style={{ flex: 'none' }} /><span className="flex-1">{phones.length ? `Connected: ${phones.map((p) => `${p.name} (${p.address})`).join(', ')}` : 'No phones connected yet'}</span><button type="button" className="button" title="Disconnect phones and make old links stop working" onClick={() => void api.invoke('preview:resetLink')}>Reset Link</button></p>
+      <p aria-label="Connected clients" className="flex items-center gap-1.5"><i className={`dot ${phones.length ? 'ok' : ''}`} style={{ flex: 'none' }} /><span className="flex-1">{phones.length ? `Connected: ${phones.map((p) => `${p.name} (${p.address})`).join(', ')}` : 'No phones connected yet'}</span><XcodeTooltip label="Disconnect phones and make old links stop working"><button type="button" className="button" onClick={() => void api.invoke('preview:resetLink')}>Reset Link</button></XcodeTooltip></p>
     </div>
   );
 }
@@ -105,7 +106,7 @@ function QrButton() {
   }, []);
   return (
     <>
-      <button id="qr-button" type="button" className={`tool ${phones ? 'on' : ''}`} title="Preview on Device" aria-label="Preview on Device" onClick={(e) => setState({ rect: e.currentTarget.getBoundingClientRect() })}><Icon as={QrCode} size={15} /></button>
+      <XcodeTooltip label="Preview on Device"><button id="qr-button" type="button" className={`tool ${phones ? 'on' : ''}`} aria-label="Preview on Device" onClick={(e) => setState({ rect: e.currentTarget.getBoundingClientRect() })}><Icon as={QrCode} size={15} /></button></XcodeTooltip>
       {state && <Popover anchor={state.rect} align="end" onClose={() => setState(null)}><QrContent message={state.message} /></Popover>}
     </>
   );
@@ -115,7 +116,7 @@ function LibraryButton() {
   const [rect, setRect] = useState<DOMRect | null>(null);
   return (
     <>
-      <button id="library-button" type="button" className="tool" title="Library (Ctrl+Shift+L)" aria-label="Library" onClick={(e) => setRect(e.currentTarget.getBoundingClientRect())}><Icon as={Plus} size={15} /></button>
+      <XcodeTooltip label="Library" shortcut="Ctrl+Shift+L"><button id="library-button" type="button" className="tool" aria-label="Library" onClick={(e) => setRect(e.currentTarget.getBoundingClientRect())}><Icon as={Plus} size={15} /></button></XcodeTooltip>
       {rect && <Library anchor={rect} onClose={() => setRect(null)} />}
     </>
   );
@@ -134,7 +135,7 @@ function Activity() {
   return (
     <div className="capsule activity" role="status" aria-label="Activity">
       {!toast && !busy && /Succeeded$/.test(activity) && <CircleCheck size={13} className="text-success" aria-hidden />}{(toast ? toast.error : !busy && /Failed$/.test(activity)) && <ErrorIcon size={12} />}
-      <span className={toast?.error ? 'text-error' : ''} title={toast?.text ?? activity}>{toast?.text ?? activity}</span>
+      <XcodeTooltip label={toast?.text ?? activity}><span className={toast?.error ? 'text-error' : ''}>{toast?.text ?? activity}</span></XcodeTooltip>
       {errors > 0 && <button type="button" className="count error" aria-label={`${errors} errors`} onClick={show}><ErrorIcon size={11} />{errors}</button>}
       {warnings > 0 && <button type="button" className="count warning" aria-label={`${warnings} warnings`} onClick={show}><WarningIcon size={11} />{warnings}</button>}
       {busy && <i className="progress" />}
@@ -154,22 +155,22 @@ export function Toolbar() {
   const debug = useStore((s) => s.debugOpen);
   return (
     <header className="toolbar" onDoubleClick={(e) => e.target === e.currentTarget && void api.invoke('window:toggleMaximize')}>
-      <MenuButton title="Menu" items={mainMenu}><Icon as={MenuIcon} size={15} /></MenuButton>
+      <MenuButton label="Menu" items={mainMenu}><Icon as={MenuIcon} size={15} /></MenuButton>
       {project && (
         <>
-          <Tool icon={PanelLeft} label="Hide or Show the Navigator" on={nav} onClick={run('navigator')} />
-          <button type="button" className="tool" title="Stop (Ctrl+.)" aria-label="Stop" disabled={!running && !busy} onClick={run('stop')}><Square size={12} fill="currentColor" /></button>
-          <button type="button" className="tool" title="Run (Ctrl+R)" aria-label="Run" disabled={busy} onClick={run('run')}><Play size={15} fill="currentColor" strokeWidth={1.5} /></button>
-          <div className="toolbar-title"><b>{project.name}</b>{branch && <MenuButton className="" title="Branch" content={branchMenu}><Icon as={GitBranch} size={10} />{branch}</MenuButton>}</div>
+          <Tool icon={PanelLeft} label="Hide or Show the Navigator" shortcut="Ctrl+0" on={nav} onClick={run('navigator')} />
+          <XcodeTooltip label="Stop" shortcut="Ctrl+."><button type="button" className="tool" aria-label="Stop" disabled={!running && !busy} onClick={run('stop')}><Square size={12} fill="currentColor" /></button></XcodeTooltip>
+          <XcodeTooltip label="Run" shortcut="Ctrl+R"><button type="button" className="tool" aria-label="Run" disabled={busy} onClick={run('run')}><Play size={15} fill="currentColor" strokeWidth={1.5} /></button></XcodeTooltip>
+          <div className="toolbar-title"><b>{project.name}</b>{branch && <MenuButton className="" label="Branch" content={branchMenu}><Icon as={GitBranch} size={10} />{branch}</MenuButton>}</div>
         </>
       )}
       <div className="flex-1" />
       {project && (
         <>
           <div className="capsule scheme">
-            <button type="button" title="Edit Scheme" onClick={run('scheme')}><b className="font-medium">{project.name}</b></button>
+            <XcodeTooltip label="Edit Scheme" shortcut="Ctrl+Shift+,"><button type="button" onClick={run('scheme')}><b className="font-medium">{project.name}</b></button></XcodeTooltip>
             <span className="text-tertiary">›</span>
-            <MenuButton className="" title="Destination" items={destinations}>{destination.kind === 'device' && <i className="dot ok" />}<Icon as={destination.kind === 'mac' ? Laptop : destination.kind === 'cloud' ? Cloud : Smartphone} size={12} />{destination.name}<ChevronDown size={10} /></MenuButton>
+            <MenuButton className="" label="Destination" items={destinations}>{destination.kind === 'device' && <i className="dot ok" />}<Icon as={destination.kind === 'mac' ? Laptop : destination.kind === 'cloud' ? Cloud : Smartphone} size={12} />{destination.name}<ChevronDown size={10} /></MenuButton>
           </div>
           <Activity />
         </>
@@ -179,8 +180,8 @@ export function Toolbar() {
         <>
           {project.usesSwiftUI && <QrButton />}
           <LibraryButton />
-          <Tool icon={PanelBottom} label="Hide or Show the Debug Area" on={debug} onClick={run('debugArea')} />
-          <Tool icon={PanelRight} label="Hide or Show the Inspectors" on={insp} onClick={run('inspector')} />
+          <Tool icon={PanelBottom} label="Hide or Show the Debug Area" shortcut="Ctrl+Shift+Y" on={debug} onClick={run('debugArea')} />
+          <Tool icon={PanelRight} label="Hide or Show the Inspectors" shortcut="Ctrl+Alt+0" on={insp} onClick={run('inspector')} />
         </>
       )}
       <div className="window-buttons">

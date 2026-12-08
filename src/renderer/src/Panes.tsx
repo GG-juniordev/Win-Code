@@ -1,4 +1,5 @@
 // Editors for things that are not plain text: project settings, assets, diffs and reports.
+import { XcodeTooltip } from './Tooltip';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Plus } from 'lucide-react';
 import { editorOptions, languageFor, monaco } from './editor';
@@ -54,7 +55,7 @@ function ProjectSettings() {
         {tab === 'build' && (
           <table className="w-full table-fixed text-left text-[11.5px]">
             <thead className="text-secondary"><tr><th className="p-2 font-medium">Setting</th>{configs.map((c) => <th key={c} className="p-2 font-medium">{c}</th>)}</tr></thead>
-            <tbody>{keys.map((k) => <tr key={k} className="border-t border-divider"><td className="truncate px-2" title={k}>{k}</td>{configs.map((c) => <td key={c} className="px-2 py-0.5"><Commit value={all[c][k] ?? ''} label={`${k} (${c})`} className="field w-full" onCommit={(v) => void put(c, k, v)} /></td>)}</tr>)}</tbody>
+            <tbody>{keys.map((k) => <tr key={k} className="border-t border-divider"><XcodeTooltip label={k}><td className="truncate px-2">{k}</td></XcodeTooltip>{configs.map((c) => <td key={c} className="px-2 py-0.5"><Commit value={all[c][k] ?? ''} label={`${k} (${c})`} className="field w-full" onCommit={(v) => void put(c, k, v)} /></td>)}</tr>)}</tbody>
           </table>
         )}
       </div>
@@ -100,7 +101,7 @@ function Assets({ path }: { path: string }) {
     <div className="flex min-h-0 flex-1">
       <div className="flex w-48 flex-col border-r border-divider">
         <div className="scroll list flex-1 py-1">{items.map((i) => <button key={i.path} type="button" className={`row ${i.path === selected ? 'selected' : ''}`} style={{ paddingLeft: 10 }} onClick={() => setSelected(i.path)}>{i.kind === 'color' ? <i className="size-3 rounded-full border border-white/30" style={{ background: colorCss(i.contents)?.light ?? 'var(--accent)' }} /> : <ImagePlus size={13} strokeWidth={1.5} />}<span className="label">{i.name}</span></button>)}</div>
-        <div className="filterbar"><MenuButton title="Add asset" items={() => [{ label: 'Color Set', run: () => void add('colorset') }, { label: 'Image Set', run: () => void add('imageset') }]}><Plus size={13} /></MenuButton></div>
+        <div className="filterbar"><MenuButton label="Add asset" items={() => [{ label: 'Color Set', run: () => void add('colorset') }, { label: 'Image Set', run: () => void add('imageset') }]}><Plus size={13} /></MenuButton></div>
       </div>
       <div className="scroll flex-1 p-5">
         {!item ? <Empty>No Selection</Empty> : (

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { XcodeTooltip } from './Tooltip';
 import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, CornerDownRight, Pause, Play, Tag, Trash2 } from 'lucide-react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
@@ -18,14 +19,14 @@ export function DebugArea() {
   return (
     <>
       <div className="debugbar">
-        <Tool icon={Tag} size={14} label="Activate or deactivate breakpoints" on={on} onClick={toggleAllBreakpoints} />
-        <Tool icon={paused ? Play : Pause} size={14} label={paused ? 'Continue (F5)' : 'Pause (F5)'} disabled={!running?.debug} onClick={commands.continue.run} />
-        <Tool icon={CornerDownRight} size={14} label="Step Over (F6)" disabled={!paused} onClick={commands.stepOver.run} />
-        <Tool icon={ArrowDownToLine} size={14} label="Step Into (F7)" disabled={!paused} onClick={commands.stepInto.run} />
-        <Tool icon={ArrowUpFromLine} size={14} label="Step Out (F8)" disabled={!paused} onClick={commands.stepOut.run} />
+        <Tool icon={Tag} size={14} label="Activate or deactivate breakpoints" shortcut="Ctrl+Y" on={on} onClick={toggleAllBreakpoints} />
+        <Tool icon={paused ? Play : Pause} size={14} label={paused ? 'Continue' : 'Pause'} shortcut="F5" disabled={!running?.debug} onClick={commands.continue.run} />
+        <Tool icon={CornerDownRight} size={14} label="Step Over" shortcut="F6" disabled={!paused} onClick={commands.stepOver.run} />
+        <Tool icon={ArrowDownToLine} size={14} label="Step Into" shortcut="F7" disabled={!paused} onClick={commands.stepInto.run} />
+        <Tool icon={ArrowUpFromLine} size={14} label="Step Out" shortcut="F8" disabled={!paused} onClick={commands.stepOut.run} />
         <span className="flex-1 truncate px-2 text-[11px] text-secondary">{running ? running.name : ''}{frame ? ` › Thread ${paused!.threadId} › ${paused!.frame} ${frame.name}` : ''}</span>
         <Segmented value={tab} onChange={(debugTab) => set({ debugTab })} options={[['console', 'Console'], ['terminal', 'Terminal']]} />
-        <Tool icon={Trash2} size={13} label="Clear Console" onClick={() => set({ console: [] })} />
+        <Tool icon={Trash2} size={13} label="Clear Console" shortcut="Ctrl+K" onClick={() => set({ console: [] })} />
       </div>
       <div className="flex min-h-0 flex-1" style={{ display: tab === 'console' ? 'flex' : 'none' }}>
         {running && !running.preview && <Variables />}
@@ -70,7 +71,7 @@ function VariableRow({ v, depth }: { v: Variable; depth: number }) {
   const toggle = async () => { if (can) setChildren(children ? null : await fetchVariables(v.variablesReference)); };
   return (
     <>
-      <button type="button" className="row font-mono" style={{ paddingLeft: 6 + depth * 14, fontSize: 11 }} title={`${v.name}: ${v.type ?? ''} = ${v.value}`} onClick={() => void toggle()}>{can ? <Twisty open={Boolean(children)} /> : <span className="twisty" />}<b className="font-medium">{v.name}</b><span className="meta">{v.type && `(${v.type})`}</span><span className="label">{v.value}</span></button>
+      <XcodeTooltip label={`${v.name}: ${v.type ?? ''} = ${v.value}`}><button type="button" className="row font-mono" style={{ paddingLeft: 6 + depth * 14, fontSize: 11 }} onClick={() => void toggle()}>{can ? <Twisty open={Boolean(children)} /> : <span className="twisty" />}<b className="font-medium">{v.name}</b><span className="meta">{v.type && `(${v.type})`}</span><span className="label">{v.value}</span></button></XcodeTooltip>
       {children?.map((c, i) => <VariableRow key={`${c.name}${i}`} v={c} depth={depth + 1} />)}
     </>
   );
@@ -109,7 +110,7 @@ function Console() {
           }} />
         </form>
       )}
-      <div className="filterbar"><MenuButton className="tool label-tool" title="Console output" items={() => (Object.keys(SCOPES) as (keyof typeof SCOPES)[]).map((k) => ({ label: SCOPES[k], checked: k === scope, run: () => setScope(k) }))}><span>{SCOPES[scope]}</span><ChevronDown size={10} /></MenuButton><FilterField value={filter} onChange={setFilter} /></div>
+      <div className="filterbar"><MenuButton className="tool label-tool" label="Console output" items={() => (Object.keys(SCOPES) as (keyof typeof SCOPES)[]).map((k) => ({ label: SCOPES[k], checked: k === scope, run: () => setScope(k) }))}><span>{SCOPES[scope]}</span><ChevronDown size={10} /></MenuButton><FilterField value={filter} onChange={setFilter} /></div>
     </div>
   );
 }

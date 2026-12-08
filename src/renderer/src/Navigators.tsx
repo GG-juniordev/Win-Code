@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { XcodeTooltip } from './Tooltip';
 import { Bookmark, Bug, CircleCheck, CircleX, Cpu, Diamond, FileClock, FolderClosed, GitBranch, GitCommitHorizontal, Layers, MemoryStick, Play, Plus, RefreshCw, Search, Tag, TestTubeDiagonal, TriangleAlert, Archive, Undo2, Activity, HardDrive, Network, Percent, Timer } from 'lucide-react';
 import type { FileNode, GitCommit, GitFile, Issue, PackageDependency, TestCase, SearchHit, SearchOptions } from '@shared/types';
 import { loadTests, refreshGit, refreshTree, runTests, selectFrame, toggleBookmark, toggleBreakpoint, toggleProfile, updateBreakpoint, updateSettings } from './actions';
@@ -19,7 +20,7 @@ export function Navigators() {
   return (
     <>
       <div className="tabstrip" role="tablist" aria-label="Navigators">
-        {NAVIGATORS.map((n, i) => { const [I, title] = TABS[n]; return <button key={n} type="button" role="tab" aria-selected={n === current} title={`${title} (Ctrl+${i + 1})`} aria-label={`${title} navigator`} onClick={() => set({ navigator: n })}><Icon as={I} size={14} /></button>; })}
+        {NAVIGATORS.map((n, i) => { const [I, title] = TABS[n]; return <XcodeTooltip key={n} label={title} shortcut={`Ctrl+${i + 1}`}><button type="button" role="tab" aria-selected={n === current} aria-label={`${title} navigator`} onClick={() => set({ navigator: n })}><Icon as={I} size={14} /></button></XcodeTooltip>; })}
       </div>
       <View />
     </>
@@ -107,13 +108,13 @@ function ProjectNav() {
         {editing === n.path ? (
           <div className="row" style={{ paddingLeft: 6 + depth * 14 }}><span className="twisty" /><FileIcon name={n.name} dir={n.dir} /><RenameField name={n.name} onDone={(v) => void rename(n, v)} /></div>
         ) : (
-          <button type="button" className={`row ${selected === n.path ? 'selected' : ''} ${drop === n.path ? 'drop' : ''}`} style={{ paddingLeft: 6 + depth * 14 }} draggable={depth > 0} title={n.name} aria-expanded={n.dir ? open : undefined}
+          <XcodeTooltip label={n.name}><button type="button" className={`row ${selected === n.path ? 'selected' : ''} ${drop === n.path ? 'drop' : ''}`} style={{ paddingLeft: 6 + depth * 14 }} draggable={depth > 0} aria-expanded={n.dir ? open : undefined}
             onClick={() => (n.dir ? toggle() : void openFile(n.path))} onContextMenu={menu(n)}
             onKeyDown={(e) => { if (e.key === 'F2') setEditing(n.path); if (e.key === 'Delete' && depth) void remove(n); if (n.dir && ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open))) toggle(); }}
             onDragStart={(e) => e.dataTransfer.setData('text/wincode', n.path)} onDragOver={(e) => { if (n.dir) { e.preventDefault(); setDrop(n.path); } }} onDragLeave={() => setDrop(null)} onDrop={(e) => { e.preventDefault(); const from = e.dataTransfer.getData('text/wincode'); if (from && n.dir) void move(from, n.path); }}>
             {n.dir ? <Twisty open={open} /> : <span className="twisty" />}<FileIcon name={n.name} dir={n.dir} /><span className="label">{n.name}</span>
-            {errors && <IssueIcon severity="error" size={10} />}{dirty[n.path] ? <i className="unsaved" title="Unsaved changes" /> : letter && <GitBadge letter={letter} />}
-          </button>
+            {errors && <IssueIcon severity="error" size={10} />}{dirty[n.path] ? <XcodeTooltip label="Unsaved changes"><i className="unsaved" /></XcodeTooltip> : letter && <GitBadge letter={letter} />}
+          </button></XcodeTooltip>
         )}
         {open && n.children?.map((c) => row(c, depth + 1))}
       </div>
@@ -124,9 +125,9 @@ function ProjectNav() {
       <List label="Project files">
         {project.projectFile && !filter && <button type="button" className={`row ${selected === 'settings:' ? 'selected' : ''}`} style={{ paddingLeft: 6 }} onClick={() => openTab('settings:')}><span className="twisty" /><ProjectIcon /><span className="label font-medium">{project.name}</span></button>}
         {project.projectFile ? tree.children?.map((c) => row(c, 1)) : row(tree, 0)}
-        {!filter && packages.length > 0 && <><div className="heading">Package Dependencies</div>{packages.map((p) => <button key={p.name} type="button" className="row" style={{ paddingLeft: 12 }} title={p.url ?? p.name} onClick={() => { if (p.url?.startsWith('https://')) void api.invoke('app:openExternal', p.url.replace(/\.git$/, '')); }}><FileIcon name="Package.swift" /><span className="label">{p.name}</span><span className="meta">{p.version}</span></button>)}</>}
+        {!filter && packages.length > 0 && <><div className="heading">Package Dependencies</div>{packages.map((p) => <XcodeTooltip key={p.name} label={p.url ?? p.name}><button type="button" className="row" style={{ paddingLeft: 12 }} onClick={() => { if (p.url?.startsWith('https://')) void api.invoke('app:openExternal', p.url.replace(/\.git$/, '')); }}><FileIcon name="Package.swift" /><span className="label">{p.name}</span><span className="meta">{p.version}</span></button></XcodeTooltip>)}</>}
       </List>
-      <Bar><button type="button" className="tool" aria-label="Add file" title="Add file" onClick={() => void create(selected && !selected.startsWith('settings') && selected.startsWith(project.root) && !selected.endsWith('.xcassets') ? dirName(selected) : project.root, false)}><Plus size={13} /></button><FilterField value={filter} onChange={setFilter} /></Bar>
+      <Bar><XcodeTooltip label="Add file" shortcut="Ctrl+N"><button type="button" className="tool" aria-label="Add file" onClick={() => void create(selected && !selected.startsWith('settings') && selected.startsWith(project.root) && !selected.endsWith('.xcassets') ? dirName(selected) : project.root, false)}><Plus size={13} /></button></XcodeTooltip><FilterField value={filter} onChange={setFilter} /></Bar>
     </>
   );
 }
@@ -155,11 +156,11 @@ function SourceNav() {
   const act = (c: 'git:stage' | 'git:unstage' | 'git:discard', files: GitFile[]) => void attempt(api.invoke(c, files.map((f) => f.path))).then(refreshGit);
   const full = (f: GitFile) => `${root}\\${f.path.replace(/\//g, '\\')}`;
   const file = (f: GitFile, isStaged: boolean) => (
-    <button key={f.path + isStaged} type="button" className="row" style={{ paddingLeft: 8 }} title={f.path} onClick={() => openTab(`diff:${full(f)}`)}
+    <XcodeTooltip key={f.path + isStaged} label={f.path}><button type="button" className="row" style={{ paddingLeft: 8 }} onClick={() => openTab(`diff:${full(f)}`)}
       onContextMenu={(e) => contextMenu(e, [{ label: isStaged ? 'Unstage' : 'Stage', run: () => act(isStaged ? 'git:unstage' : 'git:stage', [f]) }, { label: 'Open File', run: () => void openFile(full(f)) }, {}, { label: 'Discard Changes…', disabled: isStaged || f.worktree === '?', run: () => void confirmed({ title: `Discard changes to ${baseName(f.path)}?`, message: 'All unstaged changes in this file will be lost. You can’t undo this.', action: 'Discard Changes', danger: true }).then((yes) => { if (yes) act('git:discard', [f]); }) }])}>
       <input type="checkbox" className="checkbox" checked={isStaged} aria-label={`${isStaged ? 'Unstage' : 'Stage'} ${f.path}`} onClick={(e) => e.stopPropagation()} onChange={() => act(isStaged ? 'git:unstage' : 'git:stage', [f])} />
       <FileIcon name={baseName(f.path)} /><span className="label">{baseName(f.path)}</span><GitBadge letter={isStaged ? f.index : f.worktree === '?' ? 'A' : f.worktree} />
-    </button>
+    </button></XcodeTooltip>
   );
   const names = (title: string, list: string[], I: typeof Tag) => list.length > 0 && <><div className="heading">{title}</div>{list.map((b) => <button key={b} type="button" className={`row ${b === repo?.current ? 'font-semibold' : ''}`} style={{ paddingLeft: 12 }}><Icon as={I} size={12} /><span className="label">{b}</span>{b === repo?.current && <span className="meta">current</span>}</button>)}</>;
   return (
@@ -222,7 +223,7 @@ function FindNav() {
         {groups.map(([file, list]) => (
           <div key={file}>
             <div className="row font-medium" style={{ paddingLeft: 8 }}><FileIcon name={baseName(file)} /><span className="label">{baseName(file)}</span><span className="badge">{list.length}</span></div>
-            {list.map((h, i) => <button key={i} type="button" className="row" style={{ paddingLeft: 26 }} title={h.text.trim()} onClick={() => void openFile(h.file, h.line, h.column, { lineNumber: h.line, column: h.column + h.length })}><span className="label">{h.text.slice(Math.max(0, h.column - 22), h.column - 1).trimStart()}<b className="text-warning">{h.text.slice(h.column - 1, h.column - 1 + h.length)}</b>{h.text.slice(h.column - 1 + h.length)}</span></button>)}
+            {list.map((h, i) => <XcodeTooltip key={i} label={h.text.trim()}><button type="button" className="row" style={{ paddingLeft: 26 }} onClick={() => void openFile(h.file, h.line, h.column, { lineNumber: h.line, column: h.column + h.length })}><span className="label">{h.text.slice(Math.max(0, h.column - 22), h.column - 1).trimStart()}<b className="text-warning">{h.text.slice(h.column - 1, h.column - 1 + h.length)}</b>{h.text.slice(h.column - 1 + h.length)}</span></button></XcodeTooltip>)}
           </div>
         ))}
       </List>
@@ -251,7 +252,7 @@ function IssueNav() {
           </div>
         ))}
       </List>
-      <Bar><FilterField value={filter} onChange={setFilter} /><button type="button" className={`tool ${onlyErrors ? 'on' : ''}`} title="Show only errors" aria-label="Show only errors" aria-pressed={onlyErrors} onClick={() => setOnly(!onlyErrors)}><CircleX size={13} strokeWidth={1.5} /></button></Bar>
+      <Bar><FilterField value={filter} onChange={setFilter} /><XcodeTooltip label="Show only errors"><button type="button" className={`tool ${onlyErrors ? 'on' : ''}`} aria-label="Show only errors" aria-pressed={onlyErrors} onClick={() => setOnly(!onlyErrors)}><CircleX size={13} strokeWidth={1.5} /></button></XcodeTooltip></Bar>
     </>
   );
 }
@@ -299,16 +300,16 @@ function TestNav() {
           );
         })}
         {coverage.length > 0 && <><div className="heading">Code Coverage<span className="ml-auto tabular-nums">{percent(coverage.reduce((n, f) => n + f.covered, 0), coverage.reduce((n, f) => n + f.total, 0))}</span></div>
-          {coverage.map((f) => <button key={f.path} type="button" className="row" style={{ paddingLeft: 12 }} title={`${f.covered} of ${f.total} lines ran`} onClick={() => void openFile(f.path)}><FileIcon name={f.path} /><span className="label">{baseName(f.path)}</span><i className="meter"><i style={{ width: percent(f.covered, f.total) }} /></i><span className="meta" style={{ minWidth: 30, textAlign: 'right' }}>{percent(f.covered, f.total)}</span></button>)}</>}
+          {coverage.map((f) => <XcodeTooltip key={f.path} label={`${f.covered} of ${f.total} lines ran`}><button type="button" className="row" style={{ paddingLeft: 12 }} onClick={() => void openFile(f.path)}><FileIcon name={f.path} /><span className="label">{baseName(f.path)}</span><i className="meter"><i style={{ width: percent(f.covered, f.total) }} /></i><span className="meta" style={{ minWidth: 30, textAlign: 'right' }}>{percent(f.covered, f.total)}</span></button></XcodeTooltip>)}</>}
       </List>
-      <Bar><button type="button" className={`tool ${gather ? 'on' : ''}`} aria-label="Gather code coverage" title="Gather code coverage" aria-pressed={gather} onClick={() => void updateSettings({ coverage: !gather })}><Percent size={12} /></button><button type="button" className="tool" aria-label="Reload tests" title="Reload tests" onClick={() => void load()}><RefreshCw size={12} /></button><FilterField value={filter} onChange={setFilter} /><button type="button" className="tool" aria-label="Run all tests" title="Run all tests" disabled={busy || !tests?.length} onClick={() => void runTests()}><Play size={12} fill="currentColor" /></button></Bar>
+      <Bar><XcodeTooltip label="Gather code coverage"><button type="button" className={`tool ${gather ? 'on' : ''}`} aria-label="Gather code coverage" aria-pressed={gather} onClick={() => void updateSettings({ coverage: !gather })}><Percent size={12} /></button></XcodeTooltip><XcodeTooltip label="Reload tests"><button type="button" className="tool" aria-label="Reload tests" onClick={() => void load()}><RefreshCw size={12} /></button></XcodeTooltip><FilterField value={filter} onChange={setFilter} /><XcodeTooltip label="Run all tests" shortcut="Ctrl+U"><button type="button" className="tool" aria-label="Run all tests" disabled={busy || !tests?.length} onClick={() => void runTests()}><Play size={12} fill="currentColor" /></button></XcodeTooltip></Bar>
     </>
   );
 }
 
 function Gauge({ icon, name, value, points, max, color, title }: { icon: typeof Cpu; name: string; title?: string; value: string; points: number[]; max: number; color: string }) {
   const line = points.map((p, i) => `${(i / 39) * 60},${18 - (Math.min(p, max) / max) * 17}`).join(' ');
-  return <div className="row" title={title} style={{ paddingLeft: 24, height: 26 }}><Icon as={icon} size={13} /><span className="label">{name}</span><svg width="60" height="18" aria-hidden><polyline points={line} fill="none" stroke={color} strokeWidth="1.3" /></svg><span className="meta w-14 text-right tabular-nums">{value}</span></div>;
+  return <XcodeTooltip label={title}><div className="row" style={{ paddingLeft: 24, height: 26 }}><Icon as={icon} size={13} /><span className="label">{name}</span><svg width="60" height="18" aria-hidden><polyline points={line} fill="none" stroke={color} strokeWidth="1.3" /></svg><span className="meta w-14 text-right tabular-nums">{value}</span></div></XcodeTooltip>;
 }
 const bytes = (n: number) => (n < 1024 ? `${Math.round(n)} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 function DebugNav() {

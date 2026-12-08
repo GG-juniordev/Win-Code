@@ -13,7 +13,7 @@ const shot = (name: string) => page.screenshot({ path: `out/shots/${name}.png` }
 const at = (f: string) => join(dir, 'Demo', f);
 const tree = () => page.getByLabel('Project files');
 export const open = async (file: string) => { await tree().getByRole('button', { name: file, exact: true }).click(); await expect(page.getByRole('tab', { name: file })).toHaveAttribute('aria-selected', 'true'); };
-const canvas = () => page.frameLocator('iframe[title*="preview"]').first();
+const canvas = () => page.frameLocator('iframe[aria-label*="preview"]').first();
 async function tap(target: Locator) {
   await expect(target).toBeVisible();
   const inner = await target.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: innerWidth }; });
@@ -180,7 +180,7 @@ test('runs tests from gutter diamonds with inline failures and coverage', async 
   await dialog.getByLabel('Product name').fill('Kit');
   await dialog.getByLabel('Location').fill(dir);
   await dialog.getByRole('button', { name: 'Create' }).click();
-  await expect(page.getByTitle('Kit').or(page.getByText('Kit').first()).first()).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Kit.swift' })).toBeVisible();
   writeFileSync(join(dir, 'Kit/Sources/Kit/Grade.swift'), 'func grade(_ n: Int) -> String {\n    if n > 50 {\n        return "A"\n    }\n    return "B"\n}\n');
   writeFileSync(join(dir, 'Kit/Tests/KitTests/GradeTests.swift'), 'import Testing\n@testable import Kit\n\n@Suite struct GradeTests {\n    @Test func good() {\n        #expect(grade(90) == "A")\n    }\n\n    @Test("Fails on purpose") func wrong() {\n        let result = grade(80)\n        #expect(result == "B")\n    }\n}\n');
   await tree().getByRole('button', { name: 'GradeTests.swift', exact: true }).click({ timeout: 15_000 });
@@ -189,6 +189,7 @@ test('runs tests from gutter diamonds with inline failures and coverage', async 
   await page.getByRole('button', { name: 'Gather code coverage' }).click();
   await page.locator('.test-diamond').nth(1).click();
   await expect(page.locator('.test-diamond.passed')).toHaveCount(2, { timeout: 120_000 });
+  await expect(page.getByRole('status', { name: 'Activity' })).toContainText('Test Succeeded', { timeout: 60_000 });
   await page.locator('.test-diamond').first().click();
   await expect(page.locator('.test-diamond.failed')).toHaveCount(2, { timeout: 60_000 });
   await expect(page.locator('.pill.error')).toContainText('result → "A"');

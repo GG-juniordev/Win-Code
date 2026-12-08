@@ -1,4 +1,5 @@
 // SF Symbols in the editor: completion with pictures, small icons beside names, and a browser.
+import { XcodeTooltip } from './Tooltip';
 import { useMemo, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { glyph, Symbol, symbolNames } from '@preview/symbols';
@@ -95,7 +96,7 @@ export function SymbolBrowser({ onUse }: { onUse: () => void }) {
   return (
     <>
       <div className="p-1"><FilterField value={query} onChange={setQuery} placeholder="Search symbols" /></div>
-      <div className="scroll symbol-grid" role="group" aria-label="Symbols">{list.map((n) => <button key={n} type="button" title={n} aria-label={n} onMouseEnter={() => setOver(n)} onFocus={() => setOver(n)} onClick={() => { if (use(n)) onUse(); }}><Symbol name={n} size={18} weight={400} /></button>)}{!list.length && <p className="col-span-full p-4 text-center text-tertiary">No look-alike for “{query}”. The name still works on a real iPhone if Apple has it.</p>}</div>
+      <div className="scroll symbol-grid" role="group" aria-label="Symbols">{list.map((n) => <XcodeTooltip key={n} label={n}><button type="button" aria-label={n} onMouseEnter={() => setOver(n)} onFocus={() => setOver(n)} onClick={() => { if (use(n)) onUse(); }}><Symbol name={n} size={18} weight={400} /></button></XcodeTooltip>)}{!list.length && <p className="col-span-full p-4 text-center text-tertiary">No look-alike for “{query}”. The name still works on a real iPhone if Apple has it.</p>}</div>
       <p className="truncate border-t border-divider px-2 py-1.5 text-center text-[11px] text-secondary">{over || `${list.length} symbols`}</p>
     </>
   );

@@ -1,4 +1,5 @@
 // The Library (+): SwiftUI views, modifiers and Liquid Glass templates to drag or insert into code.
+import { XcodeTooltip } from './Tooltip';
 import { useState } from 'react';
 import { Blocks, Droplets, SlidersHorizontal } from 'lucide-react';
 import { active, insertSnippet, LIBRARY_MIME, monaco } from './editor';
@@ -35,10 +36,10 @@ export function Library({ anchor, onClose }: { anchor: DOMRect; onClose: () => v
               <section key={g} aria-label={g}>
                 <div className="menu-title">{g}</div>
                 {rows.map((i) => (
-                  <button key={i.name} type="button" draggable className="flex w-full items-center gap-2.5 rounded-md px-2 py-1 text-left hover:bg-accent hover:text-white" title={`${i.code}\n\nDrag into the editor, or click to insert at the cursor`} onClick={() => insert(i)}
+                  <XcodeTooltip key={i.name} label={`${i.code}\n\nDrag into the editor, or click to insert at the cursor`}><button type="button" draggable className="flex w-full items-center gap-2.5 rounded-md px-2 py-1 text-left hover:bg-accent hover:text-white" onClick={() => insert(i)}
                     onDragStart={(e) => { e.dataTransfer.setData(LIBRARY_MIME, i.code); e.dataTransfer.setData('text/plain', i.code); e.dataTransfer.effectAllowed = 'copy'; setTimeout(() => setDragging(true)); }} onDragEnd={onClose}>
                     <Icon as={ICONS[g]} size={18} /><span className="min-w-0 flex-1"><b className="block font-medium">{i.name}</b><span className="block truncate text-[10.5px] opacity-70">{i.detail}</span></span>
-                  </button>
+                  </button></XcodeTooltip>
                 ))}
               </section>
             );

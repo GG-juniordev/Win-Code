@@ -1,4 +1,5 @@
 // Archived builds with their size, and crash reports.
+import { XcodeTooltip } from './Tooltip';
 import { useEffect, useState } from 'react';
 import { Bug, Monitor, Smartphone } from 'lucide-react';
 import type { Archive, CrashReport, SizeReport } from '@shared/types';
@@ -36,7 +37,7 @@ export function OrganizerWindow() {
             {tab === 'archives' ? archives.map((a) => <button key={a.id} type="button" className={`row tall ${a === archive ? 'selected' : ''}`} onClick={() => setPicked(a.id)}><Icon as={a.kind === 'ios' ? Smartphone : Monitor} size={16} /><span className="label"><b>{a.name}</b><br /><span className="meta">{new Date(a.createdAt).toLocaleString()}</span></span></button>)
               : crashes.map((c) => <button key={c.id} type="button" className={`row tall ${c === crash ? 'selected' : ''}`} onClick={() => setPicked(c.id)}><Icon as={Bug} size={16} /><span className="label"><b>{c.app}</b> <span className="meta">{ago(c.createdAt)}</span><br /><span className="meta">{c.reason}</span></span></button>)}
           </div>
-          <div className="grid border-t border-divider p-2">{tab === 'archives' ? <button type="button" className="button" disabled={!project || project.usesSwiftUI} title={project?.usesSwiftUI ? 'iPhone apps are archived by cloud builds' : undefined} onClick={() => { set({ dialog: null }); void makeArchive(); }}>Archive Project</button> : <button type="button" className="button" onClick={() => void importCrash()}>Import .ips File…</button>}</div>
+          <div className="grid border-t border-divider p-2">{tab === 'archives' ? <XcodeTooltip label={project?.usesSwiftUI ? 'iPhone apps are archived by cloud builds' : undefined}><button type="button" className="button" disabled={!project || project.usesSwiftUI} onClick={() => { set({ dialog: null }); void makeArchive(); }}>Archive Project</button></XcodeTooltip> : <button type="button" className="button" onClick={() => void importCrash()}>Import .ips File…</button>}</div>
         </div>
         {tab === 'archives' ? archive ? <ArchiveView key={archive.id} archive={archive} remove={() => void remove('archive', archive.id, archive.name)} /> : <Empty title="No Archives">Archive a command line tool, or download a cloud build of an iPhone app.</Empty>
           : crash ? <CrashView key={crash.id} crash={crash} remove={() => void remove('crash', crash.id, crash.app)} /> : <Empty title="No Crashes">Programs that crash while running from WinCode appear here. You can also import reports from an iPhone, found in Settings › Privacy & Security › Analytics & Improvements › Analytics Data.</Empty>}

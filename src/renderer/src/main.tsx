@@ -16,6 +16,7 @@ import { setupPreview } from './preview';
 import { api, get, set, useStore } from './store';
 import { setupSymbols } from './symbolTools';
 import { Toolbar } from './Toolbar';
+import { TooltipHost } from './Tooltip';
 import { AskHost, ContextMenuHost, resize, Sash } from './ui';
 import './styles/app.css';
 
@@ -48,7 +49,7 @@ function Workspace() {
 function App() {
   const open = useStore((s) => s.project !== null);
   const focused = useStore((s) => s.window.focused);
-  return <div className={`app ${focused ? '' : 'unfocused'}`}><Toolbar />{open ? <Workspace /> : <Welcome />}<Dialogs /><ContextMenuHost /><AskHost /></div>;
+  return <div className={`app ${focused ? '' : 'unfocused'}`}><Toolbar />{open ? <Workspace /> : <Welcome />}<Dialogs /><ContextMenuHost /><AskHost /><TooltipHost /></div>;
 }
 
 // Small windows give the inspector's space to the editor, and return it when there is room again.

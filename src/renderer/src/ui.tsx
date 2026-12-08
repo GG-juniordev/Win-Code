@@ -1,4 +1,5 @@
 // Shared interface pieces: icons, menus, popovers and dialogs.
+import { XcodeTooltip } from './Tooltip';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Braces, ChevronDown, ChevronRight, ChevronUp, File, FileText, Folder, Image as ImageIcon, Package, Search, Settings2, X, type LucideIcon } from 'lucide-react';
@@ -13,7 +14,7 @@ export const ProjectIcon = ({ size = 14 }: { size?: number }) => (
 );
 
 const GIT: Record<string, [string, string]> = { A: ['added', 'Added'], M: ['modified', 'Modified'], D: ['deleted', 'Deleted'], R: ['modified', 'Renamed'], U: ['deleted', 'Conflict'] };
-export const GitBadge = ({ letter }: { letter: string }) => <span className={`badge ${GIT[letter]?.[0] ?? ''}`} title={GIT[letter]?.[1]}>{letter}</span>;
+export const GitBadge = ({ letter }: { letter: string }) => <XcodeTooltip label={GIT[letter]?.[1]}><span className={`badge ${GIT[letter]?.[0] ?? ''}`}>{letter}</span></XcodeTooltip>;
 
 
 export const Icon = ({ as: As, size = 14, className }: { as: LucideIcon; size?: number; className?: string }) => <As size={size} strokeWidth={1.5} className={className} aria-hidden />;
@@ -115,12 +116,12 @@ export function Menu({ items, onClose }: { items: MenuItem[]; onClose: () => voi
 }
 
 /** A button that opens a menu or custom popover. */
-export function MenuButton({ items, content, children, className = 'tool', title, align, disabled }: { items?: () => MenuItem[]; content?: (close: () => void) => ReactNode; children: ReactNode; className?: string; title?: string; align?: 'start' | 'center' | 'end'; disabled?: boolean }) {
+export function MenuButton({ items, content, children, className = 'tool', label, shortcut, align, disabled }: { items?: () => MenuItem[]; content?: (close: () => void) => ReactNode; children: ReactNode; className?: string; label?: string; shortcut?: string; align?: 'start' | 'center' | 'end'; disabled?: boolean }) {
   const [rect, setRect] = useState<DOMRect | null>(null);
   const close = () => setRect(null);
   return (
     <>
-      <button type="button" className={className} title={title} aria-label={title} aria-haspopup="menu" aria-expanded={Boolean(rect)} disabled={disabled} onClick={(e) => setRect(e.currentTarget.getBoundingClientRect())}>{children}</button>
+      <XcodeTooltip label={label} shortcut={shortcut}><button type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(rect)} disabled={disabled} onClick={(e) => setRect(e.currentTarget.getBoundingClientRect())}>{children}</button></XcodeTooltip>
       {rect && <Popover anchor={rect} onClose={close} align={align}>{content ? content(close) : <Menu items={items!()} onClose={close} />}</Popover>}
     </>
   );
@@ -174,14 +175,14 @@ export function Modal({ title, width, height, children, footer, onClose = () => 
 
 // MARK: Controls
 
-export const Tool = ({ icon, label, onClick, on, disabled, size = 15 }: { icon: LucideIcon; label: string; onClick: () => void; on?: boolean; disabled?: boolean; size?: number }) => <button type="button" className={`tool ${on ? 'on' : ''}`} title={label} aria-label={label} aria-pressed={on} disabled={disabled} onClick={onClick}><Icon as={icon} size={size} /></button>;
+export const Tool = ({ icon, label, shortcut, onClick, on, disabled, size = 15 }: { icon: LucideIcon; label: string; shortcut?: string; onClick: () => void; on?: boolean; disabled?: boolean; size?: number }) => <XcodeTooltip label={label} shortcut={shortcut}><button type="button" className={`tool ${on ? 'on' : ''}`} aria-label={label} aria-pressed={on} disabled={disabled} onClick={onClick}><Icon as={icon} size={size} /></button></XcodeTooltip>;
 
 export const FilterField = ({ value, onChange, placeholder = 'Filter' }: { value: string; onChange: (v: string) => void; placeholder?: string }) => (
   <label className="filter"><Search size={11} /><input value={value} placeholder={placeholder} aria-label={placeholder} onChange={(e) => onChange(e.target.value)} />{value && <button type="button" aria-label="Clear" onClick={() => onChange('')}><X size={10} /></button>}</label>
 );
 
 export const Segmented = <T extends string>({ value, options, onChange }: { value: T; options: [T, ReactNode, string?][]; onChange: (v: T) => void }) => (
-  <div className="segmented" role="group">{options.map(([v, label, title]) => <button key={v} type="button" aria-pressed={v === value} title={title} aria-label={title} onClick={() => onChange(v)}>{label}</button>)}</div>
+  <div className="segmented" role="group">{options.map(([v, label, title]) => <XcodeTooltip key={v} label={title}><button type="button" aria-pressed={v === value} aria-label={title} onClick={() => onChange(v)}>{label}</button></XcodeTooltip>)}</div>
 );
 
 /** Text field that commits on Enter or blur. */

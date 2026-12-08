@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { XcodeTooltip } from './Tooltip';
 import { lineDiff, type LineChange } from './lineDiff';
 import { StringsEditor } from './StringsEditor';
 import { StoreKitEditor } from './StoreKitEditor';
@@ -31,20 +32,20 @@ export function EditorGroup({ index }: { index: number }) {
     <section className={`group ${isActive ? 'active' : ''}`} aria-label={`Editor ${index + 1}`} onMouseDownCapture={() => set({ activeGroup: index })} onFocusCapture={() => set({ activeGroup: index })}>
       <div className="tabs" role="tablist" aria-label="Open files">
         {group.tabs.map((t) => (
-          <div key={t} role="tab" tabIndex={0} aria-label={tabTitle(t)} aria-selected={t === tab} className={`tab ${dirty[t] ? 'dirty' : ''}`} title={t} onClick={() => openTab(t, index)} onKeyDown={(e) => e.key === 'Enter' && openTab(t, index)} onAuxClick={(e) => e.button === 1 && void closeTab(t, index)}
+          <XcodeTooltip key={t} label={t}><div role="tab" tabIndex={0} aria-label={tabTitle(t)} aria-selected={t === tab} className={`tab ${dirty[t] ? 'dirty' : ''}`} onClick={() => openTab(t, index)} onKeyDown={(e) => e.key === 'Enter' && openTab(t, index)} onAuxClick={(e) => e.button === 1 && void closeTab(t, index)}
             onContextMenu={(e) => contextMenu(e, [{ label: 'Close Tab', run: () => void closeTab(t, index) }, { label: 'Close Other Tabs', disabled: group.tabs.length < 2, run: () => void (async () => { for (const x of group.tabs) if (x !== t) await closeTab(x, index); })() }])}>
-            <i className="slot">{t === 'settings:' ? <ProjectIcon size={13} /> : <FileIcon name={t.startsWith('diff:') ? baseName(t) : tabTitle(t)} size={13} />}<button type="button" className="close" aria-label={`Close ${tabTitle(t)}`} title="Close Tab" onClick={(e) => { e.stopPropagation(); void closeTab(t, index); }}><X size={10} strokeWidth={2.2} /></button></i>
-            <span>{tabTitle(t)}</span>{dirty[t] && <i className="unsaved" title="Unsaved changes" />}
-          </div>
+            <i className="slot">{t === 'settings:' ? <ProjectIcon size={13} /> : <FileIcon name={t.startsWith('diff:') ? baseName(t) : tabTitle(t)} size={13} />}<XcodeTooltip label="Close Tab" shortcut="Ctrl+W"><button type="button" className="close" aria-label={`Close ${tabTitle(t)}`} onClick={(e) => { e.stopPropagation(); void closeTab(t, index); }}><X size={10} strokeWidth={2.2} /></button></XcodeTooltip></i>
+            <span>{tabTitle(t)}</span>{dirty[t] && <XcodeTooltip label="Unsaved changes"><i className="unsaved" /></XcodeTooltip>}
+          </div></XcodeTooltip>
         ))}
       </div>
       <div className="jumpbar">
-        <button type="button" aria-label="Go back" title="Go back" onClick={() => go('back')}><ChevronLeft size={13} /></button>
-        <button type="button" aria-label="Go forward" title="Go forward" onClick={() => go('forward')}><ChevronRight size={13} /></button>
+        <XcodeTooltip label="Go back" shortcut="Alt+Left"><button type="button" aria-label="Go back" onClick={() => go('back')}><ChevronLeft size={13} /></button></XcodeTooltip>
+        <XcodeTooltip label="Go forward" shortcut="Alt+Right"><button type="button" aria-label="Go forward" onClick={() => go('forward')}><ChevronRight size={13} /></button></XcodeTooltip>
         {tab && <Crumbs tab={tab} />}
         <span className="flex-1" />
-        {index === count - 1 && ui && <Tool icon={canvas ? PanelRightClose : PanelRightOpen} size={13} label="Show or hide the canvas" onClick={() => set({ canvasOpen: !canvas })} />}
-        <Tool icon={Columns2} size={13} label="Add editor on right" disabled={!tab || count > 2} onClick={splitEditor} />
+        {index === count - 1 && ui && <Tool icon={canvas ? PanelRightClose : PanelRightOpen} size={13} label="Show or hide the canvas" shortcut="Ctrl+Alt+Enter" onClick={() => set({ canvasOpen: !canvas })} />}
+        <Tool icon={Columns2} size={13} label="Add editor on right" shortcut="Ctrl+Alt+T" disabled={!tab || count > 2} onClick={splitEditor} />
       </div>
       {!tab ? <Empty title="No Editor">Choose a file in the navigator, or press Ctrl+Shift+O to open one by name.</Empty> : isPane(tab) ? <Pane tab={tab} /> : visual(tab) ? <VisualPane key={tab} path={tab} /> : <CodeEditor key={index} path={tab} />}
     </section>
@@ -88,7 +89,7 @@ function Crumbs({ tab }: { tab: string }) {
         node = node?.children?.find((c) => c.name === p) ?? null;
         return <Fragment key={i}><span className="sep">›</span><MenuButton className="crumb" items={() => (parent ? menu(parent) : [])}><FileIcon name={p} dir={i < parts.length - 1} size={12} />{p}</MenuButton></Fragment>;
       })}
-      {outline.length > 0 && <><span className="sep">›</span><MenuButton className="crumb" title="Symbols" items={() => flat(outline)}>{inside.length ? <><SymbolBadge kind={inside.at(-1)!.kind} />{inside.at(-1)!.name}</> : 'No Selection'}</MenuButton></>}
+      {outline.length > 0 && <><span className="sep">›</span><MenuButton className="crumb" label="Symbols" items={() => flat(outline)}>{inside.length ? <><SymbolBadge kind={inside.at(-1)!.kind} />{inside.at(-1)!.name}</> : 'No Selection'}</MenuButton></>}
     </nav>
   );
 }
@@ -335,7 +336,7 @@ function CodeEditor({ path }: { path: string }) {
           {pills.map((p) => <button key={p.issue.line} type="button" className={`pill ${p.issue.severity}${p.compact ? ' compact' : ''}`} style={{ top: p.top, right: p.right, maxWidth: Math.min(420, p.width) }} aria-label={`${p.issue.severity}: ${p.issue.message}`} onClick={(e) => setDetail({ rect: e.currentTarget.getBoundingClientRect(), issues: issues.filter((i) => i.line === p.issue.line) })}><IssueIcon severity={p.issue.severity} size={11} /><span>{p.issue.message}</span>{p.more > 0 && <b>+{p.more}</b>}</button>)}
         </div>
       </div>
-      <div className="statusline">{formatter && <button type="button" aria-pressed={settings.formatOnSave} title={settings.formatOnSave ? 'Files are formatted when saved' : 'Files are not formatted when saved'} onClick={() => void updateSettings({ formatOnSave: !settings.formatOnSave })}>{formatter}: Format on Save {settings.formatOnSave ? 'On' : 'Off'}</button>}<span className="flex-1" />{cursor?.file === path && <span>Line: {cursor.line}  Col: {cursor.column}</span>}</div>
+      <div className="statusline">{formatter && <XcodeTooltip label={settings.formatOnSave ? 'Files are formatted when saved' : 'Files are not formatted when saved'}><button type="button" aria-pressed={settings.formatOnSave} onClick={() => void updateSettings({ formatOnSave: !settings.formatOnSave })}>{formatter}: Format on Save {settings.formatOnSave ? 'On' : 'Off'}</button></XcodeTooltip>}<span className="flex-1" />{cursor?.file === path && <span>Line: {cursor.line}  Col: {cursor.column}</span>}</div>
       {detail && createPortal(<Popover anchor={detail.rect} align="end" onClose={() => setDetail(null)}>
         <div className="grid gap-2 p-2" style={{ maxWidth: 420, userSelect: 'text' }}>{detail.issues.map((i, n) => <div key={n} className="flex gap-2"><IssueIcon severity={i.severity} size={14} /><span style={{ overflowWrap: 'anywhere' }}>{i.message}</span></div>)}
           <div className="flex justify-end gap-2"><button type="button" className="button" onClick={() => void navigator.clipboard.writeText(detail.issues.map((i) => i.message).join('\n'))}>Copy</button><button type="button" className="button" onClick={() => { const i = detail.issues[0]; setDetail(null); editor?.setPosition({ lineNumber: i.line!, column: i.column ?? 1 }); editor?.focus(); editor?.trigger('pill', 'editor.action.quickFix', null); }}>Fix…</button></div></div>

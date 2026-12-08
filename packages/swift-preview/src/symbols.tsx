@@ -102,8 +102,7 @@ export function Symbol({ name, size, weight, fit, paint }: { name: string; size:
   const mirror = /\b(forward|backward)\b/.test(name) && !/^(forward|backward|go)/.test(name);
   if (!Icon) {
     return (
-      <svg viewBox="0 0 24 24" style={style} fill="none" stroke="currentColor" strokeWidth={1.5} strokeDasharray="3 2.5" data-missing-symbol={name}>
-        <title>{`“${name}” has no preview glyph`}</title>
+      <svg viewBox="0 0 24 24" style={style} fill="none" stroke="currentColor" strokeWidth={1.5} strokeDasharray="3 2.5" data-missing-symbol={name} role="img" aria-label={`“${name}” has no preview glyph`}>
         <rect x="4" y="4" width="16" height="16" rx="4" />
       </svg>
     );

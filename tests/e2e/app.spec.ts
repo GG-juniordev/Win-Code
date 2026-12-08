@@ -83,7 +83,7 @@ struct ContentView: View {
   await page.getByText('"Count', { exact: false }).first().dblclick();
   await page.keyboard.type('Total');
   await expect(phone().getByText('Total 1')).toBeVisible();
-  const ms = Number((await page.getByTitle(/Time from the last edit/).textContent())!.replace(' ms', ''));
+  const ms = Number((await page.locator('[data-tip^="Time from the last edit"]').textContent())!.replace(' ms', ''));
   console.log('edit to preview:', ms, 'ms');
   expect(ms).toBeLessThan(150);
 });

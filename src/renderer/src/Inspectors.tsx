@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { XcodeTooltip } from './Tooltip';
 import { Clock, FileText, HelpCircle, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { GitCommit } from '@shared/types';
 import { findChain, formatGlass, materialOf, parseGlass, setMaterial, setModifier, setText, type Chain, type Edit, type GlassArgs } from './attributes';
@@ -18,7 +19,7 @@ export function Inspectors() {
   return (
     <>
       <div className="tabstrip" style={{ justifyContent: 'center', gap: 10 }} role="tablist" aria-label="Inspectors">
-        {TABS.map(([id, I, title]) => <button key={id} type="button" role="tab" aria-selected={id === tab} title={title} aria-label={`${title} inspector`} onClick={() => set({ inspector: id })}><Icon as={I} size={14} /></button>)}
+        {TABS.map(([id, I, title]) => <XcodeTooltip key={id} label={title}><button type="button" role="tab" aria-selected={id === tab} aria-label={`${title} inspector`} onClick={() => set({ inspector: id })}><Icon as={I} size={14} /></button></XcodeTooltip>)}
       </div>
       <div className="fill scroll">{isFile(file) || tab === 'attributes' ? <View file={file ?? ''} /> : <Empty title="No Selection" />}</div>
     </>
@@ -154,7 +155,7 @@ function AttributesInspector() {
       <Section title="Padding"><Row name="Amount"><NumberField value={pad === undefined ? '' : pad || '16'} label="Padding" onCommit={(v) => put('padding', v === '' ? null : /^\d+(\.\d+)?$/.test(v) ? v : pad ?? '')} /></Row></Section>
       <Section title="Frame"><Row name="Width"><NumberField value={dimension('width')} label="Width" onCommit={(v) => setFrame('width', v)} /></Row><Row name="Height"><NumberField value={dimension('height')} label="Height" onCommit={(v) => setFrame('height', v)} /></Row></Section>
       <Section title="Modifiers">
-        {chain.modifiers.map((m, i) => <div key={i} className="flex items-center gap-1.5 font-mono text-[11px]"><span className="flex-1 truncate" title={`.${m.name}(${m.args})`}>.{m.name}({m.args})</span><button type="button" aria-label={`Remove ${m.name}`} className="text-tertiary hover:text-error" onClick={() => apply((c) => { const x = c.modifiers[i]; return x?.name === m.name ? { start: x.start, end: x.end, text: '' } : null; })}><Trash2 size={11} /></button></div>)}
+        {chain.modifiers.map((m, i) => <div key={i} className="flex items-center gap-1.5 font-mono text-[11px]"><XcodeTooltip label={`.${m.name}(${m.args})`}><span className="flex-1 truncate">.{m.name}({m.args})</span></XcodeTooltip><button type="button" aria-label={`Remove ${m.name}`} className="text-tertiary hover:text-error" onClick={() => apply((c) => { const x = c.modifiers[i]; return x?.name === m.name ? { start: x.start, end: x.end, text: '' } : null; })}><Trash2 size={11} /></button></div>)}
         <MenuButton className="button" items={() => EXTRA.map(([label, name, args]) => ({ label, run: () => apply((c, s) => ({ start: c.end, end: c.end, text: setModifier({ ...c, modifiers: c.modifiers.filter((m) => m.name !== name) }, s, name, args)!.text })) }))}>Add Modifier</MenuButton>
       </Section>
     </>

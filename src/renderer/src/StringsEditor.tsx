@@ -1,4 +1,5 @@
 // Table editor for String Catalogs (.xcstrings).
+import { XcodeTooltip } from './Tooltip';
 import { useState } from 'react';
 import { Minus, Plus, RefreshCw } from 'lucide-react';
 import { canonical, extractKeys } from '@preview/localize';
@@ -75,7 +76,7 @@ export function StringsEditor({ path }: { path: string }) {
     <div className="grid min-h-0 flex-1 grid-cols-[132px_minmax(0,1fr)]">
       <div className="flex min-h-0 flex-col border-r border-divider bg-sidebar">
         <div className="scroll list min-h-0 flex-1 py-1" aria-label="Languages">{languages.map((l) => <button key={l} type="button" className={`row ${l === language ? 'selected' : ''}`} style={{ paddingLeft: 10 }} onClick={() => setPicked(l)}><span className="label">{languageName(l)}</span><span className="meta">{l === source ? 'Default' : `${done(l)}%`}</span></button>)}</div>
-        <div className="filterbar"><MenuButton title="Add language" items={() => COMMON.filter((c) => !languages.includes(c)).map((c) => ({ label: languageName(c), run: () => addLanguage(c) }))}><Plus size={13} /></MenuButton><button type="button" className="tool" title="Remove language" aria-label="Remove language" disabled={language === source} onClick={() => void removeLanguage()}><Minus size={13} /></button></div>
+        <div className="filterbar"><MenuButton label="Add language" items={() => COMMON.filter((c) => !languages.includes(c)).map((c) => ({ label: languageName(c), run: () => addLanguage(c) }))}><Plus size={13} /></MenuButton><XcodeTooltip label="Remove language"><button type="button" className="tool" aria-label="Remove language" disabled={language === source} onClick={() => void removeLanguage()}><Minus size={13} /></button></XcodeTooltip></div>
       </div>
       <div className="flex min-h-0 min-w-0 flex-col">
         <div className="scroll min-h-0 flex-1">

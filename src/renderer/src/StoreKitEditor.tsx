@@ -1,4 +1,5 @@
 // Visual editor for StoreKit configuration files (.storekit). Fields it does not know are kept.
+import { XcodeTooltip } from './Tooltip';
 import { useState } from 'react';
 import { CalendarSync, Package, Plus, Repeat2, ShoppingBag, Trash2 } from 'lucide-react';
 import { docFor } from './editor';
@@ -51,7 +52,7 @@ export function StoreKitEditor({ path }: { path: string }) {
     <div className="grid min-h-0 flex-1 grid-cols-[200px_minmax(0,1fr)]">
       <div className="flex min-h-0 flex-col border-r border-divider bg-sidebar">
         <div className="scroll list min-h-0 flex-1 py-1" aria-label="Products">{lists.map(([name, list], i) => list.length > 0 && <div key={i}><div className="heading">{name}</div>{list.map((p) => <button key={p.internalID} type="button" className={`row ${p === item ? 'selected' : ''}`} style={{ paddingLeft: 10 }} onClick={() => setPicked(p.internalID)}><Icon as={KIND[p.type]?.[1] ?? Package} size={13} /><span className="label">{p.localizations?.[0]?.displayName || p.referenceName || p.productID}</span><span className="meta">{p.displayPrice}</span></button>)}</div>)}</div>
-        <div className="filterbar"><MenuButton title="Add product" items={() => [{ label: 'Consumable', run: () => add('Consumable', store.products) }, { label: 'Non-Consumable', run: () => add('NonConsumable', store.products) }, { label: 'Non-Renewing Subscription', run: () => add('NonRenewingSubscription', store.nonRenewingSubscriptions) }, {}, ...groups.map((g) => ({ label: `Subscription in ${g.name}`, run: () => subscribe(g) })), { label: 'New Subscription Group', run: addGroup }]}><Plus size={13} /></MenuButton><button type="button" className="tool" title="Delete product" aria-label="Delete product" disabled={!item} onClick={() => void remove()}><Trash2 size={12} /></button></div>
+        <div className="filterbar"><MenuButton label="Add product" items={() => [{ label: 'Consumable', run: () => add('Consumable', store.products) }, { label: 'Non-Consumable', run: () => add('NonConsumable', store.products) }, { label: 'Non-Renewing Subscription', run: () => add('NonRenewingSubscription', store.nonRenewingSubscriptions) }, {}, ...groups.map((g) => ({ label: `Subscription in ${g.name}`, run: () => subscribe(g) })), { label: 'New Subscription Group', run: addGroup }]}><Plus size={13} /></MenuButton><XcodeTooltip label="Delete product"><button type="button" className="tool" aria-label="Delete product" disabled={!item} onClick={() => void remove()}><Trash2 size={12} /></button></XcodeTooltip></div>
       </div>
       <div className="scroll wide-rows min-h-0">
         {!item ? <Empty title="No Products">Add a product to test purchases in the preview.</Empty> : <>
