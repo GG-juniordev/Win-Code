@@ -53,7 +53,13 @@ export async function closeProject() {
   void api.invoke('project:close');
   set({ project: null, tree: null, groups: [{ tabs: [], active: null }], activeGroup: 0, running: null, paused: null, git: null, dialog: null });
 }
-export const refreshTree = async () => { if (get().project) set({ tree: await api.invoke('fs:tree') }); };
+export async function refreshTree() {
+  const root = get().project?.root;
+  if (!root) return;
+  // Files can change while another project is opening; its own tree is loaded separately.
+  const tree = await api.invoke('fs:tree').catch(() => null);
+  if (tree && get().project?.root === root && tree.path === root) set({ tree });
+}
 let gitTimer = 0;
 export function refreshGit(): Promise<void> {
   clearTimeout(gitTimer);
