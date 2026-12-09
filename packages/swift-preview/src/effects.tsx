@@ -238,6 +238,44 @@ export function Enter({ style, from, children }: { style: CSSProperties; from: F
   return <div ref={ref} style={style}>{children}</div>;
 }
 
+// MARK: Repeating animations
+
+/** The inline style of every element on the screen. */
+export function styles(): Map<Element, string> {
+  const out = new Map<Element, string>();
+  for (const e of document.querySelectorAll('.sw-screen [style]')) out.set(e, e.getAttribute('style') ?? '');
+  return out;
+}
+const ANIMATED = ['transform', 'translate', 'rotate', 'scale', 'opacity', 'filter', 'background-color', 'color', 'width', 'height', 'box-shadow', 'border-radius', 'margin-top', 'margin-left', 'inset'];
+const looping = new WeakMap<Element, Animation>();
+/**
+ * Plays the style changes of the latest drawing as a repeating animation, as `repeatForever` does: each changed
+ * element moves between its old and new style, reversing each time when `reverse` is set.
+ */
+export function repeatChanges(before: Map<Element, string>, timing: string, repeat: { count: number; reverse: boolean }) {
+  const [duration, easing, delay] = timing.split(/\s+(?![^(]*\))/);
+  const was = document.createElement('div');
+  for (const [el, old] of before) {
+    if (!el.isConnected) continue;
+    const now = el.getAttribute('style') ?? '';
+    if (now === old) continue;
+    was.setAttribute('style', old);
+    const style = (el as HTMLElement).style;
+    const from: Record<string, string> = {};
+    const to: Record<string, string> = {};
+    for (const p of ANIMATED) {
+      const [a, b] = [was.style.getPropertyValue(p), style.getPropertyValue(p)];
+      if (a === b) continue;
+      const key = p.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
+      from[key] = a || (p === 'opacity' ? '1' : p === 'transform' ? 'none' : '');
+      to[key] = b || (p === 'opacity' ? '1' : p === 'transform' ? 'none' : '');
+    }
+    if (!Object.keys(to).length) continue;
+    looping.get(el)?.cancel();
+    looping.set(el, el.animate([from, to], { duration: (parseFloat(duration) || 0.35) * 1000, easing: easing ?? 'ease', delay: (parseFloat(delay) || 0) * 1000, iterations: repeat.count, direction: repeat.reverse ? 'alternate' : 'normal', fill: 'backwards' }));
+  }
+}
+
 // MARK: Zoom transitions
 
 /** Where each zoom source was when it was last touched, as pushing a page removes it. */

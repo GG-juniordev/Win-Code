@@ -225,10 +225,21 @@ export function transition(v: any): string | null {
     : damping < 0.95 ? `cubic-bezier(.3, ${(1 + (1 - damping) * 1.6).toFixed(2)}, .5, 1)` : 'cubic-bezier(.25, .8, .3, 1)';
   return `${duration}s ${curve} ${delay}s`;
 }
-export function takeAnimation(): string | null {
+/** How an animation repeats: `repeatForever` and `repeatCount`, or null when it plays once. */
+export function repeatOf(v: any): { count: number; reverse: boolean } | null {
+  for (let x = v; x instanceof Implicit; x = x.base) {
+    if (x.name !== 'repeatForever' && x.name !== 'repeatCount') continue;
+    const args = x.args ?? [];
+    return { count: x.name === 'repeatForever' ? Infinity : num(args.find((a) => !a.label)?.v ?? 1), reverse: named(args, 'autoreverses') !== false };
+  }
+  return null;
+}
+/** The animation of the latest withAnimation, with how it repeats, consumed by the next drawing. */
+export function takeAnimation(): { timing: string; repeat: ReturnType<typeof repeatOf> } | null {
   const t = transition(animation.current);
+  const repeat = repeatOf(animation.current);
   animation.current = null;
-  return t;
+  return t ? { timing: t, repeat } : null;
 }
 
 export const sizeOf = (v: any): [number, number] => (v instanceof Struct ? [num(v.f.width), num(v.f.height)] : [0, 0]);

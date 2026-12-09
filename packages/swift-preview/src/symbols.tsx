@@ -1,5 +1,5 @@
 // SF Symbol names drawn with open-source look-alikes. Apple's symbols cannot be bundled.
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import {
   Accessibility, Activity, AlarmClock, AlertCircle, AlertTriangle, AlignCenter, AlignJustify, AlignLeft, AlignRight, Aperture, Apple, Archive, ArrowDown, ArrowDownCircle, ArrowDownLeft, ArrowLeft, ArrowLeftRight, ArrowRight,
   ArrowRightCircle, ArrowUp, ArrowUpCircle, ArrowUpDown, ArrowUpRight, ArrowUpToLine, Asterisk, Atom, AtSign, Award, Baby, BadgeCheck, Banknote, Barcode, Bath, Battery, BatteryCharging, BatteryLow, Bed, Beer, Bell, BellDot,
@@ -79,7 +79,7 @@ const MAP: Record<string, LucideIcon> = {
 };
 
 // Filled glyphs whose inner strokes must be knocked out of the filled shape.
-const KNOCKOUT = new Set([ImageIcon, CheckCircle2, AlertCircle, AlertTriangle, CircleHelp, CircleMinus, CirclePlus, CircleX, Info, Clock, ArrowDownCircle, ArrowRightCircle, ArrowUpCircle, SquareCheck, Settings, CircleUser, Calendar, CircleEllipsis, CirclePlay, CirclePause, CircleStop, CircleArrowLeft, CircleParking, BadgeCheck, ShieldCheck, ShieldAlert, Volleyball, Cog]);
+const KNOCKOUT = new Set([Earth, Globe, ImageIcon, CheckCircle2, AlertCircle, AlertTriangle, CircleHelp, CircleMinus, CirclePlus, CircleX, Info, Clock, ArrowDownCircle, ArrowRightCircle, ArrowUpCircle, SquareCheck, Settings, CircleUser, Calendar, CircleEllipsis, CirclePlay, CirclePause, CircleStop, CircleArrowLeft, CircleParking, BadgeCheck, ShieldCheck, ShieldAlert, Volleyball, Cog]);
 
 /** Glyphs made only of lines. Filling them would join their ends, so `.fill` draws them thicker. */
 const LINES = new Set([ChartNoAxesColumn, ChartLine]);
@@ -93,6 +93,41 @@ export function glyph(name: string): LucideIcon | undefined {
 }
 /** Every symbol name with a look-alike, for search and completion. */
 export const symbolNames = () => Object.keys(MAP);
+
+/** Which shape of each icon is its body: the one that covers the most area. */
+const bodies = new globalThis.Map<LucideIcon, number>();
+function bodyOf(Icon: LucideIcon, shapes: SVGElement[]): number {
+  const known = bodies.get(Icon);
+  if (known !== undefined) return known;
+  const g = document.createElement('canvas').getContext('2d');
+  const area = (e: SVGElement) => {
+    const n = (a: string) => Number(e.getAttribute(a) ?? 0);
+    const path = e.tagName === 'path' ? new Path2D(e.getAttribute('d') ?? '') : new Path2D();
+    if (e.tagName === 'circle') path.arc(n('cx'), n('cy'), n('r'), 0, Math.PI * 2);
+    if (e.tagName === 'ellipse') path.ellipse(n('cx'), n('cy'), n('rx'), n('ry'), 0, 0, Math.PI * 2);
+    if (e.tagName === 'rect') path.rect(n('x'), n('y'), n('width'), n('height'));
+    let inside = 0;
+    for (let y = 0.5; y < 24; y++) for (let x = 0.5; x < 24; x++) if (g?.isPointInPath(path, x, y)) inside++;
+    return inside;
+  };
+  const sizes = shapes.map(area);
+  const best = sizes.indexOf(Math.max(...sizes));
+  bodies.set(Icon, best);
+  return best;
+}
+/** A mask of an icon: its body filled, every other line cut away. */
+function Body({ icon: Icon, stroke }: { icon: LucideIcon; stroke: number }) {
+  const ref = useRef<SVGSVGElement>(null);
+  // Once per icon: after this, its shapes are in a different order.
+  useLayoutEffect(() => {
+    const shapes = [...ref.current!.children] as SVGElement[];
+    const body = bodyOf(Icon, shapes);
+    shapes.forEach((e, i) => e.toggleAttribute('data-body', i === body));
+    // The body goes underneath, so the cut-outs drawn after it stay visible.
+    if (shapes[body] && ref.current!.firstElementChild !== shapes[body]) ref.current!.prepend(shapes[body]);
+  }, [Icon]);
+  return <Icon ref={ref} width={24} height={24} strokeWidth={stroke} className="sym-mask" />;
+}
 
 /** `paint` is a CSS gradient; linear ones are repeated as an SVG gradient so strokes can use them. */
 export function Symbol({ name, size, weight, fit, paint }: { name: string; size: number; weight: number; fit?: boolean; paint?: string }) {
@@ -115,7 +150,10 @@ export function Symbol({ name, size, weight, fit, paint }: { name: string; size:
   const knock = filled && KNOCKOUT.has(Icon);
   const linear = /^linear-gradient\((?:to ([\w ]+), )?(.*)\)$/s.exec(paint ?? '');
   const ink = linear ? `url(#${id})` : 'currentColor';
-  const icon = <Icon style={style} strokeWidth={stroke} stroke={ink} fill={filled && !lines ? ink : 'none'} className={knock ? 'sym-knockout' : mirror ? 'sw-mirror' : undefined} aria-hidden />;
+  // Filled symbols with inner details, such as a globe's continents, show those details as cut-outs.
+  const icon = knock
+    ? <svg viewBox="0 0 24 24" style={style} className={mirror ? 'sw-mirror' : undefined} aria-hidden><defs><mask id={`${id}k`} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><Body icon={Icon} stroke={stroke} /></mask></defs><rect width="24" height="24" fill={ink} mask={`url(#${id}k)`} /></svg>
+    : <Icon style={style} strokeWidth={stroke} stroke={ink} fill={filled && !lines ? ink : 'none'} className={mirror ? 'sw-mirror' : undefined} aria-hidden />;
   if (!linear) return icon;
   const stops = linear[2].split(/,(?![^(]*\))/).map((c) => c.trim());
   const to = linear[1] ?? 'bottom';

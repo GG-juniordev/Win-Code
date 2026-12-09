@@ -328,6 +328,23 @@ describe('preview runtime', () => {
     await shot('shop-store');
   });
 
+  it('keeps repeating animations going and cuts details out of filled symbols', async () => {
+    await show(['Pulse.swift']);
+    // withAnimation(.easeInOut(duration: 4).repeatForever(autoreverses: true)) moves the blurred circles back and forth for good.
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.effect?.getTiming().iterations === Infinity && a.effect.getTiming().direction === 'alternate').length)).toBe(2);
+    // The globe's continents are holes in its body, not white lines on white.
+    const globe = page.locator('[data-symbol="globe.europe.africa.fill"]');
+    expect(await globe.locator('mask [data-body]').evaluate((e) => [e.tagName, e === e.parentElement!.firstElementChild])).toEqual(['circle', true]);
+    expect(await globe.locator('mask path').count()).toBe(3);
+    // Showing and hiding the details animates both ways.
+    await page.locator('button:has([data-symbol="eye"])').click();
+    await page.getByText('Liquid Glass attivo').waitFor();
+    await page.locator('button:has([data-symbol="eye.slash"])').click();
+    await page.locator('[inert]', { hasText: 'Liquid Glass attivo' }).waitFor({ state: 'attached' });
+    await expect.poll(() => page.getByText('Liquid Glass attivo').count()).toBe(0);
+    expect(logs('error')).toEqual([]);
+  });
+
   it('leaves no ghosts behind when ids repeat', async () => {
     const app = (cases: string) => parseSwift('ids.swift', `enum T: CaseIterable, Identifiable { case ${cases}; var id: Self { self }; var name: String { String(describing: self) } }
 struct A: View { @State var t: T = .b; var body: some View { Picker("T", selection: $t) { ForEach(T.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented) } }

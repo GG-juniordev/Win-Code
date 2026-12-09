@@ -11,6 +11,7 @@ import { Profiler } from './profiler';
 import { PurchaseSheet, type Asking } from './PurchaseSheet';
 import { Renderer } from './render';
 import { NO_STORE } from './storekit';
+import { repeatChanges, styles } from './effects';
 import { takeAnimation, usePaletteFor } from './style';
 import { Node, SwiftError } from './values';
 import './runtime.css';
@@ -110,11 +111,13 @@ function draw() {
   html.lang = interp.locale;
   html.style.background = dark ? '#000' : '#fff';
   if (!config.accessibility) focus.remove();
-  if (animation) {
-    html.style.setProperty('--t', animation);
+  // A repeating animation goes back and forth between the styles before and after this drawing, so remember them.
+  const before = animation?.repeat ? styles() : null;
+  if (animation && !animation.repeat) {
+    html.style.setProperty('--t', animation.timing);
     html.classList.add('animating');
     const g = ++generation;
-    setTimeout(() => { if (g === generation) html.classList.remove('animating'); }, parseFloat(animation) * 1000 + 100);
+    setTimeout(() => { if (g === generation) html.classList.remove('animating'); }, parseFloat(animation.timing) * 1000 + 100);
   }
   let error = '';
   rendering = true;
@@ -131,6 +134,7 @@ function draw() {
       rendering = false;
       const box = layout === 'fit' ? <div className="sw-fit" style={{ width: size?.[0] ?? '100%', height: size?.[1] ?? '100%' }}>{tree}</div> : tree;
       flushSync(() => root.render(<div className={`sw-screen ${layout}${config.selectable || config.accessibility ? ' selecting' : ''}`} key={path} style={{ background: renderer.dark ? '#000' : '#fff' }}>{box}{asking && <PurchaseSheet {...asking} />}</div>));
+      if (before && animation?.repeat) repeatChanges(before, animation.timing, animation.repeat);
       html.classList.toggle('dark', renderer.dark);
       html.style.background = renderer.dark ? '#000' : '#fff';
     }
