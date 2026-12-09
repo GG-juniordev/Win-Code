@@ -8,6 +8,9 @@ import * as pty from 'node-pty';
 import type { Events } from '@shared/ipc';
 import type { Breakpoint, BuildReport, CrashReport, Issue, Severity, TestCase } from '@shared/types';
 import { Dap } from './dap';
+import { SELF_CHECK } from './workspace';
+/** The same switch for Swift packages, so their builds skip the compiler's internal check too. */
+const PACKAGE_FLAGS = SELF_CHECK.flatMap((f) => ['-Xswiftc', f]);
 import { readCoverage, readEvents } from './testing';
 import { killTree, type Toolchain } from './toolchain';
 import { parseBacktrace, type Organizer } from './organizer';
@@ -149,7 +152,7 @@ export class Builder {
 
   private async compile(r: BuildReport, release = false): Promise<boolean> {
     const p = this.workspace.project!;
-    if (p.kind === 'package' && !this.previewOnly) return this.exec(r, 'swift', ['build', ...(release ? ['-c', 'release'] : [])]);
+    if (p.kind === 'package' && !this.previewOnly) return this.exec(r, 'swift', ['build', ...PACKAGE_FLAGS, ...(release ? ['-c', 'release'] : [])]);
     let ok = true;
     const modules = (await this.workspace.modules()).filter((m) => m.type !== 'test');
     if (!modules.length) { r.log += 'error: This project has no Swift files to build\n'; return false; }
@@ -333,7 +336,7 @@ export class Builder {
   async listTests(coverage: boolean): Promise<TestCase[]> {
     const p = this.workspace.project!;
     if (p.kind !== 'package' || !p.trusted || this.previewOnly || !p.targets.some((t) => t.type === 'test')) return [];
-    const r = await this.exclusive(() => this.toolchain.run('swift', ['test', 'list', ...(coverage ? ['--enable-code-coverage'] : [])], p.root));
+    const r = await this.exclusive(() => this.toolchain.run('swift', ['test', 'list', ...PACKAGE_FLAGS, ...(coverage ? ['--enable-code-coverage'] : [])], p.root));
     if (r.code !== 0) throw new Error(parseIssues(r.stdout + r.stderr)[0]?.message ?? 'The tests did not build');
     const known = new Map(this.tests.map((t) => [t.id, t]));
     this.tests = parseTestList(r.stdout).map((t) => ({ ...known.get(t.id), ...t }));
@@ -349,7 +352,7 @@ export class Builder {
     // Swift before 6.3 has no event stream, so its output is read instead.
     this.streams ??= this.toolchain.run('swift', ['test', '--help-hidden'], root).then((h) => h.stdout.includes('--event-stream-output-path'));
     const stream = (await this.streams) ? join(await mkdtemp(join(tmpdir(), 'wincode-test-')), 'events.jsonl') : null;
-    const args = ['test'];
+    const args = ['test', ...PACKAGE_FLAGS];
     if (coverage) args.push('--enable-code-coverage');
     if (stream) args.push('--event-stream-output-path', stream, '--event-stream-version', '0');
     if (filter) args.push('--filter', `^${filter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${/[./]$/.test(filter) ? '' : '(/|$)'}`);

@@ -5,7 +5,7 @@ import { cloneElement, Fragment, type CSSProperties, type ReactElement, type Rea
 import { describe, iterate, makeRect, phaseValues } from './builtins';
 import { Drawing, makeContext } from './canvas';
 import { CanvasView } from './CanvasView';
-import { Bump, Enter, Masked, phaseOf, Zoom, Placed, type Frame, type Place } from './effects';
+import { Bump, Enter, Exit, Masked, phaseOf, Zoom, Placed, type Frame, type Place } from './effects';
 import { playback, Video } from './media';
 import { Calendar, ColorWell, DatePills, DateWheels, Segments, Slider, Wheel, Wheels } from './controls';
 import { GlassGroup, readGlass, Surface } from './glass';
@@ -23,6 +23,14 @@ export interface Box {
   el: (style: CSSProperties, key?: string) => ReactElement;
 }
 interface Item { node: Node; path: string }
+/** A view that has left, kept while it plays its exit. */
+interface Ghost { path: string; node: Node; index: number; until: number; ms: number; to: Frame | null }
+/** Puts leaving views back where they were among the others. */
+function withGhosts(els: ReactElement[], ghosts: { index: number; el: ReactElement }[]): ReactElement[] {
+  const out = [...els];
+  for (const g of [...ghosts].sort((a, b) => a.index - b.index)) out.splice(Math.min(g.index, out.length), 0, g.el);
+  return out;
+}
 interface Nav {
   title?: string;
   inline?: boolean;
@@ -64,6 +72,8 @@ interface Ctx extends StyleContext {
   inList?: boolean;
   /** A button here is a menu item. */
   menu?: boolean;
+  /** A scroll view that ignores the safe area at these edges, so its content starts at the edge of the screen. */
+  bleed?: { t: boolean; b: boolean };
   /** Height below a bar added with .safeAreaInset, which its background also covers. */
   dock?: number;
   nav?: Nav;
@@ -200,18 +210,65 @@ export class Renderer {
 
   private group(nodes: Node[], ctx: Ctx, path: string): Box {
     const items = this.flat(nodes, path);
-    if (items.length === 1) return this.view(items[0].node, ctx, items[0].path);
-    return this.stack('v', items, ctx, 'center', 8);
+    const { entering, ghosts } = this.presence(path, items);
+    if (ghosts.length) {
+      // Views on their way out sit in the same place as what replaced them, as in a ZStack.
+      const now = items.length === 1 ? this.view(items[0].node, ctx, items[0].path) : items.length ? this.stack('v', items, ctx, 'center', 8) : null;
+      const old = ghosts.map((g) => ({ g, b: this.view(g.node, ctx, g.path) }));
+      return { h: Boolean(now?.h) || old.some((x) => x.b.h), v: Boolean(now?.v) || old.some((x) => x.b.v), el: (st, key) => (
+        <div key={key} style={{ ...cellGrid, ...st }}>
+          {now?.el({ gridArea: '1/1', ...place(now, 'center', 'center') }, items[0]?.path)}
+          {old.map((x) => <Exit key={x.g.path} style={{ ...cellGrid, gridArea: '1/1', ...place(x.b, 'center', 'center') }} to={x.g.to} ms={x.g.ms}>{x.b.el(place(x.b, 'center', 'center'))}</Exit>)}
+        </div>
+      ) };
+    }
+    if (items.length === 1) return this.entering(this.view(items[0].node, ctx, items[0].path), items[0], entering);
+    return this.stack('v', items, ctx, 'center', 8, path);
+  }
+  /** A view that appeared during an animated change fades in, unless it brings its own transition. */
+  private entering(b: Box, it: Item, entering: Set<string>): Box {
+    if (!entering.has(it.path) || chainHas(it.node, '.transition')) return b;
+    return { ...b, el: (st, key) => <Enter key={key ?? it.path} style={{ ...cellGrid, ...st }} from={{ opacity: 0 }}>{b.el(place(b, 'center', 'center'))}</Enter> };
+  }
+  /**
+   * Compares a container's views with the last time it was drawn. During an animated change, views that left are
+   * kept for the length of the animation, so they can leave with their transition.
+   */
+  private presence(path: string, items: Item[]): { entering: Set<string>; ghosts: Ghost[] } {
+    const key = `${path}#presence`;
+    const was = this.local.get(key) as { order: string[]; nodes: Map<string, Node>; ghosts: Ghost[] } | undefined;
+    const root = typeof document === 'undefined' ? null : document.documentElement;
+    const timing = root?.classList.contains('animating') ? getComputedStyle(root).getPropertyValue('--t').trim() : '';
+    const ms = (parseFloat(timing) || 0.35) * 1000;
+    const now = Date.now();
+    const here = new Set(items.map((i) => i.path));
+    const ghosts = (was?.ghosts ?? []).filter((g) => g.until > now && !here.has(g.path));
+    const entering = new Set<string>();
+    if (was && timing) {
+      for (const it of items) if (!was.nodes.has(it.path)) entering.add(it.path);
+      was.order.forEach((p, index) => {
+        if (here.has(p) || ghosts.some((g) => g.path === p)) return;
+        const node = was.nodes.get(p)!;
+        let t: Node | undefined = node;
+        while (t && t.kind !== '.transition') t = t.child;
+        ghosts.push({ path: p, node, index, until: now + ms, ms, to: t ? this.transitionFrame(t.args[0]?.v, true) : { opacity: 0 } });
+        setTimeout(() => this.changed(), ms + 60);
+      });
+    }
+    if (items.length || was) this.local.set(key, { order: items.map((i) => i.path), nodes: new Map(items.map((i) => [i.path, i.node])), ghosts });
+    return { entering, ghosts };
   }
   private closure(fn: any, ctx: Ctx, path: string, args: any[] = []): Box { return this.group(this.interp.build(fn, args), ctx, path); }
 
   // MARK: Layout primitives
 
-  private stack(axis: 'h' | 'v', items: Item[], ctx: Ctx, align: Align | 'baseline', gap: number): Box {
+  private stack(axis: 'h' | 'v', items: Item[], ctx: Ctx, align: Align | 'baseline', gap: number, path?: string): Box {
+    const live = path ? this.presence(path, items) : null;
     const inner: Ctx = { ...ctx, axis, edge: false, inList: false, dock: undefined, snap: undefined };
     const first = ctx.snap?.length ?? 0;
     if (ctx.snap) for (const it of items) ctx.snap.push(ids.get(it.node) ?? null);
-    const boxes = items.map((it) => ({ it, b: this.view(it.node, inner, it.path) }));
+    const boxes = items.map((it) => ({ it, b: live ? this.entering(this.view(it.node, inner, it.path), it, live.entering) : this.view(it.node, inner, it.path) }));
+    const old = (live?.ghosts ?? []).map((g) => ({ g, b: this.view(g.node, inner, g.path) }));
     const main = axis === 'v' ? 'v' : 'h';
     const cross = axis === 'v' ? 'h' : 'v';
     // SwiftUI gives short text its full width before longer neighbours wrap, and never splits a normal word.
@@ -231,11 +288,11 @@ export class Renderer {
       h: boxes.some((x) => x.b.h && !isSpacer(x.it.node, axis, 'h')), v: boxes.some((x) => x.b.v && !isSpacer(x.it.node, axis, 'v')),
       el: (style, key) => (
         <div key={key} style={{ display: 'flex', flexDirection: axis === 'v' ? 'column' : 'row', alignItems: align === 'baseline' ? 'baseline' : flexAlign[align], justifyContent: 'center', gap, ...style }}>
-          {boxes.map((x, k) => {
+          {withGhosts(boxes.map((x, k) => {
             const css = x.b.h ? cell(x.b) : { ...cell(x.b), ...firm(x.it.node) };
             // Scroll targets get a plain box of their own, which snapping and scrollPosition can find.
             return ctx.snap ? <div key={x.it.path} data-target={first + k} style={{ ...cellGrid, ...css, scrollSnapAlign: 'start' }}>{x.b.el(place(x.b, 'center', 'center'))}</div> : x.b.el(css, x.it.path);
-          })}
+          }), old.map((x) => ({ index: x.g.index, el: <Exit key={x.g.path} style={{ ...cellGrid, ...cell(x.b) }} to={x.g.to} ms={x.g.ms} collapse={axis}>{x.b.el(place(x.b, 'center', 'center'))}</Exit> })))}
         </div>
       ),
     };
@@ -260,8 +317,8 @@ export class Renderer {
     const nav = ctx.nav && !ctx.nav.scroll ? ctx.nav : undefined;
     if (nav) nav.scroll = true;
     return {
-      css: (): CSSProperties => ({ marginTop: -ctx.safe.top, paddingTop: ctx.safe.top, marginBottom: -ctx.safe.bottom, paddingBottom: ctx.tabbed && this.ios26 ? Math.max(88, ctx.safe.bottom + 5) : ctx.safe.bottom }),
-      head: () => nav && !nav.hidden && <>{!nav.inline && nav.title && <h1 className="sw-title" style={{ fontSize: 34 * ctx.scale, alignSelf: 'stretch', color: systemColor('primary', ctx.dark) }}>{nav.title}</h1>}{nav.search && !nav.bottom && (ctx.tabbed || !this.ios26) && this.search(nav, ctx)}</>,
+      css: (): CSSProperties => ({ position: 'relative', marginTop: -ctx.safe.top, paddingTop: ctx.bleed?.t ? 0 : ctx.safe.top, marginBottom: -ctx.safe.bottom, paddingBottom: ctx.bleed?.b ? 0 : ctx.tabbed && this.ios26 ? Math.max(88, ctx.safe.bottom + 5) : ctx.safe.bottom }),
+      head: () => nav && !nav.hidden && <>{!nav.inline && nav.title && <h1 className="sw-title" style={{ fontSize: 34 * ctx.scale, alignSelf: 'stretch', color: systemColor('primary', ctx.dark), ...(ctx.bleed?.t ? { position: 'absolute', top: ctx.safe.top, left: 0, right: 0, zIndex: 1, pointerEvents: 'none' } : {}) }}>{nav.title}</h1>}{nav.search && !nav.bottom && (ctx.tabbed || !this.ios26) && this.search(nav, ctx)}</>,
       onScroll: nav && ((e: { currentTarget: HTMLElement }) => { e.currentTarget.closest('.lg-nav')?.toggleAttribute('data-scrolled', e.currentTarget.scrollTop > (nav.inline || !nav.title ? 4 : 34)); }),
     };
   }
@@ -307,12 +364,16 @@ export class Renderer {
         return this.leaf(ctx.axis !== 'v', ctx.axis !== 'h', (st) => <div style={{ ...st, minWidth: ctx.axis === 'h' ? min : 0, minHeight: ctx.axis === 'v' ? min : 0 }} />);
       }
       case 'Divider': return this.leaf(ctx.axis !== 'h', ctx.axis === 'h', (st) => <div style={{ ...st, background: systemColor('separator', ctx.dark), [ctx.axis === 'h' ? 'width' : 'height']: 0.5, flex: 'none' }} />);
-      case 'VStack': case 'LazyVStack': return this.lazy(n.kind, this.stack('v', this.flat(this.content(n), path), ctx, side(named(a, 'alignment')), num(named(a, 'spacing') ?? 8)), 'h');
-      case 'HStack': case 'LazyHStack': return this.lazy(n.kind, this.stack('h', this.flat(this.content(n), path), ctx, /Baseline/.test(nameOf(named(a, 'alignment'))) ? 'baseline' : side(named(a, 'alignment')), num(named(a, 'spacing') ?? 8)), 'v');
+      case 'VStack': case 'LazyVStack': return this.lazy(n.kind, this.stack('v', this.flat(this.content(n), path), ctx, side(named(a, 'alignment')), num(named(a, 'spacing') ?? 8), path), 'h');
+      case 'HStack': case 'LazyHStack': return this.lazy(n.kind, this.stack('h', this.flat(this.content(n), path), ctx, /Baseline/.test(nameOf(named(a, 'alignment'))) ? 'baseline' : side(named(a, 'alignment')), num(named(a, 'spacing') ?? 8), path), 'v');
       case 'ZStack': {
-        const boxes = this.flat(this.content(n), path).map((it) => ({ it, b: this.view(it.node, { ...ctx, axis: undefined }, it.path) }));
+        const items = this.flat(this.content(n), path);
+        const live = this.presence(path, items);
+        const zctx = { ...ctx, axis: undefined };
+        const boxes = items.map((it) => ({ it, b: this.entering(this.view(it.node, zctx, it.path), it, live.entering) }));
+        const old = live.ghosts.map((g) => ({ g, b: this.view(g.node, zctx, g.path) }));
         const at = alignment(named(a, 'alignment'));
-        return { h: boxes.some((x) => x.b.h), v: boxes.some((x) => x.b.v), el: (style, key) => <div key={key} style={{ ...cellGrid, ...style }}>{boxes.map((x) => x.b.el({ gridArea: '1/1', zIndex: 0, ...place(x.b, ...at) }, x.it.path))}</div> };
+        return { h: boxes.some((x) => x.b.h), v: boxes.some((x) => x.b.v), el: (style, key) => <div key={key} style={{ ...cellGrid, ...style }}>{withGhosts(boxes.map((x) => x.b.el({ gridArea: '1/1', zIndex: 0, ...place(x.b, ...at) }, x.it.path)), old.map((x) => ({ index: x.g.index, el: <Exit key={x.g.path} style={{ ...cellGrid, gridArea: '1/1', ...place(x.b, ...at) }} to={x.g.to} ms={x.g.ms}>{x.b.el(place(x.b, 'center', 'center'))}</Exit> })))}</div> };
       }
       case 'GlassEffectContainer': {
         if (!this.has('GlassEffectContainer', 26)) return this.group(this.content(n), ctx, path);
@@ -663,22 +724,23 @@ export class Renderer {
     return { transform: transform.join(' ') || 'none', filter: filter.join(' ') || 'none', opacity };
   }
   /** The start of a transition, for a view that appears. */
-  private transitionFrame(v: any): Frame | null {
+  private transitionFrame(v: any, removal = false): Frame | null {
     if (!(v instanceof Implicit)) return null;
     const args = v.args ?? [];
     const edge = (e: any) => ({ top: 'translateY(-100%)', bottom: 'translateY(100%)', leading: 'translateX(calc(-100% * var(--dir)))', trailing: 'translateX(calc(100% * var(--dir)))' }[nameOf(e)] ?? 'translateX(calc(-100% * var(--dir)))');
     const join = (a: Frame | null, b: Frame | null): Frame | null => (!a ? b : !b ? a : { opacity: Math.min(a.opacity ?? 1, b.opacity ?? 1), transform: [a.transform, b.transform].filter(Boolean).join(' ') || undefined, filter: [a.filter, b.filter].filter(Boolean).join(' ') || undefined });
     switch (v.name) {
-      case 'combined': return join(this.transitionFrame(v.base), this.transitionFrame(named(args, 'with') ?? args[0]?.v));
-      case 'opacity': return v.base ? join(this.transitionFrame(v.base), { opacity: 0 }) : { opacity: 0 };
+      case 'combined': return join(this.transitionFrame(v.base, removal), this.transitionFrame(named(args, 'with') ?? args[0]?.v, removal));
+      case 'opacity': return v.base ? join(this.transitionFrame(v.base, removal), { opacity: 0 }) : { opacity: 0 };
       case 'scale': return { transform: `scale(${num(named(args, 'scale') ?? (isNum(args[0]?.v) ? args[0].v : 0))})` };
       case 'slide': return { transform: edge('leading') };
       case 'move': return { transform: edge(named(args, 'edge') ?? args[0]?.v) };
-      case 'push': return { transform: edge(named(args, 'from')), opacity: 0 };
+      // A push leaves towards the opposite edge.
+      case 'push': return { transform: edge(removal ? ({ top: 'bottom', bottom: 'top', leading: 'trailing', trailing: 'leading' } as Record<string, string>)[nameOf(named(args, 'from'))] ?? 'trailing' : named(args, 'from')), opacity: 0 };
       case 'offset': { const s = args[0]?.v; return { transform: s instanceof Struct ? `translate(${sizeOf(s)[0]}px, ${sizeOf(s)[1]}px)` : `translate(${num(named(args, 'x') ?? 0)}px, ${num(named(args, 'y') ?? 0)}px)` }; }
       case 'blurReplace': return { opacity: 0, filter: 'blur(10px)', transform: 'scale(.92)' };
-      case 'asymmetric': return this.transitionFrame(named(args, 'insertion'));
-      default: return v.base ? this.transitionFrame(v.base) : null;
+      case 'asymmetric': return this.transitionFrame(named(args, removal ? 'removal' : 'insertion'), removal);
+      default: return v.base ? this.transitionFrame(v.base, removal) : null;
     }
   }
 
@@ -1458,6 +1520,8 @@ export class Renderer {
       case '.ignoresSafeArea': case '.edgesIgnoringSafeArea': {
         const e = a.length ? edges(named(a, 'edges') ?? v) : { t: true, b: true, l: true, r: true };
         const { top, bottom } = ctx.safe;
+        // A scroll view under bars lets its content start at the screen's edge, while the large title keeps its place over it.
+        if (ctx.edge && ['ScrollView', 'List', 'Form'].includes(baseImage(child).kind)) return inner({ bleed: { t: e.t, b: e.b } });
         return this.wrap(inner(), ctx.edge ? { marginTop: e.t ? -top : 0, marginBottom: e.b ? -bottom : 0 } : {}, {});
       }
       case '.safeAreaInset': {
@@ -1597,7 +1661,26 @@ export class Renderer {
         const from = this.transitionFrame(v);
         return { ...b, el: (st, key) => <Enter key={key} style={{ ...cellGrid, ...st }} from={from}>{b.el(place(b, 'center', 'center'))}</Enter> };
       }
-      case '.id': { const b = inner(); return { ...b, el: (st, key) => b.el(st, `${key ?? ''}#${hash(v)}`) }; }
+      case '.id': {
+        const b = inner();
+        const id = hash(v);
+        const was = this.local.get(`${path}#id`) as { id: string; node: Node; ghost?: Ghost } | undefined;
+        const root = document.documentElement;
+        const timing = root.classList.contains('animating') ? getComputedStyle(root).getPropertyValue('--t').trim() : '';
+        let ghost = was?.ghost && was.ghost.until > Date.now() ? was.ghost : undefined;
+        if (was && was.id !== id && timing) {
+          // A new identity is a new view: the old one leaves with its transition while the new one arrives.
+          const ms = (parseFloat(timing) || 0.35) * 1000;
+          let t: Node | undefined = child;
+          while (t && t.kind !== '.transition') t = t.child;
+          ghost = { path: `${path}#${was.id}`, node: was.node, index: 0, until: Date.now() + ms, ms, to: t ? this.transitionFrame(t.args[0]?.v, true) : { opacity: 0 } };
+          setTimeout(() => this.changed(), ms + 60);
+        }
+        this.local.set(`${path}#id`, { id, node: child, ghost });
+        if (!ghost) return { ...b, el: (st, key) => b.el(st, `${key ?? ''}#${id}`) };
+        const g = this.view(ghost.node, ctx, ghost.path);
+        return { ...b, el: (st, key) => <div key={key} style={{ ...cellGrid, ...st }}>{b.el({ gridArea: '1/1', ...place(b, 'center', 'center') }, `#${id}`)}<Exit key={ghost!.path} style={{ ...cellGrid, gridArea: '1/1', ...place(g, 'center', 'center') }} to={ghost!.to} ms={ghost!.ms}>{g.el(place(g, 'center', 'center'))}</Exit></div> };
+      }
       case '.matchedTransitionSource': { const b = inner(); const id = hash(named(a, 'id') ?? v); return { ...b, el: (st, key) => <div key={key} data-zoom-source={id} style={{ ...cellGrid, ...st }}>{b.el(place(b, 'center', 'center'))}</div> }; }
       case '.navigationTransition': {
         const b = inner();

@@ -64,6 +64,8 @@ describe('Lumen', () => {
     // The hero is as tall as its content, even inside a scroll view, and the film plays muted.
     await page.getByText('Chase the first light').waitFor();
     expect((await box('.sw-video')).height).toBeGreaterThan(400);
+    // The content runs up to the top of the screen, and the large title keeps its place over it.
+    expect([(await box('.sw-video')).y, (await box('h1.sw-title')).y]).toEqual([0, 116]);
     await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 8000 }).toBeGreaterThan(0.5);
     expect(await page.locator('video').evaluate((v: HTMLVideoElement) => v.muted)).toBe(true);
     await page.getByRole('button', { name: 'Unmute' }).click();
@@ -98,6 +100,15 @@ describe('Lumen', () => {
     await page.getByText('Tuscany').waitFor();
     // Glass that is closer than the container's spacing flows together.
     expect(await page.locator('.lg-union').count()).toBeGreaterThan(0);
+    // Hiding the panel plays its transition backwards before it goes.
+    await page.getByRole('button', { name: 'Hide Info' }).click();
+    const leaving = page.locator('[inert]', { hasText: 'Tuscany' });
+    await leaving.waitFor();
+    await page.waitForTimeout(120);
+    await shot('leaving');
+    await expect.poll(() => leaving.count()).toBe(0);
+    await page.getByRole('button', { name: 'Info' }).click();
+    await page.getByText('Tuscany').waitFor();
     await page.getByRole('button', { name: 'Favorite' }).click();
     await page.getByRole('button', { name: 'Unfavorite' }).waitFor();
     await page.getByRole('button', { name: 'Share' }).click();
@@ -123,6 +134,9 @@ describe('Lumen', () => {
     await expect.poll(bars).not.toBe(before);
     await page.getByRole('button', { name: 'Next' }).click();
     await page.getByText('Ember Lines').first().waitFor();
+    // A new identity replaces the cover: the old one fades out over the new one.
+    await page.locator('[inert] [data-asset="cover-tide"]').waitFor({ state: 'attached' });
+    await expect.poll(() => page.locator('[inert] [data-asset="cover-tide"]').count()).toBe(0);
     await shot('listen');
     expect(errors()).toEqual([]);
   });

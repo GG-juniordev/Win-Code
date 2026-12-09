@@ -10,6 +10,12 @@ import type { Toolchain } from './toolchain';
 const HIDDEN = new Set(['.git', '.build', '.wincode', '.swiftpm', 'node_modules', 'DerivedData', '.DS_Store', 'xcuserdata', '.vs']);
 const TEXT_LIMIT = 4 << 20;
 
+/**
+ * Swift for Windows is built with its own internal checks on, and one of them (the AST verifier) crashes on some valid
+ * SwiftUI code. Xcode's compiler never runs it, so neither does WinCode.
+ */
+export const SELF_CHECK = ['-Xfrontend', '-disable-ast-verifier'];
+
 export class Workspace {
   project: Project | null = null;
   private watcher: FSWatcher | null = null;
@@ -108,7 +114,7 @@ export class Workspace {
 
   compilerArgs(module: string, files: string[]): string[] {
     const script = files.some((f) => basename(f) === 'main.swift') || files.length === 1;
-    return ['-module-name', module, ...(script ? [] : ['-parse-as-library']), '-swift-version', '5', '-sdk', this.toolchain.sdk, ...this.toolchain.stubFlags(), ...files];
+    return ['-module-name', module, ...(script ? [] : ['-parse-as-library']), '-swift-version', '5', '-sdk', this.toolchain.sdk, ...SELF_CHECK, ...this.toolchain.stubFlags(), ...files];
   }
 
   private async writeCompilationDatabase(sources: string[]) {

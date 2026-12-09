@@ -7,7 +7,7 @@ import { Builder, compilerCrash, onlyCrashed, parseIssues, parseTestLine, parseT
 import { Git } from '../../src/main/services/git';
 import { XcodeProject } from '../../src/main/services/pbxproj';
 import { run, Toolchain } from '../../src/main/services/toolchain';
-import { createProject, Workspace } from '../../src/main/services/workspace';
+import { createProject, SELF_CHECK, Workspace } from '../../src/main/services/workspace';
 import { LIBRARY } from '../../src/renderer/src/libraryItems';
 import { callTree, hideSystem, invert } from '../../src/renderer/src/profile';
 import { findTests } from '../../src/renderer/src/tests';
@@ -33,14 +33,22 @@ describe('SwiftUI stubs', () => {
   });
   it.each(['examples/PulseGlassDemo', 'tests/fixtures/Atlas', 'tests/fixtures/Lumen'])('type-check %s without warnings', async (root) => {
     const files = (await readdir(root, { recursive: true })).filter((f) => f.endsWith('.swift')).map((f) => resolve(root, f));
-    const r = await toolchain.run('swiftc', ['-typecheck', '-parse-as-library', '-swift-version', '5', ...toolchain.stubFlags(), ...files], dir);
-    // Swift for Windows checks itself and crashes on one valid pattern in Lumen; WinCode shows that as a warning where it happened.
-    const crash = compilerCrash(r.stderr);
-    if (crash) expect([crash.file?.split(/[\\/]/).at(-1), onlyCrashed(r.stderr), parseIssues(r.stderr).map((i) => i.severity)]).toEqual(['PhotosView.swift', true, ['warning']]);
-    else {
-      expect(r.stderr.match(/.*(error|warning): .*/g) ?? []).toEqual([]);
-      expect(r.code).toBe(0);
-    }
+    const r = await toolchain.run('swiftc', ['-typecheck', '-parse-as-library', '-swift-version', '5', ...SELF_CHECK, ...toolchain.stubFlags(), ...files], dir);
+    expect(r.stderr.match(/.*(error|warning): .*/g) ?? []).toEqual([]);
+    expect(r.code).toBe(0);
+  });
+});
+
+describe('compiler crashes', () => {
+  it('are shown where they happened, as a warning', () => {
+    const log = String.raw`Assertion failed: LocalDiscriminator == InvalidDiscriminator && "LocalDiscriminator is set multiple times", file C:\swift\lib\AST\Decl.cpp, line 4122
+Stack dump:
+3.	While walking into 'PhotosView' (at C:\App\Views\PhotosView.swift:3:1)
+9.	While verifying closure expression at [C:\App\Views\PhotosView.swift:12:38 - line:34:21] RangeText="{ $photo in"
+error: compile command failed due to exception 29 (use -v to see invocation)`;
+    expect(compilerCrash(log)).toMatchObject({ file: String.raw`C:\App\Views\PhotosView.swift`, line: 12, column: 38 });
+    expect(parseIssues(log).map((i) => [i.severity, i.line])).toEqual([['warning', 12]]);
+    expect(onlyCrashed(log)).toBe(true);
   });
 });
 

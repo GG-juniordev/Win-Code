@@ -267,6 +267,19 @@ export function Zoom({ style, source, children }: { style: CSSProperties; source
   return <div ref={ref} style={style}>{children}</div>;
 }
 
+/** A view that has been removed, playing its transition backwards while its space closes. */
+export function Exit({ style, to, ms, collapse, children }: { style: CSSProperties; to: Frame | null; ms: number; collapse?: 'h' | 'v'; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const timing = getComputedStyle(document.documentElement).getPropertyValue('--t').trim().split(/\s+(?![^(]*\))/);
+    const size = collapse === 'v' ? { height: `${el.offsetHeight}px` } : collapse === 'h' ? { width: `${el.offsetWidth}px` } : {};
+    const gone = collapse === 'v' ? { height: '0px', marginBlock: '-4px' } : collapse === 'h' ? { width: '0px', marginInline: '-4px' } : {};
+    el.animate([{ opacity: 1, transform: 'none', filter: 'none', ...size }, { opacity: 1, transform: 'none', filter: 'none', ...(to ?? { opacity: 0 }), ...gone }], { duration: ms, easing: timing[1] ?? 'ease', fill: 'forwards' });
+  }, []);
+  return <div ref={ref} aria-hidden inert style={{ ...style, pointerEvents: 'none', overflow: collapse ? 'hidden' : undefined, minWidth: 0, minHeight: 0 }}>{children}</div>;
+}
+
 /** Replays a CSS animation, such as a symbol's bounce, each time `value` changes after the first time. */
 export function Bump({ style, value, effect, children }: { style: CSSProperties; value: string; effect: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);

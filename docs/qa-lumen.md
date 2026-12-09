@@ -13,7 +13,7 @@
 | `scrollTransition`, `visualEffect` | Driven by the view's real place in its scroll view. `GeometryProxy.frame(in:)` |
 | `containerRelativeFrame`, `scrollTargetBehavior`, `scrollTargetLayout`, `contentMargins`, `scrollPosition` | Paging and snapping carousels |
 | `.mask` | Text, images and shapes as masks |
-| Transitions | `.transition` plays when a view appears during an animated change, and `.id` replaces a view. Views disappear without one |
+| Transitions | During an animated change, views that appear or leave play their `.transition` (a fade when they have none), leaving views close their space, and a new `.id` crossfades |
 | `navigationTransition(.zoom)`, `matchedTransitionSource` | The page grows out of the view that was tapped |
 | `tabViewBottomAccessory`, `tabBarMinimizeBehavior` | The bar shrinks while scrolling down and the accessory moves beside it |
 | Search tab on iOS 26 | Its search field replaces the tab bar |
@@ -28,4 +28,5 @@
 | Tab buttons of a shrunken tab bar had no accessible name | Their text was hidden |
 | ``ForEach(…, id: \.0)`` did not parse | Key paths into tuples were missing |
 | Filled photo symbols were solid squares | Their details are now cut out |
-| Type-checking crashed with “compile command failed due to exception 29” | Swift for Windows is built with its internal checks on, and `ForEach($photos) { $photo in … }` with an `if` in a nested closure trips one. WinCode now shows a warning at that line explaining it, and the check no longer fails because of it |
+| Type-checking crashed with “compile command failed due to exception 29” | Swift for Windows runs an internal check (the AST verifier) that Xcode's compiler never runs, and `ForEach($photos) { $photo in … }` with an `if` in a nested closure trips it. WinCode now turns that check off for type-checks, builds, tests and the editor. If the compiler still crashes, a warning shows where |
+| The large title was missing above full-screen content | `ignoresSafeArea` on a scroll view moved the title off the screen; the content now starts at the top while the title keeps its place |
