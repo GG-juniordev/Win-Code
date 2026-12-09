@@ -25,7 +25,9 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 input, textarea, select { font: inherit; }
 p, h1 { margin: 0; }
 
-.sw-scroll { scrollbar-width: none; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* A scroll view keeps scrolling along its own axis to itself, and passes the other one on: a vertical swipe or wheel over a
+   carousel scrolls the page, as on iOS. */
+.sw-scroll { scrollbar-width: none; overscroll-behavior: auto contain; -webkit-overflow-scrolling: touch; }
 .sw-scroll::-webkit-scrollbar { display: none; }
 .sw-button { display: inline-flex; align-items: center; text-align: inherit; cursor: default; touch-action: manipulation; }
 .sw-field { border: 0; outline: 0; background: none; padding: 0; min-width: 0; width: 100%; user-select: text; -webkit-user-select: text; }

@@ -82,6 +82,15 @@ describe('Lumen', () => {
     await expect.poll(() => strip.evaluate((e) => Math.round(e.scrollLeft))).toBe(Math.round((await cards.nth(1).boundingBox())!.x - 16 + (await strip.evaluate((e) => e.scrollLeft))));
     expect(await page.locator('[style*="angular"], [style*="conic-gradient"]').count()).toBeGreaterThan(2);
 
+    // The wheel over a carousel scrolls the page, in both directions.
+    const pageScroll = () => page.locator('.sw-scroll').first().evaluate((e) => Math.round(e.scrollTop));
+    const card = (await cards.nth(1).boundingBox())!;
+    await page.mouse.move(card.x + 40, card.y + 100);
+    await page.mouse.wheel(0, 120);
+    await expect.poll(pageScroll).toBeGreaterThan(60);
+    await page.mouse.move(card.x + 40, (await cards.nth(1).boundingBox())!.y + 100);
+    await page.mouse.wheel(0, -400);
+    await expect.poll(pageScroll).toBe(0);
     // Scrolling down shrinks the tab bar and puts the mini player beside it; a tap brings it back.
     await page.mouse.move(200, 500);
     await page.mouse.wheel(0, 400);

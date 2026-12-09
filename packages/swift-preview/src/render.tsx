@@ -403,7 +403,7 @@ export class Renderer {
           if (id !== undefined && !eq(id, position.get())) this.interp.run(() => position.set(id));
         });
         return this.leaf(true, !horizontal, (st) => (
-          <div className="sw-scroll" data-snap={snapping || undefined} onScroll={host?.onScroll} onScrollEnd={settle || undefined} style={{ ...st, ...m, containerType: horizontal || !ctx.free ? (horizontal ? 'inline-size' : 'size') : undefined, scrollSnapType: snapping ? `${horizontal ? 'x' : 'y'} mandatory` : undefined, overflowX: horizontal ? 'auto' : 'hidden', overflowY: horizontal ? 'hidden' : 'auto', display: 'flex', flexDirection: horizontal ? 'row' : 'column', alignItems: 'center', minHeight: horizontal ? undefined : 0, ...host?.css() }}>
+          <div className="sw-scroll" data-snap={snapping || undefined} onScroll={host?.onScroll} onScrollEnd={settle || undefined} style={{ ...st, ...m, containerType: horizontal || !ctx.free ? (horizontal ? 'inline-size' : 'size') : undefined, scrollSnapType: snapping ? `${horizontal ? 'x' : 'y'} mandatory` : undefined, overflowX: horizontal ? 'auto' : 'hidden', overflowY: horizontal ? 'hidden' : 'auto', overscrollBehavior: horizontal ? 'contain auto' : 'auto contain', display: 'flex', flexDirection: horizontal ? 'row' : 'column', alignItems: 'center', minHeight: horizontal ? undefined : 0, ...host?.css() }}>
             {host?.head()}
             {b.el({ flex: 'none', alignSelf: !horizontal && b.h ? 'stretch' : undefined, maxWidth: horizontal ? undefined : '100%' }, 'c')}
           </div>
