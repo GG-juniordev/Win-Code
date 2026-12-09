@@ -56,9 +56,10 @@ export function setupSymbols() {
       const name = m[1];
       if (!glyph(name)) continue;
       const cls = `sf-${name.replace(/\W/g, '-')}`;
-      if (!styled.has(cls)) { styled.add(cls); sheet.sheet!.insertRule(`.${cls} { -webkit-mask: url("${svg(name, '#000')}") center / 12px no-repeat; background: var(--text-secondary); padding: 0 8px; margin-left: 3px; }`); }
+      if (!styled.has(cls)) { styled.add(cls); sheet.sheet!.insertRule(`.${cls} { -webkit-mask: url("${svg(name, '#000')}") center / 12px no-repeat; background: var(--text-secondary); }`); }
       const at = model.getPositionAt(m.index + m[0].length);
-      out.push({ range: new monaco.Range(at.lineNumber, at.column, at.lineNumber, at.column), options: { after: { content: ' ', inlineClassName: cls }, showIfCollapsed: true } });
+      // Monaco places the caret by counting characters, so the picture is exactly three of them wide, with no padding.
+      out.push({ range: new monaco.Range(at.lineNumber, at.column, at.lineNumber, at.column), options: { after: { content: '   ', inlineClassName: cls }, showIfCollapsed: true } });
     }
     shown.set(path, model.deltaDecorations(shown.get(path) ?? [], out));
   };
