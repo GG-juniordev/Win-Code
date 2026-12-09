@@ -2,20 +2,24 @@
 // it expands along, so parents can reproduce SwiftUI's layout with flexbox and grid.
 import { STOREKIT } from './storekit';
 import { cloneElement, Fragment, type CSSProperties, type ReactElement, type ReactNode } from 'react';
-import { describe, iterate, makeRect } from './builtins';
+import { describe, iterate, makeRect, phaseValues } from './builtins';
 import { Drawing, makeContext } from './canvas';
 import { CanvasView } from './CanvasView';
+import { Bump, Enter, Masked, phaseOf, Zoom, Placed, type Frame, type Place } from './effects';
+import { playback, Video } from './media';
 import { Calendar, ColorWell, DatePills, DateWheels, Segments, Slider, Wheel, Wheels } from './controls';
 import { GlassGroup, readGlass, Surface } from './glass';
 import type { Interp } from './interp';
-import { Clipped, ContextMenu, Field, Fits, Gestures, GlassTabBar, LARGE_SHEET, Lifecycle, Measured, Phases, PickerMenu, Popup, Prefer, Pressable, Sheet, SwipeRow, Switch, tapped, Ticker, Watch, type DragInfo, type PreferenceSink } from './parts';
+import { Clipped, ContextMenu, Field, TabArea, Fits, Gestures, GlassTabBar, LARGE_SHEET, Lifecycle, Measured, Phases, PickerMenu, Popup, Prefer, Pressable, Sheet, SwipeRow, Switch, tapped, Ticker, Watch, type DragInfo, type PreferenceSink } from './parts';
 import { alignment, angle, color, design, edges, fill, font, isMaterial, named, nameOf, positional, side, sizeOf, systemColor, textStyle, transition, unitPoint, weight, type Align, type FontSpec, type StyleContext } from './style';
 import { glyph, Symbol } from './symbols';
-import { Binding, Closure, copy, DateVal, Dbl, eq, hash, Implicit, InOut, isNum, KeyPath, native, Node, num, PathVal, SetVal, Struct, TypeVal, UrlVal, type CallArg, type Env } from './values';
+import { Binding, Closure, copy, DateVal, Dbl, eq, hash, Implicit, InOut, isNum, KeyPath, native, Node, num, Obj, PathVal, SetVal, Struct, TypeVal, UrlVal, type CallArg, type Env } from './values';
 
 export interface Box {
   h: boolean;
   v: boolean;
+  /** An image scaled to fit: as tall as its width allows, and shrinking only when space runs out. */
+  fit?: boolean;
   el: (style: CSSProperties, key?: string) => ReactElement;
 }
 interface Item { node: Node; path: string }
@@ -31,6 +35,8 @@ interface Nav {
   /** A scroll view shows the large title, so it scrolls with the content (iOS 26). */
   scroll?: boolean;
   search?: { text: Binding; prompt: string };
+  /** The search field moved to the tab bar. */
+  bottom?: boolean;
   destinations: { type: string; build: any }[];
   links: Map<string, (ctx: Ctx, path: string) => Box>;
   push: (link: string, value?: any) => void;
@@ -47,6 +53,12 @@ interface Ctx extends StyleContext {
   lines?: number;
   text: CSSProperties;
   axis?: 'h' | 'v';
+  /** A stack whose items are scroll targets, collecting their ids for scrollPosition. */
+  snap?: any[];
+  /** Set by a tab bar with a search tab, to take the search field to the bottom (iOS 26). */
+  takeSearch?: (search: NonNullable<Nav['search']>) => void;
+  /** Inside a scroll view along this axis, where SwiftUI offers views their ideal size instead of a share of the space. */
+  free?: 'h' | 'v';
   /** Still filling the whole screen, so backgrounds extend under the safe area. */
   edge: boolean;
   inList?: boolean;
@@ -84,9 +96,9 @@ export interface RenderOptions {
 const SHAPES = new Set(['Rectangle', 'Circle', 'Ellipse', 'Capsule', 'RoundedRectangle', 'UnevenRoundedRectangle', 'Path']);
 const DISTRIBUTE = new Set(['.padding', '.frame', '.font', '.foregroundStyle', '.foregroundColor', '.opacity', '.background', '.tag', '.listRowBackground', '.listRowSeparator', '.listRowInsets', '.transition', '.bold', '.lineLimit', '.disabled', '.onDelete', '.onMove', '.swipeActions', '.id', '.animation']);
 const IGNORED = new Set([
-  '.transition', '.contentShape', '.accessibilityElement', '.submitLabel', '.autocorrectionDisabled',
-  '.textInputAutocapitalization', '.onDelete', '.onMove', '.listRowBackground', '.listRowSeparator', '.listRowInsets', '.tag', '.tabItem', '.badge', '.matchedGeometryEffect', '.sensoryFeedback', '.contentTransition', '.swipeActions',
-  '.scrollContentBackground', '.scrollIndicators', '.textSelection', '.allowsHitTesting', '.symbolRenderingMode', '.previewLayout', '.previewDisplayName', '.toolbarBackground', '.id', '.refreshable', '.renderingMode', '.navigationBarTitle', '.textContentType', '.interactiveDismissDisabled', '.glassEffectID', '.glassEffectTransition', '.drawingGroup', '.compositingGroup', '.layoutPriority', '.storeButton', '.subscriptionStoreControlStyle', '.subscriptionStoreButtonLabel', '.subscriptionStorePickerItemBackground', '.subscriptionStorePolicyDestination', '.productDescription',
+  '.contentShape', '.accessibilityElement', '.submitLabel', '.autocorrectionDisabled',
+  '.textInputAutocapitalization', '.onDelete', '.onMove', '.listRowBackground', '.listRowSeparator', '.listRowInsets', '.tag', '.tabItem', '.badge', '.matchedGeometryEffect', '.sensoryFeedback', '.swipeActions', '.backgroundExtensionEffect',
+  '.scrollContentBackground', '.scrollIndicators', '.textSelection', '.allowsHitTesting', '.symbolRenderingMode', '.previewLayout', '.previewDisplayName', '.toolbarBackground', '.refreshable', '.renderingMode', '.navigationBarTitle', '.textContentType', '.interactiveDismissDisabled', '.glassEffectID', '.glassEffectTransition', '.drawingGroup', '.compositingGroup', '.layoutPriority', '.storeButton', '.subscriptionStoreControlStyle', '.subscriptionStoreButtonLabel', '.subscriptionStorePickerItemBackground', '.subscriptionStorePolicyDestination', '.productDescription',
 ]);
 /** Views an accessibility label passes into; anything else gets a labelled wrapper. */
 const LABELLED = new Set(['Button', 'NavigationLink', 'Link', 'Toggle', 'Slider', 'Menu', '_User', 'Group', '_Box']);
@@ -182,7 +194,7 @@ export class Renderer {
       const name = hash(key);
       const copies = seen.get(name) ?? 0;
       seen.set(name, copies + 1);
-      return this.flat(this.interp.build(build, [v]), `${path}[${name}${copies ? `#${copies}` : ''}]`).map((it) => ({ ...it, node: withIndex(it.node, i) }));
+      return this.flat(this.interp.build(build, [v]), `${path}[${name}${copies ? `#${copies}` : ''}]`).map((it) => ({ ...it, node: withId(withIndex(it.node, i), key) }));
     });
   }
 
@@ -196,7 +208,9 @@ export class Renderer {
   // MARK: Layout primitives
 
   private stack(axis: 'h' | 'v', items: Item[], ctx: Ctx, align: Align | 'baseline', gap: number): Box {
-    const inner: Ctx = { ...ctx, axis, edge: false, inList: false, dock: undefined };
+    const inner: Ctx = { ...ctx, axis, edge: false, inList: false, dock: undefined, snap: undefined };
+    const first = ctx.snap?.length ?? 0;
+    if (ctx.snap) for (const it of items) ctx.snap.push(ids.get(it.node) ?? null);
     const boxes = items.map((it) => ({ it, b: this.view(it.node, inner, it.path) }));
     const main = axis === 'v' ? 'v' : 'h';
     const cross = axis === 'v' ? 'h' : 'v';
@@ -208,14 +222,20 @@ export class Renderer {
       const text = plainText(this.interp, t);
       return text.length <= 10 ? { flexShrink: 0 } : Math.max(...text.split(/\s+/).map((w) => w.length)) <= 18 ? { minWidth: 'min-content' } : {};
     };
-    const cell = (b: Box): CSSProperties => ({
-      flex: b[main] ? '1 1 0' : axis === 'h' ? '0 1 auto' : '0 0 auto', alignSelf: b[cross] ? 'stretch' : undefined, minWidth: 0, minHeight: b.v ? 0 : undefined, maxWidth: '100%',
+    // Along a scroll view, flexible views take their ideal size, as SwiftUI offers them unlimited space there.
+    const unbounded = ctx.free === axis;
+    const cell = (b: Box): CSSProperties => (b.fit && axis === 'v' ? { flex: '0 1 auto', alignSelf: 'stretch', minWidth: 0, minHeight: 0, maxWidth: '100%' } : {
+      flex: b[main] ? (unbounded ? '1 0 auto' : '1 1 0') : axis === 'h' ? '0 1 auto' : '0 0 auto', alignSelf: b[cross] ? 'stretch' : undefined, minWidth: 0, minHeight: b.v && !(unbounded && axis === 'v') ? 0 : undefined, maxWidth: '100%',
     });
     return {
       h: boxes.some((x) => x.b.h && !isSpacer(x.it.node, axis, 'h')), v: boxes.some((x) => x.b.v && !isSpacer(x.it.node, axis, 'v')),
       el: (style, key) => (
         <div key={key} style={{ display: 'flex', flexDirection: axis === 'v' ? 'column' : 'row', alignItems: align === 'baseline' ? 'baseline' : flexAlign[align], justifyContent: 'center', gap, ...style }}>
-          {boxes.map((x) => x.b.el(x.b.h ? cell(x.b) : { ...cell(x.b), ...firm(x.it.node) }, x.it.path))}
+          {boxes.map((x, k) => {
+            const css = x.b.h ? cell(x.b) : { ...cell(x.b), ...firm(x.it.node) };
+            // Scroll targets get a plain box of their own, which snapping and scrollPosition can find.
+            return ctx.snap ? <div key={x.it.path} data-target={first + k} style={{ ...cellGrid, ...css, scrollSnapAlign: 'start' }}>{x.b.el(place(x.b, 'center', 'center'))}</div> : x.b.el(css, x.it.path);
+          })}
         </div>
       ),
     };
@@ -223,7 +243,7 @@ export class Renderer {
 
   private wrap(b: Box, css: CSSProperties, over: Partial<Pick<Box, 'h' | 'v'>> = {}, at: [Align, Align] = ['center', 'center'], extra?: ReactNode, cls?: string): Box {
     return {
-      h: over.h ?? b.h, v: over.v ?? b.v,
+      h: over.h ?? b.h, v: over.v ?? b.v, fit: b.fit,
       el: (style, key) => <div key={key} className={cls} style={{ ...cellGrid, ...style, ...css }}>{b.el(place(b, ...at), 'c')}{extra}</div>,
     };
   }
@@ -241,7 +261,7 @@ export class Renderer {
     if (nav) nav.scroll = true;
     return {
       css: (): CSSProperties => ({ marginTop: -ctx.safe.top, paddingTop: ctx.safe.top, marginBottom: -ctx.safe.bottom, paddingBottom: ctx.tabbed && this.ios26 ? Math.max(88, ctx.safe.bottom + 5) : ctx.safe.bottom }),
-      head: () => nav && !nav.hidden && <>{!nav.inline && nav.title && <h1 className="sw-title" style={{ fontSize: 34 * ctx.scale, alignSelf: 'stretch', color: systemColor('primary', ctx.dark) }}>{nav.title}</h1>}{nav.search && (ctx.tabbed || !this.ios26) && this.search(nav, ctx)}</>,
+      head: () => nav && !nav.hidden && <>{!nav.inline && nav.title && <h1 className="sw-title" style={{ fontSize: 34 * ctx.scale, alignSelf: 'stretch', color: systemColor('primary', ctx.dark) }}>{nav.title}</h1>}{nav.search && !nav.bottom && (ctx.tabbed || !this.ios26) && this.search(nav, ctx)}</>,
       onScroll: nav && ((e: { currentTarget: HTMLElement }) => { e.currentTarget.closest('.lg-nav')?.toggleAttribute('data-scrolled', e.currentTarget.scrollTop > (nav.inline || !nav.title ? 4 : 34)); }),
     };
   }
@@ -306,9 +326,23 @@ export class Renderer {
       case 'ScrollView': {
         const horizontal = nameOf(Array.isArray(p0) ? p0[0] : p0) === 'horizontal';
         const host = horizontal ? null : this.scrollHost(ctx);
-        const b = this.group(this.content(n), { ...ctx, edge: false, axis: horizontal ? 'h' : 'v' }, path);
+        const snapping = nameOf(ctx.styles.scrollTargetBehavior);
+        const margins = ctx.styles.contentMargins as { edges: ReturnType<typeof edges>; length: number } | undefined;
+        const position = ctx.styles.scrollPosition as Binding | undefined;
+        const targets: any[] = [];
+        const styles = { ...ctx.styles, scrollTargetBehavior: undefined, contentMargins: undefined, scrollPosition: undefined };
+        const b = this.group(this.content(n), { ...ctx, edge: false, axis: horizontal ? 'h' : 'v', free: horizontal ? 'h' : 'v', styles, snap: snapping ? targets : undefined }, path);
+        const m = margins ? { [horizontal ? 'paddingInline' : 'paddingBlock']: `${margins.edges[horizontal ? 'l' : 't'] ? margins.length : 0}px ${margins.edges[horizontal ? 'r' : 'b'] ? margins.length : 0}px`, [horizontal ? 'scrollPaddingInline' : 'scrollPaddingBlock']: `${margins.length}px` } : {};
+        const settle = position && ((e: { currentTarget: HTMLElement }) => {
+          const el = e.currentTarget;
+          const start = el.getBoundingClientRect()[horizontal ? 'left' : 'top'] + (margins?.length ?? 0);
+          const items = [...el.querySelectorAll<HTMLElement>('[data-target]')];
+          const near = items.map((x) => Math.abs(x.getBoundingClientRect()[horizontal ? 'left' : 'top'] - start));
+          const id = targets[Number(items[near.indexOf(Math.min(...near))]?.dataset.target)];
+          if (id !== undefined && !eq(id, position.get())) this.interp.run(() => position.set(id));
+        });
         return this.leaf(true, !horizontal, (st) => (
-          <div className="sw-scroll" onScroll={host?.onScroll} style={{ ...st, overflowX: horizontal ? 'auto' : 'hidden', overflowY: horizontal ? 'hidden' : 'auto', display: 'flex', flexDirection: horizontal ? 'row' : 'column', alignItems: 'center', minHeight: horizontal ? undefined : 0, ...host?.css() }}>
+          <div className="sw-scroll" data-snap={snapping || undefined} onScroll={host?.onScroll} onScrollEnd={settle || undefined} style={{ ...st, ...m, containerType: horizontal || !ctx.free ? (horizontal ? 'inline-size' : 'size') : undefined, scrollSnapType: snapping ? `${horizontal ? 'x' : 'y'} mandatory` : undefined, overflowX: horizontal ? 'auto' : 'hidden', overflowY: horizontal ? 'hidden' : 'auto', display: 'flex', flexDirection: horizontal ? 'row' : 'column', alignItems: 'center', minHeight: horizontal ? undefined : 0, ...host?.css() }}>
             {host?.head()}
             {b.el({ flex: 'none', alignSelf: !horizontal && b.h ? 'stretch' : undefined, maxWidth: horizontal ? undefined : '100%' }, 'c')}
           </div>
@@ -323,6 +357,29 @@ export class Renderer {
             this.interp.call(draw, [{ v: new InOut({ get: () => context, set: (x) => { context = x; } }) }, { v: new Struct('CGSize', { width: new Dbl(w), height: new Dbl(h) }) }]);
             return <CanvasView drawing={out} c={ctx} view={(x, key) => this.group(this.interp.toNodes(x), { ...ctx, edge: false, axis: undefined }, `${path}/${key}`).el({})} />;
           })} />
+        ));
+      }
+      case 'MeshGradient': return this.leaf(true, true, (st) => <div style={{ ...st, background: fill(n, ctx) ?? 'transparent', backgroundSize: '100% 100%' }} />);
+      case 'ShareLink': {
+        const item = named(a, 'item');
+        const text = item instanceof UrlVal ? item.s : describe(this.interp, item);
+        const custom = named(a, 'label') ?? named(a, '{}');
+        const label = custom ? this.closure(custom, ctx, `${path}/label`) : this.view(new Node('Label', [{ v: title() || 'Share' }, { label: 'systemImage', v: 'square.and.arrow.up' }]), ctx, path);
+        if (this.local.get(`${path}#share`)) this.shareSheet(text, ctx, () => { this.local.delete(`${path}#share`); this.changed(); });
+        return this.pressable(label, ctx, () => { this.event(`Share ${text}`); this.local.set(`${path}#share`, true); this.changed(); }, ctx.tint, title() || 'Share');
+      }
+      case 'KeyframeAnimator': return this.keyframes(a, ctx, path, (value) => this.interp.build(named(a, 'content') ?? named(a, '{}'), [value]));
+      case 'VideoPlayer': {
+        const p = named(a, 'player');
+        const overlay = named(a, 'videoOverlay') ?? named(a, '{}');
+        const over = overlay ? this.closure(overlay, { ...ctx, edge: false, axis: undefined }, `${path}/overlay`) : null;
+        if (!(p instanceof Obj) || !p.f.$) return this.leaf(true, true, (st) => <div style={{ ...st, background: '#000' }} />);
+        const toggle = (on: boolean) => { p.f.rate = on ? 1 : 0; this.event(on ? 'Play video' : 'Pause video'); this.changed(); };
+        return this.leaf(true, true, (st) => (
+          <div style={{ ...st, position: 'relative', display: 'grid', minHeight: 0 }}>
+            <Video player={playback(p)} playing={num(p.f.rate) > 0} muted={Boolean(p.f.isMuted)} volume={num(p.f.volume)} controls={!ctx.disabled} style={{ gridArea: '1/1' }} onPlay={toggle} onEnded={() => { if (!playback(p).loop) { p.f.rate = 0; this.changed(); } }} />
+            {over && <div style={{ ...cellGrid, gridArea: '1/1', pointerEvents: 'none' }}>{over.el({ ...place(over, 'center', 'center'), pointerEvents: 'auto' })}</div>}
+          </div>
         ));
       }
       case 'TimelineView': {
@@ -523,6 +580,108 @@ export class Renderer {
     return s;
   }
 
+  /** The system share sheet, simulated: nothing leaves the preview. */
+  private shareSheet(text: string, ctx: Ctx, close: () => void) {
+    const row = (icon: string, label: string) => <button type="button" className="sw-shareaction" onClick={() => { this.event(`${label}: ${text}`); close(); }}><span>{label}</span><Symbol name={icon} size={19} weight={400} /></button>;
+    this.screen.overlays.push(
+      <Sheet key="share" onClose={close} full={false} glass={this.ios26} handle detents={['52%']} background={ctx.dark ? '#1C1C1E' : '#F2F2F7'}>
+        <div className="sw-share" style={{ color: systemColor('primary', ctx.dark) }} role="dialog" aria-label="Share">
+          <header><span className="sw-shareicon"><Symbol name="link" size={20} weight={500} /></span><div><strong>{text.replace(/^https?:\/\//, '').split('/')[0] || 'Item'}</strong><small>{text}</small></div><button type="button" aria-label="Close" onClick={close}><Symbol name="xmark" size={13} weight={700} /></button></header>
+          <div className="sw-sharegroup">{row('doc.on.doc', 'Copy')}{row('eyeglasses', 'Add to Reading List')}{row('folder', 'Save to Files')}</div>
+          <small className="sw-sharenote">Simulated share sheet. Nothing is sent.</small>
+        </div>
+      </Sheet>,
+    );
+  }
+  /** Values of a keyframe animation over time, played forever, once per trigger, or not at all. */
+  private keyframes(a: CallArg[], ctx: Ctx, path: string, build: (value: any) => Node[]): Box {
+    const initial = named(a, 'initialValue');
+    const repeating = named(a, 'repeating');
+    const trigger = named(a, 'trigger');
+    const tracks = this.interp.build(named(a, 'keyframes'), [initial]).filter((t) => t.kind === 'KeyframeTrack').map((t) => {
+      const keyPath = positional(t.args)[0] instanceof KeyPath ? (positional(t.args)[0] as KeyPath).path.filter((p) => p !== 'self') : [];
+      const start = keyPath.reduce((x, p) => this.interp.getMember(x, p), initial);
+      const steps = this.interp.build(named(t.args, 'content') ?? named(t.args, '{}')).map((k) => ({ kind: k.kind, to: positional(k.args)[0], seconds: k.kind === 'MoveKeyframe' ? 0 : num(named(k.args, 'duration') ?? 0.5) }));
+      return { keyPath, start, steps, seconds: steps.reduce((s, k) => s + k.seconds, 0) };
+    });
+    const total = Math.max(0.001, ...tracks.map((t) => t.seconds));
+    const mix = (x: any, y: any, e: number): any => (isNum(x) && isNum(y) ? new Dbl(num(x) + (num(y) - num(x)) * e) : x instanceof Struct && y instanceof Struct ? new Struct(x.t, Object.fromEntries(Object.keys(x.f).map((k) => [k, mix(x.f[k], y.f[k], e)]))) : e < 1 ? x : y);
+    const curve = (kind: string, p: number) => (kind === 'LinearKeyframe' ? p : kind === 'SpringKeyframe' ? 1 - Math.exp(-6 * p) * Math.cos(9 * p) : kind === 'CubicKeyframe' ? p * p * (3 - 2 * p) : 1);
+    const at = (t: number) => {
+      let value = copy(initial);
+      for (const track of tracks) {
+        let from = track.start;
+        let left = t;
+        let now = from;
+        for (const k of track.steps) {
+          if (left <= k.seconds) { now = mix(from, k.to, curve(k.kind, k.seconds ? left / k.seconds : 1)); break; }
+          left -= k.seconds;
+          from = now = k.to;
+        }
+        if (!track.keyPath.length) value = now;
+        else { let owner = value; for (const p of track.keyPath.slice(0, -1)) owner = this.interp.getMember(owner, p); this.interp.setMember(owner, track.keyPath.at(-1)!, now); }
+      }
+      return value;
+    };
+    const key = `${path}#keyframes`;
+    const playing = trigger !== undefined || repeating !== false;
+    if (trigger !== undefined) { const was = this.local.get(key); if (!was || was.trigger !== hash(trigger)) this.local.set(key, { trigger: hash(trigger), start: was ? Date.now() : -Infinity }); }
+    else if (!this.local.has(key)) this.local.set(key, { start: Date.now() });
+    const make = (now: number) => {
+      const { start } = this.local.get(key);
+      const t = (now - start) / 1000;
+      return this.group(build(playing ? at(trigger !== undefined ? Math.min(t, total) : t % total) : initial), ctx, path);
+    };
+    const idle = make(Date.now());
+    if (!playing) return idle;
+    return { h: idle.h, v: idle.v, el: (st, k) => <Ticker key={k} from={0} every={33} paused={false} render={(now) => this.redraw(() => make(now).el(st))} /> };
+  }
+  /** CSS for the changes a scrollTransition or visualEffect closure made. */
+  private effect(fn: any, args: any[]): CSSProperties {
+    const r = this.interp.run(() => this.interp.call(fn, args.map((v) => ({ v }))));
+    const ops: [string, CallArg[]][] = r instanceof Struct && r.t === '_Effect' ? r.f.ops : [];
+    const transform: string[] = [];
+    const filter: string[] = [];
+    let opacity = 1;
+    for (const [name, x] of ops) {
+      const v = x[0]?.v;
+      const n = (l: string, d = 0) => num(named(x, l) ?? d);
+      switch (name) {
+        case 'scaleEffect': transform.unshift(isNum(v) ? `scale(${num(v)})` : `scale(${n('x', 1)}, ${n('y', 1)})`); break;
+        case 'offset': transform.unshift(v instanceof Struct ? `translate(${sizeOf(v)[0]}px, ${sizeOf(v)[1]}px)` : `translate(${n('x')}px, ${n('y')}px)`); break;
+        case 'rotationEffect': transform.unshift(`rotate(${angle(v)}deg)`); break;
+        case 'rotation3DEffect': { const ax = named(x, 'axis')?.items?.map(num) ?? [0, 1, 0]; transform.unshift(`perspective(600px) rotate3d(${ax.join(',')}, ${angle(v)}deg)`); break; }
+        case 'opacity': opacity *= num(v); break;
+        case 'blur': filter.push(`blur(${n('radius')}px)`); break;
+        case 'brightness': filter.push(`brightness(${1 + num(v)})`); break;
+        case 'saturation': filter.push(`saturate(${num(v)})`); break;
+        case 'contrast': filter.push(`contrast(${num(v)})`); break;
+        case 'grayscale': filter.push(`grayscale(${num(v)})`); break;
+        case 'hueRotation': filter.push(`hue-rotate(${angle(v)}deg)`); break;
+      }
+    }
+    return { transform: transform.join(' ') || 'none', filter: filter.join(' ') || 'none', opacity };
+  }
+  /** The start of a transition, for a view that appears. */
+  private transitionFrame(v: any): Frame | null {
+    if (!(v instanceof Implicit)) return null;
+    const args = v.args ?? [];
+    const edge = (e: any) => ({ top: 'translateY(-100%)', bottom: 'translateY(100%)', leading: 'translateX(calc(-100% * var(--dir)))', trailing: 'translateX(calc(100% * var(--dir)))' }[nameOf(e)] ?? 'translateX(calc(-100% * var(--dir)))');
+    const join = (a: Frame | null, b: Frame | null): Frame | null => (!a ? b : !b ? a : { opacity: Math.min(a.opacity ?? 1, b.opacity ?? 1), transform: [a.transform, b.transform].filter(Boolean).join(' ') || undefined, filter: [a.filter, b.filter].filter(Boolean).join(' ') || undefined });
+    switch (v.name) {
+      case 'combined': return join(this.transitionFrame(v.base), this.transitionFrame(named(args, 'with') ?? args[0]?.v));
+      case 'opacity': return v.base ? join(this.transitionFrame(v.base), { opacity: 0 }) : { opacity: 0 };
+      case 'scale': return { transform: `scale(${num(named(args, 'scale') ?? (isNum(args[0]?.v) ? args[0].v : 0))})` };
+      case 'slide': return { transform: edge('leading') };
+      case 'move': return { transform: edge(named(args, 'edge') ?? args[0]?.v) };
+      case 'push': return { transform: edge(named(args, 'from')), opacity: 0 };
+      case 'offset': { const s = args[0]?.v; return { transform: s instanceof Struct ? `translate(${sizeOf(s)[0]}px, ${sizeOf(s)[1]}px)` : `translate(${num(named(args, 'x') ?? 0)}px, ${num(named(args, 'y') ?? 0)}px)` }; }
+      case 'blurReplace': return { opacity: 0, filter: 'blur(10px)', transform: 'scale(.92)' };
+      case 'asymmetric': return this.transitionFrame(named(args, 'insertion'));
+      default: return v.base ? this.transitionFrame(v.base) : null;
+    }
+  }
+
   private unknown(name: string, _ctx: Ctx): Box {
     this.unsupported.add(name);
     return this.leaf(false, false, (st) => <div className="sw-unsupported" style={st}>{name} isn’t supported in previews</div>);
@@ -565,6 +724,10 @@ export class Renderer {
   private image(n: Node, ctx: Ctx, resizable: boolean, mode?: 'contain' | 'cover'): Box {
     const sys = named(n.args, 'systemName');
     const size = ctx.font.size * ctx.imageScale;
+    if (sys !== undefined && ctx.styles.symbolReplace) {
+      const b = this.image(n, { ...ctx, styles: { ...ctx.styles, symbolReplace: false } }, resizable, mode);
+      return { ...b, el: (st, key) => <Bump key={key} style={{ ...cellGrid, ...st }} value={String(sys)} effect="replace">{b.el(place(b, 'center', 'center'))}</Bump> };
+    }
     if (sys !== undefined) {
       if (!glyph(String(sys))) this.unsupported.add(`The symbol “${sys}”`);
       if (resizable) return this.leaf(true, true, (st) => <div style={{ ...st, color: ctx.color, display: 'grid', placeItems: 'center' }} data-symbol={String(sys)}><Symbol name={String(sys)} size={size} weight={ctx.font.weight} fit /></div>);
@@ -1118,12 +1281,18 @@ export class Renderer {
   private glassTabs(items: { it: Item; label: Node[]; badge: any }[], at: number, pick: (i: number) => void, ctx: Ctx, path: string): Box {
     const { top, bottom } = ctx.edge ? ctx.safe : { top: 0, bottom: 0 };
     const lift = Math.max(bottom - 13, 12);
-    const safe = { top, bottom: lift + 62 };
-    const b = items[at] ? this.view(items[at].it.node, { ...ctx, axis: undefined, tabbed: true, edge: true, safe }, items[at].it.path) : this.view(new Node('EmptyView', []), ctx, path);
+    const accessory = ctx.styles.accessory;
+    const minimize = ctx.styles.minimize === 'onScrollDown' || ctx.styles.minimize === 'onScrollUp' ? ctx.styles.minimize : undefined;
+    const safe = { top, bottom: lift + 62 + (accessory ? 56 : 0) };
     const isSearch = (i: number) => items[i].it.node.kind === 'Tab' && nameOf(named(items[i].it.node.args, 'role')) === 'search';
+    // A search tab takes its page's search field down into the bar (iOS 26).
+    let search: Nav['search'];
+    const inner = { ...ctx, axis: undefined, tabbed: true, edge: true, safe, styles: { ...ctx.styles, accessory: undefined, minimize: undefined }, takeSearch: isSearch(at) ? (s: NonNullable<Nav['search']>) => { search = s; } : undefined };
+    const b = items[at] ? this.view(items[at].it.node, inner, items[at].it.path) : this.view(new Node('EmptyView', []), ctx, path);
     const all = items.map((_, i) => i);
     const main = all.filter((i) => !isSearch(i));
     const extra = all.filter(isSearch);
+    if (!isSearch(at)) this.local.set(`${path}#main`, at);
     const button = (i: number, solo: boolean) => {
       const t = items[i];
       const c = i === at ? ctx.tint : systemColor('primary', ctx.dark);
@@ -1132,17 +1301,27 @@ export class Renderer {
         {label.map((l, k) => this.view(l, { ...ctx, color: c, inList: false, lines: 1, font: { size: l.kind === 'Image' ? 21 : 10, weight: 600, line: 1.2 } }, `${t.it.path}/tab${k}`).el({ maxWidth: '100%' }, String(k)))}
         {t.badge !== undefined && num(t.badge) !== 0 && <b>{describe(this.interp, t.badge)}</b>}
       </>;
-      return { key: t.it.path, color: c, content };
+      return { key: t.it.path, color: c, content, name: label.filter((l) => l.kind === 'Text').map((l) => plainText(this.interp, l)).join(' ') || undefined };
     };
     const chosen = main.indexOf(at);
+    const back = main.includes(this.local.get(`${path}#main`)) ? this.local.get(`${path}#main`) : main[0];
+    const extraBox = accessory ? this.closure(accessory, { ...ctx, edge: false, axis: undefined, inList: false, bar: true, styles: { ...ctx.styles, accessory: undefined, minimize: undefined } }, `${path}/accessory`) : null;
     return this.leaf(true, true, (st) => (
-      <div style={{ ...st, position: 'relative', minHeight: 0, marginTop: -top, marginBottom: -bottom }}>
+      <TabArea style={{ ...st, position: 'relative', minHeight: 0, marginTop: -top, marginBottom: -bottom, '--lift': `${lift}px`, '--right': `${extra.length && !search ? 83 : 21}px` } as CSSProperties} minimize={search ? undefined : minimize}>
         <div style={{ ...cellGrid, position: 'absolute', inset: 0, paddingTop: safe.top, paddingBottom: safe.bottom }}>{b.el(place(b, 'center', 'center'), items[at]?.it.path)}</div>
-        <nav className="lg-tabs" role="tablist" data-split={extra.length > 0 || undefined} style={{ bottom: lift }}>
-          <GlassTabBar className={this.lg(ctx, ' lg-interactive lg-tabbar')} tint={ctx.tint} ink={systemColor('primary', ctx.dark)} at={chosen} onPick={(i) => pick(main[i])} surface={<Surface />} lens={<Surface clear thin />} tabs={main.map((i) => button(i, false))} />
-          {extra.map((i) => { const t = button(i, true); return <div key={t.key} className={this.lg(ctx, ' lg-interactive lg-tabbar')}><button type="button" role="tab" aria-selected={i === at} aria-label="Search" className="lg-tabsearch" style={{ color: t.color }} {...tapped(() => pick(i))}>{t.content}</button><Surface shape={new Implicit('circle')} /></div>; })}
-        </nav>
-      </div>
+        {extraBox && !search && <div className={this.lg(ctx, ' lg-interactive sw-accessory')} role="region" aria-label="Accessory"><Surface /><div style={{ ...cellGrid, flex: 1, minWidth: 0 }}>{extraBox.el(place(extraBox, 'center', 'center'))}</div></div>}
+        {search ? (
+          <nav className="lg-tabs sw-searchbar" style={{ bottom: lift }}>
+            <div className={this.lg(ctx, ' lg-interactive lg-tabbar')}><button type="button" role="tab" aria-selected={false} aria-label={plainText(this.interp, items[back].label[0] ?? new Node('Text', [{ v: 'Back' }]))} className="lg-tabsearch" style={{ color: systemColor('primary', ctx.dark) }} {...tapped(() => pick(back))}>{button(back, true).content}</button><Surface shape={new Implicit('circle')} /></div>
+            <div className={this.lg(ctx, ' sw-searchfield')} style={{ color: systemColor('secondary', ctx.dark) }}><Surface />{this.searchField({ search } as Nav, ctx)}{String(search.text.get()) !== '' && <button type="button" aria-label="Clear Text" onClick={() => this.interp.run(() => search!.text.set(''))}><Symbol name="xmark.circle.fill" size={17} weight={400} /></button>}</div>
+          </nav>
+        ) : (
+          <nav className="lg-tabs" role="tablist" data-split={extra.length > 0 || undefined} style={{ bottom: lift }}>
+            <GlassTabBar className={this.lg(ctx, ' lg-interactive lg-tabbar')} tint={ctx.tint} ink={systemColor('primary', ctx.dark)} at={chosen} onPick={(i) => pick(main[i])} surface={<Surface />} lens={<Surface clear thin />} tabs={main.map((i) => button(i, false))} />
+            {extra.map((i) => { const t = button(i, true); return <div key={t.key} className={this.lg(ctx, ' lg-interactive lg-tabbar')}><button type="button" role="tab" aria-selected={i === at} aria-label="Search" className="lg-tabsearch" style={{ color: t.color }} {...tapped(() => pick(i))}>{t.content}</button><Surface shape={new Implicit('circle')} /></div>; })}
+          </nav>
+        )}
+      </TabArea>
     ));
   }
 
@@ -1245,8 +1424,10 @@ export class Renderer {
         return this.wrap(inner({ edge: false }), insets ?? logical(amount < 0 ? 'margin' : 'padding', [e.t, e.r, e.b, e.l].map((x) => (x ? amount : 0))));
       }
       case '.frame': {
-        const b = inner({ edge: false, axis: undefined });
         const [w, h, mw, mh] = ['width', 'height', 'maxWidth', 'maxHeight'].map(opt);
+        // A fixed or limited size bounds what is inside, even within a scroll view.
+        const bounded = (ctx.free === 'v' && (h !== undefined || (mh !== undefined && Number.isFinite(mh)))) || (ctx.free === 'h' && (w !== undefined || (mw !== undefined && Number.isFinite(mw))));
+        const b = inner({ edge: false, axis: undefined, ...(bounded ? { free: undefined } : {}) });
         const css: CSSProperties = { minWidth: opt('minWidth'), minHeight: opt('minHeight') };
         if (w !== undefined) Object.assign(css, { width: w, minWidth: w, maxWidth: w, flexShrink: 0 });
         if (h !== undefined) Object.assign(css, { height: h, minHeight: h, flexShrink: 0 });
@@ -1267,7 +1448,7 @@ export class Renderer {
         const img = baseImage(child);
         if (img.kind === 'Image' && chainHas(child, '.resizable')) {
           const b = this.image(img, ctx, true, contain ? 'contain' : 'cover');
-          return this.wrap(b, { overflow: contain ? undefined : 'hidden' });
+          return { ...this.wrap(b, { overflow: contain ? undefined : 'hidden' }), fit: contain && n.kind !== '.aspectRatio' };
         }
         const ratio = isNum(v) ? num(v) : v instanceof Struct ? sizeOf(v)[0] / sizeOf(v)[1] : chainHas(child, '.resizable') || child.kind === 'Circle' ? 1 : undefined;
         const b = inner({ edge: false });
@@ -1319,7 +1500,13 @@ export class Renderer {
         if (this.ownShape(v)) { const b = inner({ edge: false }); return { ...b, el: (st, key) => <Clipped key={key} style={{ ...cellGrid, ...st }} path={(w, h) => this.shapePath(this.interp.toNode(v), w, h, 0, 0)}>{b.el(place(b, 'center', 'center'))}</Clipped> }; }
         return this.wrap(inner({ edge: false }), this.clip(v));
       case '.clipped': return this.wrap(inner({ edge: false }), { overflow: 'hidden' });
-      case '.mask': return this.wrap(inner(), {});
+      case '.mask': {
+        const b = inner();
+        const maskFn = builder() ?? named(a, 'mask');
+        const m = maskFn instanceof Closure ? this.closure(maskFn, { ...ctx, axis: undefined, edge: false }, `${path}/mask`) : this.group(this.interp.toNodes(v), { ...ctx, axis: undefined, edge: false }, `${path}/mask`);
+        const at = alignment(named(a, 'alignment'));
+        return { ...b, el: (st, key) => <Masked key={key} style={{ ...cellGrid, ...st }} mask={m.el(place(m, ...at))}>{b.el(place(b, 'center', 'center'))}</Masked> };
+      }
       case '.border': return this.wrap(inner({ edge: false }), { boxShadow: `inset 0 0 0 ${num(named(a, 'width') ?? a[1]?.v ?? 1)}px ${color(v, ctx)}` });
       case '.shadow': return this.wrap(inner(), { filter: `drop-shadow(${opt('x') ?? 0}px ${opt('y') ?? 0}px ${opt('radius') ?? 0}px ${color(named(a, 'color'), ctx) ?? 'rgba(0,0,0,.33)'})` });
       case '.blur': return this.wrap(inner(), { filter: `blur(${opt('radius') ?? 0}px)` });
@@ -1356,6 +1543,70 @@ export class Renderer {
         return { ...b, el: (st, key) => <Watch key={key} style={{ ...cellGrid, ...st }} value={value} same={eq} initial={Boolean(named(a, 'initial'))} onChange={(x, y) => this.act(fn, old ? [y] : [x, y])}>{b.el(place(b, 'center', 'center'))}</Watch> };
       }
       case '.onReceive': return inner();
+      case '.scrollTargetBehavior': case '.scrollPosition': return inner({ styles: { ...ctx.styles, [n.kind.slice(1)]: n.kind === '.scrollPosition' ? named(a, 'id') : v } });
+      case '.contentMargins': {
+        const length = a.find((x) => !x.label && isNum(x.v))?.v;
+        const placement = nameOf(named(a, 'for'));
+        if (placement === 'scrollIndicators' || length === undefined) return inner();
+        return inner({ styles: { ...ctx.styles, contentMargins: { edges: a[0]?.v === length ? edges(undefined) : edges(v), length: num(length) } } });
+      }
+      case '.scrollTargetLayout': return inner();
+      case '.containerRelativeFrame': {
+        const axes = [v].flat().map(nameOf);
+        const across = axes.includes('horizontal') || axes.length === 0;
+        const fn = named(a, '{}');
+        // Container units already leave out the scroll view's content margins, as SwiftUI does.
+        const unit = across ? '100cqw' : '100cqh';
+        let size: string;
+        if (fn instanceof Closure) {
+          // Closures such as `{ length, _ in length * 0.8 }` are linear, so two samples describe them.
+          const at = (x: number) => num(this.interp.run(() => this.interp.call(fn, [{ v: new Dbl(x) }, { v: new Implicit(across ? 'horizontal' : 'vertical') }])));
+          const [y1, y2] = [at(100), at(200)];
+          size = `calc((${unit}) * ${(y2 - y1) / 100} + ${y1 - (y2 - y1)}px)`;
+        } else {
+          const [count, span, spacing] = [num(named(a, 'count') ?? 1), num(named(a, 'span') ?? 1), num(named(a, 'spacing') ?? 0)];
+          size = `calc((${unit} - ${(count - 1) * spacing}px) / ${count} * ${span} + ${(span - 1) * spacing}px)`;
+        }
+        const b = inner({ edge: false });
+        return this.wrap(b, across ? { width: size, minWidth: size, maxWidth: size, flexShrink: 0 } : { height: size, minHeight: size, flexShrink: 0 }, across ? { h: false } : { v: false });
+      }
+      case '.scrollTransition': {
+        const fn = named(a, 'transition') ?? a.filter((x) => x.v instanceof Closure).at(-1)?.v;
+        const axis = nameOf(named(a, 'axis'));
+        const b = inner();
+        const style = (p: Place) => { const t = phaseOf(p); return this.effect(fn, [new Struct('_Effect', { ops: [] }), scrollPhase(t)]); };
+        return { ...b, el: (st, key) => <Placed key={key} base={{ ...cellGrid, ...st }} axis={axis === 'horizontal' ? 'h' : axis === 'vertical' ? 'v' : undefined} style={style}>{b.el(place(b, 'center', 'center'))}</Placed> };
+      }
+      case '.visualEffect': {
+        const fn = named(a, '{}') ?? v;
+        const b = inner();
+        const style = (p: Place) => this.effect(fn, [new Struct('_Effect', { ops: [] }), geometry(p)]);
+        return { ...b, el: (st, key) => <Placed key={key} base={{ ...cellGrid, ...st }} style={style}>{b.el(place(b, 'center', 'center'))}</Placed> };
+      }
+      case '.keyframeAnimator': return this.keyframes(a, ctx, path, (value) => this.interp.build(named(a, 'content') ?? a.filter((x) => x.v instanceof Closure)[0]?.v, [new Node('_Box', [{ v: (c: Ctx) => this.view(child, c, path) }]), value]));
+      case '.symbolEffect': {
+        const effect = nameOf(v);
+        const b = inner();
+        const value = named(a, 'value');
+        if (value === undefined) return named(a, 'isActive') === false ? b : this.wrap(b, {}, {}, ['center', 'center'], undefined, `sw-symbol-${effect}`);
+        return { ...b, el: (st, key) => <Bump key={key} style={{ ...cellGrid, ...st }} value={hash(value)} effect={effect}>{b.el(place(b, 'center', 'center'))}</Bump> };
+      }
+      case '.contentTransition': return nameOf(v) === 'symbolEffect' ? inner({ styles: { ...ctx.styles, symbolReplace: true } }) : inner();
+      case '.transition': {
+        const b = inner();
+        const from = this.transitionFrame(v);
+        return { ...b, el: (st, key) => <Enter key={key} style={{ ...cellGrid, ...st }} from={from}>{b.el(place(b, 'center', 'center'))}</Enter> };
+      }
+      case '.id': { const b = inner(); return { ...b, el: (st, key) => b.el(st, `${key ?? ''}#${hash(v)}`) }; }
+      case '.matchedTransitionSource': { const b = inner(); const id = hash(named(a, 'id') ?? v); return { ...b, el: (st, key) => <div key={key} data-zoom-source={id} style={{ ...cellGrid, ...st }}>{b.el(place(b, 'center', 'center'))}</div> }; }
+      case '.navigationTransition': {
+        const b = inner();
+        const zoom = nameOf(v) === 'zoom' ? hash(named(v.args ?? [], 'sourceID')) : null;
+        return zoom ? { ...b, el: (st, key) => <Zoom key={key} style={{ ...cellGrid, ...st }} source={zoom}>{b.el(place(b, 'center', 'center'))}</Zoom> } : b;
+      }
+      case '.blendMode': return this.wrap(inner(), { mixBlendMode: (nameOf(v) === 'plusLighter' ? 'plus-lighter' : nameOf(v).replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)) as CSSProperties['mixBlendMode'] });
+      case '.tabViewBottomAccessory': return inner({ styles: { ...ctx.styles, accessory: builder() } });
+      case '.tabBarMinimizeBehavior': return inner({ styles: { ...ctx.styles, minimize: nameOf(v) } });
       case '.phaseAnimator': return this.phases(a, ctx, path, (phase) => this.interp.build(named(a, 'content') ?? named(a, '{}'), [new Node('_Box', [{ v: (c: Ctx) => this.view(child, c, path) }]), phase]));
       case '.preference': {
         const b = inner();
@@ -1406,7 +1657,7 @@ export class Renderer {
         if (type) ctx.nav?.destinations.push({ type: type.name, build: named(a, 'destination') ?? named(a, '{}') });
         return inner();
       }
-      case '.searchable': if (ctx.nav) ctx.nav.search = { text: named(a, 'text'), prompt: String(named(a, 'prompt') ?? 'Search') }; return inner();
+      case '.searchable': if (ctx.nav) { ctx.nav.search = { text: named(a, 'text'), prompt: String(named(a, 'prompt') ?? 'Search') }; if (ctx.takeSearch) { ctx.takeSearch(ctx.nav.search); ctx.nav.bottom = true; } } return inner();
       case '.toolbar': {
         const c: Ctx = { ...ctx, inList: false, edge: false, bar: this.ios26, font: { ...textStyle('body', ctx.scale), ...(this.ios26 ? { weight: 500 } : {}) }, color: this.ios26 && !ctx.styles.tinted ? systemColor('primary', ctx.dark) : ctx.tint, styles: { labelStyle: new Implicit('iconOnly'), ...ctx.styles } };
         if (v instanceof Closure) for (const it of this.flat(this.interp.build(v), `${path}/bar`)) {
@@ -1565,6 +1816,8 @@ const inoutOf = (b: Binding) => new InOut({ get: () => b.get(), set: (v) => b.se
 const indexes = new WeakMap<Node, number>();
 function withIndex(n: Node, i: number): Node { indexes.set(baseImage(n), i); return n; }
 const indexOf = (n: Node) => indexes.get(baseImage(n));
+const ids = new WeakMap<Node, any>();
+function withId(n: Node, id: any): Node { ids.set(n, id); return n; }
 
 /** Text content of a label-like node, for menus, alerts and accessibility. */
 function plainText(interp: Interp, n: Node): string {
@@ -1608,4 +1861,14 @@ function markdown(text: string): ReactNode {
           : /^`[^`]+`$/.test(p) ? <code key={i}>{p.slice(1, -1)}</code> : p);
 }
 
-
+/** The phase a scrollTransition closure receives. */
+function scrollPhase(t: number) {
+  const p = new Implicit(t < 0 ? 'topLeading' : t > 0 ? 'bottomTrailing' : 'identity', null, null, 'ScrollTransitionPhase');
+  phaseValues.set(p, t);
+  return p;
+}
+/** A GeometryProxy that knows where the view is, for visualEffect. */
+function geometry(p: Place) {
+  const r = (x: number, y: number) => makeRect(x, y, p.self.width, p.self.height);
+  return new Struct('GeometryProxy', { size: new Struct('CGSize', { width: new Dbl(p.self.width), height: new Dbl(p.self.height) }), $frames: { local: r(0, 0), global: r(p.self.left - p.screen.left, p.self.top - p.screen.top), scrollView: r(p.self.left - (p.scroll?.left ?? p.screen.left), p.self.top - (p.scroll?.top ?? p.screen.top)) } });
+}

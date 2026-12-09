@@ -79,7 +79,7 @@ const MAP: Record<string, LucideIcon> = {
 };
 
 // Filled glyphs whose inner strokes must be knocked out of the filled shape.
-const KNOCKOUT = new Set([CheckCircle2, AlertCircle, AlertTriangle, CircleHelp, CircleMinus, CirclePlus, CircleX, Info, Clock, ArrowDownCircle, ArrowRightCircle, ArrowUpCircle, SquareCheck, Settings, CircleUser, Calendar, CircleEllipsis, CirclePlay, CirclePause, CircleStop, CircleArrowLeft, CircleParking, BadgeCheck, ShieldCheck, ShieldAlert, Volleyball, Cog]);
+const KNOCKOUT = new Set([ImageIcon, CheckCircle2, AlertCircle, AlertTriangle, CircleHelp, CircleMinus, CirclePlus, CircleX, Info, Clock, ArrowDownCircle, ArrowRightCircle, ArrowUpCircle, SquareCheck, Settings, CircleUser, Calendar, CircleEllipsis, CirclePlay, CirclePause, CircleStop, CircleArrowLeft, CircleParking, BadgeCheck, ShieldCheck, ShieldAlert, Volleyball, Cog]);
 
 /** Glyphs made only of lines. Filling them would join their ends, so `.fill` draws them thicker. */
 const LINES = new Set([ChartNoAxesColumn, ChartLine]);

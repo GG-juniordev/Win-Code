@@ -126,6 +126,7 @@ async function loadStore(): Promise<StoreConfig> {
 }
 export const resetPurchases = async () => { await api.invoke('preview:send', { type: 'resetPurchases' }); restartPreview(); toast('Simulated purchases removed'); };
 
+const BUNDLED = /\.(mp4|m4v|mov|mp3|m4a|wav|aac|caf|json|txt|csv|geojson|png|jpe?g|gif|webp|pdf)$/i;
 async function loadAssets(tree: FileNode | null): Promise<PreviewAssets> {
   const out: PreviewAssets = { colors: {}, images: {} };
   const catalogs = (n: FileNode | null): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? catalogs(c) : c.name.endsWith('.xcassets') ? [c.path] : []));
@@ -136,7 +137,11 @@ async function loadAssets(tree: FileNode | null): Promise<PreviewAssets> {
       if (file) out.images[item.name] = await api.invoke('fs:readDataUrl', `${item.path}\\${file}`).catch(() => '');
     }
   }
-  return { ...out, ...(await loadStrings()), store: await loadStore() };
+  // Xcode copies a target's other files into the app bundle, flattening folders.
+  const skip = /\.(xcassets|xcodeproj|xcworkspace|lproj)$|^(\.build|\.git|\.wincode|node_modules|build|DerivedData)$/;
+  const shipped = (n: FileNode | null): string[] => (n?.children ?? []).flatMap((c) => (c.dir ? (skip.test(c.name) ? [] : shipped(c)) : BUNDLED.test(c.name) ? [c.path] : []));
+  const bundle = Object.fromEntries(shipped(tree).map((p) => [p.split(/[\\/]/).pop()!, p]));
+  return { ...out, ...(await loadStrings()), store: await loadStore(), bundle };
 }
 
 export interface CatalogItem { name: string; path: string; kind: 'color' | 'image' | 'icon' | 'other'; contents: any }

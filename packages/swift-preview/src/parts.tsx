@@ -33,6 +33,25 @@ export function Clipped({ style, path, children }: { style: CSSProperties; path:
   return <div ref={ref} style={style}>{children}</div>;
 }
 
+/** The area under an iOS 26 tab bar. With `minimize`, scrolling down shrinks the bar, as tabBarMinimizeBehavior does. */
+export function TabArea({ style, minimize, children }: { style: CSSProperties; minimize?: 'onScrollDown' | 'onScrollUp'; children: ReactNode }) {
+  const [small, setSmall] = useState(false);
+  const last = useRef(new WeakMap<EventTarget, number>());
+  return (
+    // Tapping the shrunken bar brings the whole bar back, without choosing a tab.
+    <div style={style} data-min={(minimize && small) || undefined} onPointerDownCapture={small ? (e) => { if ((e.target as Element).closest('.lg-scrub')) { e.stopPropagation(); e.preventDefault(); setSmall(false); } } : undefined} onScrollCapture={minimize && ((e) => {
+      const el = e.target as HTMLElement;
+      if (!el.classList?.contains('sw-scroll') && !el.classList?.contains('sw-list')) return;
+      const was = last.current.get(el) ?? 0;
+      const d = el.scrollTop - was;
+      last.current.set(el, el.scrollTop);
+      if (Math.abs(d) < 2) return;
+      const down = d > 0;
+      setSmall(el.scrollTop > 40 && (minimize === 'onScrollDown' ? down : !down));
+    })}>{children}</div>
+  );
+}
+
 /** Draws again on every step of a TimelineView's schedule. */
 export function Ticker({ from, every, paused, render }: { from: number; every: number; paused: boolean; render: (now: number) => ReactElement }) {
   const [, tick] = useState(0);
@@ -406,7 +425,7 @@ const SNAP = 'translate .5s cubic-bezier(.22, 1.25, .36, 1), scale .45s cubic-be
  * The iOS 26 tab bar, also used for segmented pickers. Press and slide: a glass lens (or plain pill) follows the finger,
  * and the choice is made when it is let go.
  */
-export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, tabs, role = 'tab', inset = 4, label, disabled, style }: { className: string; tint?: string; ink?: string; at: number; onPick: (i: number) => void; surface?: ReactNode; lens: ReactNode; tabs: { key: string; color?: string; content: ReactNode }[]; role?: 'tab' | 'radio'; inset?: number; label?: string; disabled?: boolean; style?: CSSProperties }) {
+export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, tabs, role = 'tab', inset = 4, label, disabled, style }: { className: string; tint?: string; ink?: string; at: number; onPick: (i: number) => void; surface?: ReactNode; lens: ReactNode; tabs: { key: string; color?: string; content: ReactNode; name?: string }[]; role?: 'tab' | 'radio'; inset?: number; label?: string; disabled?: boolean; style?: CSSProperties }) {
   const bar = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLElement>(null);
   const live = useRef({ at, onPick, lens: Boolean(lens) });
@@ -486,7 +505,7 @@ export function GlassTabBar({ className, tint, ink, at, onPick, surface, lens, t
     >
       {surface}
       {at >= 0 && <i ref={pill} className="lg-pill" style={{ width: `calc((100% - ${inset * 2}px) / ${tabs.length})` }}>{lens}</i>}
-      {tabs.map((t, i) => <button key={t.key} type="button" role={role} {...(role === 'tab' ? { 'aria-selected': i === at } : { 'aria-checked': i === at })} disabled={disabled} style={{ color: t.color }} onClick={(e) => { if (e.detail === 0) onPick(i); }}>{t.content}</button>)}
+      {tabs.map((t, i) => <button key={t.key} type="button" role={role} aria-label={t.name} {...(role === 'tab' ? { 'aria-selected': i === at } : { 'aria-checked': i === at })} disabled={disabled} style={{ color: t.color }} onClick={(e) => { if (e.detail === 0) onPick(i); }}>{t.content}</button>)}
     </div>
   );
 }

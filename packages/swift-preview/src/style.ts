@@ -1,5 +1,6 @@
 // Resolves SwiftUI colours, fonts, alignments and animations to CSS.
 import { animation } from './builtins';
+import { meshImage } from './effects';
 import { Binding, Dbl, Implicit, isNum, Node, num, Struct, type CallArg } from './values';
 
 /** A labelled argument. `.constant(x)` becomes a binding here, because controls only know they need one when they read it. */
@@ -46,6 +47,10 @@ const fade = (css: string, opacity: number) => `color-mix(in srgb, ${css} ${Math
 export function color(v: any, c: StyleContext): string | undefined {
   if (v instanceof Implicit) {
     if (v.base) {
+      // `.background.secondary` is the next level of grouped colours; `.foreground.secondary` the next level of text.
+      if (v.base instanceof Implicit && !v.base.base && ['background', 'foreground'].includes(v.base.name) && ['secondary', 'tertiary', 'quaternary'].includes(v.name)) {
+        return v.base.name === 'foreground' ? systemColor(v.name, c.dark) : systemColor(`${v.name === 'quaternary' ? 'tertiary' : v.name}SystemBackground`, c.dark);
+      }
       const base = color(v.base, c);
       if (v.name === 'opacity' && base) return fade(base, num(v.args![0].v));
       return base;
@@ -90,6 +95,14 @@ export function unitPoint(v: any): [number, number] {
 
 /** CSS `background` value for any ShapeStyle. */
 export function fill(v: any, c: StyleContext): string | undefined {
+  if (v instanceof Node && v.kind === 'MeshGradient') {
+    const a = v.args;
+    const points = ((named(a, 'points') ?? []) as any[]).map((p) => (Array.isArray(p) ? [num(p[0]), num(p[1])] : [num(p?.f?.x ?? 0), num(p?.f?.y ?? 0)]) as [number, number]);
+    const colors = ((named(a, 'colors') ?? []) as any[]).map((x) => color(x, c) ?? 'transparent');
+    const [w, h] = [num(named(a, 'width') ?? 2), num(named(a, 'height') ?? 2)];
+    if (points.length !== w * h || colors.length !== w * h) return undefined;
+    return `${meshImage(w, h, points, colors, named(a, 'smoothsColors') !== false)} center / 100% 100%`;
+  }
   const flat = color(v, c);
   const gradient = v instanceof Implicit && v.name === 'gradient' ? `linear-gradient(color-mix(in srgb, ${color(v.base, c)} 82%, white), ${color(v.base, c)})` : undefined;
   if (gradient) return gradient;

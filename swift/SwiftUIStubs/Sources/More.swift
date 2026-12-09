@@ -77,6 +77,8 @@ public struct ShareLink: View {
     public init(item: String) {}
     public init(_ title: some _Title, item: URL) {}
     public init(_ title: some _Title, item: String) {}
+    public init<L: View>(item: URL, subject: Text? = nil, message: Text? = nil, @ViewBuilder label: () -> L) {}
+    public init<L: View>(item: String, subject: Text? = nil, message: Text? = nil, @ViewBuilder label: () -> L) {}
 }
 extension ContentUnavailableView {
     public static var search: ContentUnavailableView { _stub() }

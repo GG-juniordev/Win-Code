@@ -166,6 +166,7 @@ function receive(m: ServerToRuntime) {
       assets = m.assets;
       interp.setStrings(assets.strings ?? {});
       interp.shop.config = assets.store ?? NO_STORE;
+      interp.bundle = Object.fromEntries(Object.entries(assets.bundle ?? {}).map(([name, url]) => [name, `${url}?token=${encodeURIComponent(params.get('token') ?? '')}`]));
       interp.setFiles(m.files);
       loaded = true;
       pendingSentAt = Date.now();

@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Builder, parseIssues, parseTestLine, parseTestList } from '../../src/main/services/build';
+import { Builder, compilerCrash, onlyCrashed, parseIssues, parseTestLine, parseTestList } from '../../src/main/services/build';
 import { Git } from '../../src/main/services/git';
 import { XcodeProject } from '../../src/main/services/pbxproj';
 import { run, Toolchain } from '../../src/main/services/toolchain';
@@ -31,11 +31,16 @@ describe('SwiftUI stubs', () => {
     expect(r.stderr).not.toContain('error:');
     expect(r.code).toBe(0);
   });
-  it.each(['examples/PulseGlassDemo', 'tests/fixtures/Atlas'])('type-check %s without warnings', async (root) => {
+  it.each(['examples/PulseGlassDemo', 'tests/fixtures/Atlas', 'tests/fixtures/Lumen'])('type-check %s without warnings', async (root) => {
     const files = (await readdir(root, { recursive: true })).filter((f) => f.endsWith('.swift')).map((f) => resolve(root, f));
     const r = await toolchain.run('swiftc', ['-typecheck', '-parse-as-library', '-swift-version', '5', ...toolchain.stubFlags(), ...files], dir);
-    expect(r.stderr.match(/.*(error|warning): .*/g) ?? []).toEqual([]);
-    expect(r.code).toBe(0);
+    // Swift for Windows checks itself and crashes on one valid pattern in Lumen; WinCode shows that as a warning where it happened.
+    const crash = compilerCrash(r.stderr);
+    if (crash) expect([crash.file?.split(/[\\/]/).at(-1), onlyCrashed(r.stderr), parseIssues(r.stderr).map((i) => i.severity)]).toEqual(['PhotosView.swift', true, ['warning']]);
+    else {
+      expect(r.stderr.match(/.*(error|warning): .*/g) ?? []).toEqual([]);
+      expect(r.code).toBe(0);
+    }
   });
 });
 

@@ -66,6 +66,8 @@ export class Interp {
   private wrappers = new Set<string>();
   /** Contents of UserDefaults. */
   readonly defaults = new Map<string, any>();
+  /** Addresses of the files the app ships, by name. */
+  bundle: Record<string, string> = {};
 
   constructor(readonly host: Host) {}
 
@@ -676,7 +678,7 @@ export class Interp {
     const d = this.storedDecl(base.t, name);
     if (!d) {
       const c = this.findComputed([base.t], name);
-      if (!c) { if (base.f[`$${name}`] instanceof Binding) base.f[`$${name}`].set(v); else base.f[name] = v; return; }
+      if (!c) { if (base.f[`$${name}`] instanceof Binding) base.f[`$${name}`].set(v); else base.f[name] = v; if (base instanceof Obj) this.host.changed(); return; }
       const scope = new Scope(this.selfScope(base));
       scope.def(c.d.set?.name ?? 'newValue', this.coerce(v, c.d.type));
       if (c.d.set) this.exec(c.d.set.body, scope);

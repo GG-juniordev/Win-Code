@@ -2,6 +2,11 @@
 import { graphicsMethod, NOT_DRAWN, shapeIn } from './canvas';
 import { codableMethod, dataText, decodingDetail, isCodableObject, makeCoder, makeData, NOT_CODABLE, textData } from './codable';
 import { compare, type Interp } from './interp';
+/** The continuous value of a scroll transition phase, set by the renderer. */
+export const phaseValues = new WeakMap<object, number>();
+const phaseValue = (v: object) => phaseValues.get(v) ?? 0;
+const nameOf = (v: any): string => (v instanceof Implicit ? v.name : '');
+import { makePlayer, NOT_MEDIA, playerMethod, readBundle } from './media';
 import { StreamVal } from './stream';
 import {
   Binding, Closure, copy, DateVal, Dbl, Dict, EnumVal, eq, hash, Implicit, InOut, isNum, KeyPath, native, Node, num, Obj, PathVal, Range, SetVal, StateInit, Struct,
@@ -103,6 +108,7 @@ export function builtinCtor(interp: Interp, name: string, args: CallArg[]): any 
       if (arg(args, 'format') !== undefined) return format(a, args.slice(1).filter((x) => x.label !== 'locale').map((x) => x.v), interp);
       if (arg(args, 'repeating') !== undefined) return String(a).repeat(num(arg(args, 'count')));
       if (arg(args, 'localized') !== undefined) return a;
+      if (args[0]?.label === 'contentsOf') { const b = bundled(a); if (b === null) throw new Thrown(new Implicit('fileReadNoSuchFile', [], null, 'CocoaError')); return dataText(new Struct('Data', { bytes: b })) ?? ''; }
       if (args[0]?.label === 'data' || args[0]?.label === 'decoding') return dataText(a) ?? (Array.isArray(a) ? dataText(makeData(a)) : null);
       if (arg(args, 'radix') !== undefined) return num(a).toString(num(arg(args, 'radix')));
       return args.length ? (Array.isArray(a) ? a.join('') : describe(interp, a)) : '';
@@ -118,8 +124,12 @@ export function builtinCtor(interp: Interp, name: string, args: CallArg[]): any 
       return dbl(a === undefined ? 0 : num(a));
     case 'Decimal': return typeof a === 'string' || arg(args, 'string') ? (Number.isFinite(Number(a)) ? new Dbl(Number(a), true) : null) : new Dbl(a === undefined ? 0 : num(a), true);
     case 'NSDecimalNumber': case 'NSNumber': return a;
-    case 'Data': if (arg(args, 'contentsOf') !== undefined) throw new Thrown(new Implicit('fileReadUnknown', [], null, 'CocoaError')); return a instanceof Struct ? a : makeData(args.length ? iterate(interp, a).map(num) : []);
+    case 'Data': if (arg(args, 'contentsOf') !== undefined) { const b = bundled(arg(args, 'contentsOf')); if (b === null) throw new Thrown(new Implicit('fileReadNoSuchFile', [], null, 'CocoaError')); return new Struct('Data', { bytes: b }); } return a instanceof Struct ? a : makeData(args.length ? iterate(interp, a).map(num) : []);
     case 'JSONDecoder': case 'JSONEncoder': return makeCoder(name);
+    case 'AVPlayer': case 'AVQueuePlayer': { const item = arg(args, 'playerItem') ?? (Array.isArray(arg(args, 'items')) ? arg(args, 'items')[0] : undefined); return makePlayer(a instanceof UrlVal ? a.s : item?.f?.url ?? null); }
+    case 'AVPlayerItem': return new Obj('AVPlayerItem', { url: a instanceof UrlVal ? a.s : '' });
+    case 'AVPlayerLooper': { const p = arg(args, 'player'); if (p instanceof Obj && p.f.$) p.f.$.loop = true; return new Obj('AVPlayerLooper', {}); }
+    case 'CMTime': return dbl(num(arg(args, 'seconds') ?? (args.length === 2 && arg(args, 'timescale') !== undefined ? num(a) / num(arg(args, 'timescale')) : a ?? 0)));
     case 'AsyncStream': case 'AsyncThrowingStream': {
       const s = new StreamVal((f, x) => interp.run(() => interp.call(f, x)));
       interp.call(args.at(-1)!.v, [{ v: s.continuation }]);
@@ -171,6 +181,8 @@ export function builtinCtor(interp: Interp, name: string, args: CallArg[]): any 
   }
   return MISSING;
 }
+/** Bytes of a file in the app's bundle, given its URL or path. */
+const bundled = (u: any): string | null => { const s = u instanceof UrlVal ? u.s : typeof u === 'string' ? u : ''; return s.startsWith('/bundle/') ? readBundle(s) : null; };
 const nanNil = (n: number) => (Number.isNaN(n) ? null : n);
 const uuid = () => (globalThis.crypto?.randomUUID?.() ?? 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16))).toUpperCase();
 export function makeRect(x: number, y: number, width: number, height: number) {
@@ -213,6 +225,7 @@ export function builtinStatic(interp: Interp, type: string, name: string, args: 
       const n = num(new Implicit(name));
       return Number.isNaN(n) ? MISSING : type === 'Int' ? n : dbl(n);
     }
+    case 'CMTime': return name === 'zero' ? dbl(0) : name === 'indefinite' ? dbl(Infinity) : MISSING;
     case 'Date': return name === 'now' ? new DateVal(Date.now()) : MISSING;
     case 'Binding': return name === 'constant' ? new Binding(() => first(a), () => {}) : MISSING;
     case 'CGSize': case 'CGPoint': case 'CGRect': return name === 'zero' ? builtinCtor(interp, type, []) : MISSING;
@@ -239,7 +252,7 @@ export function builtinStatic(interp: Interp, type: string, name: string, args: 
     case 'DispatchQueue': return name === 'main' || name === 'global' ? new Struct('_Queue', {}) : MISSING;
     case 'DispatchTime': return dbl(0);
     case 'Locale': return new Struct('_Locale', { identifier: interp.locale });
-    case 'Calendar': case 'UserDefaults': case 'FileManager': case 'Bundle': return new Struct(`_${type}`, {});
+    case 'Calendar': case 'UserDefaults': case 'FileManager': case 'Bundle': return name === 'main' || name === 'standard' || name === 'current' || name === 'default' ? new Struct(`_${type}`, {}) : MISSING;
     case 'ContentUnavailableView': {
       if (name !== 'search') return MISSING;
       const text = String(arg(a, 'text') ?? '');
@@ -398,6 +411,10 @@ export function builtinMember(interp: Interp, v: any, name: string): any {
     if (name === 'degrees') return dbl(v.name === 'radians' ? (n * 180) / Math.PI : n);
     if (name === 'radians') return dbl(v.name === 'radians' ? n : (n * Math.PI) / 180);
   }
+  if (v instanceof Implicit && v.type === 'ScrollTransitionPhase') {
+    if (name === 'isIdentity') return v.name === 'identity';
+    if (name === 'value') return dbl(phaseValue(v));
+  }
   if (v instanceof Implicit && name === 'description') return v.type === 'Angle' ? `${num(first(v.args ?? []) ?? 0)}°` : v.name;
   if (name === 'objectWillChange' && v instanceof Obj) return new Struct('_Publisher', {});
   if (name === 'self') return v;
@@ -463,9 +480,26 @@ export function builtinMethod(interp: Interp, v: any, name: string, args: CallAr
       const found = copy(interp.defaults.get(key) ?? null);
       return found ?? (name === 'bool' ? false : name === 'integer' ? 0 : name === 'double' || name === 'float' ? dbl(0) : null);
     }
+    if (v.t === '_Bundle') {
+      const resource = String(arg(args, 'forResource') ?? a ?? '');
+      const ext = arg(args, 'withExtension') ?? arg(args, 'ofType');
+      const file = ext ? `${resource}.${String(ext).replace(/^\./, '')}` : resource;
+      const url = interp.bundle[file];
+      if (name === 'url') return url ? new UrlVal(url) : null;
+      if (name === 'path') return url ?? null;
+      if (name === 'object') return null;
+    }
+    if (v.t === '_Effect') return new Struct('_Effect', { ops: [...v.f.ops, [name, args]] });
+    if (v.t === 'GeometryProxy' && name === 'frame') {
+      const space = arg(args, 'in') ?? a;
+      const frames = v.f.$frames;
+      const size = v.f.size?.f;
+      return frames?.[nameOf(space)] ?? frames?.global ?? makeRect(0, 0, num(size?.width ?? 0), num(size?.height ?? 0));
+    }
     if (v.t === 'GraphicsContext') { const r = graphicsMethod((f, x) => interp.call(f, x), v, name, args); if (r !== NOT_DRAWN) return r; }
   }
   if (isCodableObject(v)) { const r = codableMethod(interp, v, name, args); if (r !== NOT_CODABLE) return r; }
+  if (v instanceof Obj && v.t === 'AVPlayer') { const r = playerMethod(v, name, args, (x) => num(x), () => interp.host.changed()); if (r !== NOT_MEDIA) return r; }
   if (v instanceof Obj && v.t === '_Continuation') {
     const s = v.f.$.stream as StreamVal;
     if (name === 'yield') { s.push(a); return undefined; }

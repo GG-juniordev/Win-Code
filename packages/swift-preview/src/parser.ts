@@ -822,7 +822,8 @@ class Parser {
           const root = this.t.t === 'id' ? this.ident() : undefined;
           const path: string[] = [];
           while (this.is('.') || this.is('?') || this.is('!')) {
-            if (this.toks[this.p++].v === '.') path.push(this.ident());
+            // `\.0` reads the first element of a tuple.
+            if (this.toks[this.p++].v === '.') path.push(this.t.t === 'int' ? this.toks[this.p++].v : this.ident());
           }
           return at({ k: 'keypath' as const, root, path });
         }

@@ -24,3 +24,8 @@ Write-Host "SwiftUI stubs built in $Out"
     -load-plugin-executable "$plugin#WinCodePreviewMacros" `
     "$PSScriptRoot\StoreKit\StoreKit.swift" -emit-module-path "$Out\StoreKit.swiftmodule"
 if ($LASTEXITCODE) { Write-Host 'StoreKit stub build failed'; exit 1 }
+
+# Video playback, used by VideoPlayer.
+& swiftc -emit-module -wmo -module-name AVKit -parse-as-library -swift-version 5 -I $Out `
+    "$PSScriptRoot\AVKit\AVKit.swift" -emit-module-path "$Out\AVKit.swiftmodule"
+if ($LASTEXITCODE) { Write-Host 'AVKit stub build failed'; exit 1 }

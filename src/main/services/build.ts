@@ -18,13 +18,29 @@ import type { Workspace } from './workspace';
 type Emit = <E extends keyof Events>(event: E, payload: Events[E]) => void;
 
 /** Extracts compiler diagnostics, which the compiler repeats in several places. */
+/**
+ * The Swift toolchain for Windows is built with its internal checks on, and some valid code trips them. Finds where the
+ * compiler was when it stopped, so the crash can be shown there instead of as an unexplained failure.
+ */
+export function compilerCrash(log: string): { file?: string; line?: number; column?: number; check: string } | null {
+  const check = /^Assertion failed: (.+?)(?:, file .*)?\r?$/m.exec(log)?.[1];
+  if (!check) return null;
+  const places = [...log.matchAll(/\bat \[?((?:[A-Za-z]:)?[^\s:[\]()]+\.swift):(\d+):(\d+)/g)];
+  const at = places.at(-1);
+  return { check: check.replace(/&& "/, '(').replace(/"$/, ')'), ...(at ? { file: at[1], line: Number(at[2]), column: Number(at[3]) } : {}) };
+}
+/** True when the only problem in a compiler run is such a crash. */
+export const onlyCrashed = (log: string) => Boolean(compilerCrash(log)) && !parseIssues(log).some((i) => i.severity === 'error');
+
 export function parseIssues(log: string): Issue[] {
   const out = new Map<string, Issue>();
+  const crash = compilerCrash(log);
+  if (crash) out.set('crash', { ...(crash.file ? { file: crash.file, line: crash.line, column: crash.column } : {}), severity: 'warning', source: 'build', message: `The Swift compiler crashed while checking this code, because one of its own internal checks failed (${crash.check}). This is a bug in Swift for Windows, not necessarily in your code, and Xcode may build it fine. Rewriting this expression often avoids it.` });
   for (const m of log.matchAll(/^((?:[A-Za-z]:)?[^\r\n:|]+):(\d+):(\d+): (error|warning|note): (.+?)\r?$/gm)) {
     const i: Issue = { file: m[1], line: Number(m[2]), column: Number(m[3]), severity: m[4] as Severity, message: m[5], source: 'build' };
     out.set(`${i.file}:${i.line}:${i.column}:${i.message}`, i);
   }
-  for (const m of log.matchAll(/^(error|warning): (.+?)\r?$/gm)) if (!/^(emit-module command failed|fatalError|Build failed)|nonzero exit code/.test(m[2])) out.set(m[0], { severity: m[1] as Severity, message: m[2], source: 'build' });
+  for (const m of log.matchAll(/^(error|warning): (.+?)\r?$/gm)) if (!/^(emit-module command failed|fatalError|Build failed|compile command failed due to exception)|nonzero exit code/.test(m[2])) out.set(m[0], { severity: m[1] as Severity, message: m[2], source: 'build' });
   for (const m of log.matchAll(/^lld-link: error: (.+?)\r?$/gm)) out.set(m[0], { severity: 'error', message: m[1], source: 'build' });
   return [...out.values()];
 }
@@ -140,7 +156,8 @@ export class Builder {
     for (const m of modules) {
       if (this.cancelled) return false;
       const args = this.workspace.compilerArgs(m.name, m.files);
-      if (this.previewOnly) ok = (await this.exec(r, 'swiftc', ['-typecheck', ...args])) && ok;
+      // A compiler crash alone is reported as a warning and does not fail the check.
+      if (this.previewOnly) ok = ((await this.exec(r, 'swiftc', ['-typecheck', ...args])) || onlyCrashed(r.log)) && ok;
       else {
         await mkdir(join(p.root, '.wincode', 'build'), { recursive: true });
         ok = (await this.exec(r, 'swiftc', ['-g', release ? '-O' : '-Onone', ...LINKER, ...args, '-o', this.output(m.name)])) && ok;

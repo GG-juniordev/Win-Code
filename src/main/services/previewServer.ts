@@ -1,6 +1,8 @@
 // Serves the preview runtime over HTTP and relays messages between the IDE and runtimes.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
@@ -11,6 +13,12 @@ import type { SourceFile } from '@preview/ast';
 import { firewallFor, type Adapter, type WindowsState } from './windows';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.ttf': 'font/ttf' };
+/** Kinds of files an app may ship in its bundle that the preview can use. */
+const BUNDLE: Record<string, string> = {
+  '.mp4': 'video/mp4', '.m4v': 'video/x-m4v', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.aac': 'audio/aac', '.caf': 'audio/x-caf',
+  '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.csv': 'text/csv; charset=utf-8', '.geojson': 'application/geo+json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf',
+};
+export const isBundleFile = (name: string) => extname(name).toLowerCase() in BUNDLE;
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws:; font-src 'self' data:; base-uri 'none'; form-action 'none'";
 
 interface Client { id: string; name: string; desktop: boolean; address: string; alive: boolean; socket: WebSocket }
@@ -45,6 +53,8 @@ export class PreviewServer {
   private files = new Map<string, SourceFile>();
   private config: PreviewConfig = { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '', accessibility: false };
   private assets: PreviewAssets = { colors: {}, images: {} };
+  /** Bundle files by name, with their paths on disk. */
+  private bundle = new Map<string, string>();
   private ready = false;
 
   constructor(private opts: PreviewServerOptions) { this.token = opts.token ?? newToken(); }
@@ -129,6 +139,7 @@ export class PreviewServer {
       res.end(JSON.stringify({ status: 'ok', clients: this.phones().length, port: this.port }));
       return;
     }
+    if (path.startsWith('/bundle/')) { await this.bundled(req, res, safeDecode(path.slice(8))); return; }
     const file = normalize(['/', '/preview', '/preview/'].includes(path) ? '/preview.html' : safeDecode(path)).replace(/^[\\/]+/, '');
     // Only the runtime page and its hashed assets are public, never the IDE itself.
     if (file.includes('..') || !(file === 'preview.html' || file.startsWith(`assets${sep}`))) { res.writeHead(404).end(); return; }
@@ -139,6 +150,22 @@ export class PreviewServer {
     } catch {
       res.writeHead(404).end();
     }
+  }
+
+  /** Serves a file the app ships, in parts when asked, as video players do. It is project content, so it needs the link's secret. */
+  private async bundled(req: IncomingMessage, res: ServerResponse, name: string) {
+    const file = this.bundle.get(name);
+    if (!this.valid(parseUrl(req.url)?.searchParams.get('token') ?? '') || !file || !isBundleFile(name)) { res.writeHead(404).end(); return; }
+    const size = (await stat(file)).size;
+    const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+    let [start, end] = [0, size - 1];
+    if (range) {
+      [start, end] = range[1] ? [Number(range[1]), range[2] ? Math.min(Number(range[2]), size - 1) : size - 1] : [Math.max(0, size - Number(range[2])), size - 1];
+      if (start > end || start >= size) { res.writeHead(416, { 'content-range': `bytes */${size}` }).end(); return; }
+    }
+    res.writeHead(range ? 206 : 200, { 'content-type': BUNDLE[extname(name).toLowerCase()], 'content-length': end - start + 1, 'accept-ranges': 'bytes', ...(range ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    if (req.method === 'HEAD') { res.end(); return; }
+    createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
   }
 
   /** Asks /health at an address and checks that this server, not another program, replied. */
@@ -183,7 +210,16 @@ export class PreviewServer {
 
   send(m: IdeToServer) {
     switch (m.type) {
-      case 'reset': this.files = new Map(m.files.map((f) => [f.path, f])); this.config = m.config; this.assets = m.assets; this.ready = true; break;
+      case 'reset': {
+        this.files = new Map(m.files.map((f) => [f.path, f]));
+        this.config = m.config;
+        // Clients get addresses, never paths on this computer.
+        this.bundle = new Map(Object.entries(m.assets.bundle ?? {}).filter(([n]) => isBundleFile(n)));
+        this.assets = { ...m.assets, bundle: Object.fromEntries([...this.bundle.keys()].map((n) => [n, `/bundle/${encodeURIComponent(n)}`])) };
+        m = { ...m, assets: this.assets };
+        this.ready = true;
+        break;
+      }
       case 'file': this.files.set(m.file.path, m.file); break;
       case 'removeFile': this.files.delete(m.path); break;
       case 'config': this.config = m.config; break;

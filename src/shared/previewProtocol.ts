@@ -31,6 +31,11 @@ export interface PreviewAssets {
   strings?: Strings;
   sourceLanguage?: string;
   store?: StoreConfig;
+  /**
+   * Files the app ships, such as videos or JSON. The IDE gives their paths on disk; the preview server serves them
+   * and hands phones and the canvas their addresses instead.
+   */
+  bundle?: Record<string, string>;
 }
 
 export type IdeToServer =
