@@ -3,11 +3,14 @@ import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { FileNode, Project, SearchHit, SearchOptions, Target, TemplateId, PackageDependency } from '@shared/types';
+import { detectFramework } from './frameworks/detect';
 import { XcodeProject } from './pbxproj';
 import { templateFiles } from './templates';
 import type { Toolchain } from './toolchain';
 
 const HIDDEN = new Set(['.git', '.build', '.wincode', '.swiftpm', 'node_modules', 'DerivedData', '.DS_Store', 'xcuserdata', '.vs']);
+/** Generated folders of Flutter and React Native projects. A Swift project's own `build` folder stays visible. */
+const FRAMEWORK_HIDDEN = new Set([...HIDDEN, '.dart_tool', 'build', '.gradle', 'Pods', '.expo', '.idea', '.cxx', '.kotlin']);
 const TEXT_LIMIT = 4 << 20;
 
 /**
@@ -47,11 +50,12 @@ export class Workspace {
     const names = await readdir(root);
     projectFile ??= names.filter((n) => n.endsWith('.xcodeproj')).map((n) => join(root, n))[0];
     const isPackage = names.includes('Package.swift');
-    const kind = projectFile ? 'xcodeproj' : isPackage ? 'package' : 'folder';
-    this.project = { root, name: projectFile ? basename(projectFile, '.xcodeproj') : basename(root), kind, projectFile, targets: [], usesSwiftUI: false, trusted };
+    const framework = projectFile || isPackage ? null : await detectFramework(root);
+    const kind = projectFile ? 'xcodeproj' : isPackage ? 'package' : framework?.framework ?? 'folder';
+    this.project = { root, name: projectFile ? basename(projectFile, '.xcodeproj') : basename(root), kind, projectFile, targets: [], usesSwiftUI: false, trusted, ...(framework ? { framework } : {}) };
     await this.refresh();
     this.watcher = watch(root, { recursive: true }, (_, file) => {
-      if (!file || String(file).split(/[\\/]/).some((p) => HIDDEN.has(p))) return;
+      if (!file || String(file).split(/[\\/]/).some((p) => this.hidden.has(p))) return;
       this.pending.add(join(root, String(file)));
       this.timer ??= setTimeout(() => { this.timer = null; const paths = [...this.pending]; this.pending.clear(); this.onChange(paths); }, 120);
     });
@@ -67,9 +71,17 @@ export class Workspace {
     this.project = null;
   }
 
+  /** Folders the navigator, search and file watcher leave out. */
+  private get hidden() { return this.project?.framework ? FRAMEWORK_HIDDEN : HIDDEN; }
+
   /** Re-reads targets and regenerates language server configuration. */
   async refresh(): Promise<Project> {
     const p = this.project!;
+    if (p.framework) {
+      // Flutter and React Native apps are not built with Swift, even though their ios folder has Swift files.
+      p.framework = (await detectFramework(p.root)) ?? p.framework;
+      return p;
+    }
     if (p.kind === 'xcodeproj') p.targets = new XcodeProject(await readFile(join(p.projectFile!, 'project.pbxproj'), 'utf8'), p.root).targets();
     else if (p.kind === 'package' && p.trusted) p.targets = await this.packageTargets(p.root);
     const sources = await this.swiftFiles();
@@ -93,7 +105,7 @@ export class Workspace {
     const out: string[] = [];
     const walk = async (dir: string, depth: number) => {
       for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-        if (HIDDEN.has(e.name) || depth > 12 || out.length > 5000) continue;
+        if (this.hidden.has(e.name) || depth > 12 || out.length > 5000) continue;
         if (e.isDirectory()) await walk(join(dir, e.name), depth + 1);
         else if (e.name.endsWith('.swift') && e.name !== 'Package.swift') out.push(join(dir, e.name));
       }
@@ -134,7 +146,7 @@ export class Workspace {
     if (depth > 12) return node;
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const e of entries) {
-      if (HIDDEN.has(e.name) || e.name.endsWith('.xcodeproj') || e.name.endsWith('.xcworkspace')) continue;
+      if (this.hidden.has(e.name) || e.name.endsWith('.xcodeproj') || e.name.endsWith('.xcworkspace')) continue;
       const path = join(dir, e.name);
       // Bundles such as asset catalogs open in their own editor.
       if (e.isDirectory() && e.name.endsWith('.xcassets')) node.children!.push({ name: e.name, path, dir: false });

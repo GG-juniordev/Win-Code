@@ -1,6 +1,7 @@
 // Types shared by the main process, preload bridge and renderer.
+import type { FrameworkInfo } from './frameworks';
 
-export type ProjectKind = 'xcodeproj' | 'package' | 'folder';
+export type ProjectKind = 'xcodeproj' | 'package' | 'folder' | 'flutter' | 'react-native' | 'expo';
 
 export interface FileNode {
   name: string;
@@ -26,6 +27,8 @@ export interface Project {
   /** True when sources import SwiftUI, so Run uses the preview engine. */
   usesSwiftUI: boolean;
   trusted: boolean;
+  /** Flutter and React Native projects. */
+  framework?: FrameworkInfo;
 }
 
 export interface RecentProject {

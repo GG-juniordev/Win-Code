@@ -3,6 +3,7 @@ import type {
   InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, ProfileResult, Project, RecentProject, SearchHit, SearchOptions, Settings, SizeReport, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState, UpdateState,
 } from './types';
 import type { ServerToIde, IdeToServer } from './previewProtocol';
+import type { FrameworkInfo, SdkInfo, SessionInfo, SessionStart } from './frameworks';
 
 /** Request/response calls from the renderer to the main process. */
 export interface Api {
@@ -127,6 +128,16 @@ export interface Api {
   'cloud:runs': () => CloudRun[];
   'cloud:log': (id: number) => string;
   'cloud:download': (id: number) => string;
+
+  /** The open project's Flutter or React Native details, or null for other projects. */
+  'framework:info': () => FrameworkInfo | null;
+  /** Flutter for Flutter projects, Node.js for React Native ones. */
+  'framework:sdk': () => SdkInfo | null;
+  'session:start': (o: SessionStart) => SessionInfo;
+  'session:stop': (id: string) => void;
+  /** Hot reload, or hot restart when `full` is true. */
+  'session:reload': (id: string, full: boolean) => void;
+  'session:list': () => SessionInfo[];
 }
 
 /** Events pushed from the main process to the renderer. */
@@ -154,6 +165,9 @@ export interface Events {
   'preview:log': { text: string; error: boolean };
   'devices:changed': Device[];
   'devices:log': { text: string };
+  'session:state': SessionInfo;
+  'session:output': { id: string; stream: 'stdout' | 'stderr'; lines: string[] };
+  'session:issues': { id: string; issues: Issue[] };
 }
 
 export type Channel = keyof Api;

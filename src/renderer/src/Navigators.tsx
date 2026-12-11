@@ -235,10 +235,11 @@ function IssueNav() {
   const build = useStore((s) => s.buildIssues);
   const lsp = useStore((s) => s.lspIssues);
   const preview = useStore((s) => s.previewIssues);
+  const session = useStore((s) => s.sessionIssues);
   const lint = useStore((s) => s.lintIssues);
   const [filter, setFilter] = useState('');
   const [onlyErrors, setOnly] = useState(false);
-  const list = allIssues({ buildIssues: build, lspIssues: lsp, previewIssues: preview, lintIssues: lint }).filter((i) => i.message.toLowerCase().includes(filter.toLowerCase()) && (!onlyErrors || i.severity === 'error'));
+  const list = allIssues({ buildIssues: build, lspIssues: lsp, previewIssues: preview, lintIssues: lint, sessionIssues: session }).filter((i) => i.message.toLowerCase().includes(filter.toLowerCase()) && (!onlyErrors || i.severity === 'error'));
   const groups = new Map<string, Issue[]>();
   for (const i of list) { const k = i.file ?? (i.source === 'preview' ? 'Preview' : 'Project'); groups.set(k, [...(groups.get(k) ?? []), i]); }
   return (

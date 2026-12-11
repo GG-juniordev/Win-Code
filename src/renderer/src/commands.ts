@@ -1,5 +1,5 @@
 // Every menu command and its keyboard shortcut. Ctrl stands in for Xcode's Command key.
-import { archive, build, clean, closeProject, debugStep, refreshGit, runApp, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, toggleProfile, updateSettings } from './actions';
+import { archive, build, canReload, clean, closeProject, debugStep, hotReload, previews, refreshGit, runApp, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, toggleProfile, updateSettings } from './actions';
 import { docFor, saveAll, saveDoc, trigger } from './editor';
 import { formatActive } from './formatting';
 import { closeTab, go, openTab, splitEditor } from './navigate';
@@ -56,10 +56,12 @@ export const commands: Record<string, Command> = {
   navigator: { title: 'Navigator', key: 'Ctrl+0', run: () => set((s) => ({ navigatorOpen: !s.navigatorOpen })), checked: () => get().navigatorOpen, enabled: open },
   inspector: { title: 'Inspector', key: 'Ctrl+Alt+0', run: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })), checked: () => get().inspectorOpen, enabled: open },
   debugArea: { title: 'Debug Area', key: 'Ctrl+Shift+Y', run: () => set((s) => ({ debugOpen: !s.debugOpen })), checked: () => get().debugOpen, enabled: open },
-  canvas: { title: 'Canvas', key: 'Ctrl+Alt+Enter', run: () => set((s) => ({ canvasOpen: !s.canvasOpen })), checked: () => get().canvasOpen, enabled: () => Boolean(get().project?.usesSwiftUI) },
+  canvas: { title: 'Canvas', key: 'Ctrl+Alt+Enter', run: () => set((s) => ({ canvasOpen: !s.canvasOpen })), checked: () => get().canvasOpen, enabled: () => previews(get().project) },
   resetPurchases: { title: 'Reset Simulated Purchases', run: () => void resetPurchases(), enabled: () => Boolean(get().project?.usesSwiftUI && get().project?.trusted) },
   audit: { title: 'Audit Accessibility', run: runAudit, enabled: () => Boolean(get().project?.usesSwiftUI && get().project?.trusted) },
-  refreshCanvas: { title: 'Refresh Canvas', key: 'Ctrl+Alt+P', run: restartPreview, enabled: () => Boolean(get().project?.usesSwiftUI) },
+  refreshCanvas: { title: 'Refresh Canvas', key: 'Ctrl+Alt+P', run: () => { if (get().project?.framework) void hotReload(true); else restartPreview(); }, enabled: () => Boolean(get().project?.usesSwiftUI) || canReload() },
+  hotReload: { title: 'Hot Reload', key: 'Ctrl+Shift+R', run: () => void hotReload(false), enabled: canReload },
+  hotRestart: { title: 'Hot Restart', key: 'Ctrl+Alt+Shift+R', run: () => void hotReload(true), enabled: canReload },
   minimap: { title: 'Minimap', key: 'Ctrl+Shift+M', run: () => void updateSettings({ minimap: !get().settings.minimap }), checked: () => get().settings.minimap },
   wrap: { title: 'Wrap Lines', run: () => void updateSettings({ wordWrap: !get().settings.wordWrap }), checked: () => get().settings.wordWrap },
   authors: { title: 'Authors', run: () => set((s) => ({ blame: !s.blame })), checked: () => get().blame, enabled: () => Boolean(get().git?.isRepo) },
@@ -74,7 +76,7 @@ export const commands: Record<string, Command> = {
   build: { title: 'Build', key: 'Ctrl+B', run: () => void build(), enabled: () => open() && !get().busy },
   clean: { title: 'Clean Build Folder', key: 'Ctrl+Shift+K', run: () => void clean(), enabled: () => open() && !get().busy },
   profile: { title: 'Profile', key: 'Ctrl+I', run: () => void toggleProfile(), enabled: () => open() && !get().busy, checked: () => get().recording },
-  stop: { title: 'Stop', key: 'Ctrl+.', run: () => { if (get().busy) void api.invoke('build:stop'); else void stopApp(); }, enabled: () => Boolean(get().running || get().busy) },
+  stop: { title: 'Stop', key: 'Ctrl+.', run: () => { if (get().busy) void api.invoke('build:stop'); else void stopApp(); }, enabled: () => Boolean(get().running || get().busy || (get().session && !['stopped', 'failed'].includes(get().session!.state))) },
   scheme: { title: 'Edit Scheme…', key: 'Ctrl+Shift+,', run: () => set({ dialog: 'scheme' }), enabled: open },
   cloud: { title: 'iOS Cloud Builds…', run: () => set({ dialog: 'cloud' }), enabled: open },
   buildSettings: { title: 'Project Settings', run: () => openTab('settings:'), enabled: () => Boolean(get().project?.projectFile) },
@@ -101,7 +103,7 @@ export const MENUS: [string, (string | null | [string, string[]])[]][] = [
   ['View', ['library', null, ['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
   ['Find', ['findProject', 'find', 'replace']],
   ['Navigate', ['back', 'forward', null, 'definition', 'references', 'line', 'bookmark']],
-  ['Product', ['run', 'test', 'profile', 'archive', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'refreshCanvas', 'audit', 'resetPurchases']],
+  ['Product', ['run', 'test', 'profile', 'archive', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'hotReload', 'hotRestart', 'refreshCanvas', 'audit', 'resetPurchases']],
   ['Debug', ['continue', 'stepOver', 'stepInto', 'stepOut', null, 'breakpoint', 'breakpoints', 'clearConsole']],
   ['Source Control', ['commit', 'pull', 'push']],
   ['Window', ['devices', 'organizer', 'extensions']],

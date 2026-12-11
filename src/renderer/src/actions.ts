@@ -1,5 +1,6 @@
 // Project, build, run and debug actions, and the events that drive them.
-import type { BuildReport, Project, TestCase } from '@shared/types';
+import { frameworkLabel, type SessionInfo } from '@shared/frameworks';
+import type { BuildReport, Device, Project, TestCase } from '@shared/types';
 import { applySettings, closeDoc, openDocs, reloadDoc, saveAll, settle, unsavedFiles } from './editor';
 import { startLanguageServer } from './lsp';
 import { openFile } from './navigate';
@@ -20,7 +21,8 @@ export async function openProject(path: string) {
   try { session = JSON.parse(localStorage.getItem(sessionKey(project.root)) ?? '{}'); } catch { /* Start fresh. */ }
   set({
     project, tree: await api.invoke('fs:tree'), dialog: project.trusted ? null : 'trust', groups: [{ tabs: [], active: null }], activeGroup: 0, buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, reports: [], tests: null, coverage: [], testError: '', console: [],
-    running: null, recording: false, profile: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: project.usesSwiftUI, destination: project.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC,
+    running: null, recording: false, profile: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: previews(project), destination: previews(project) ? simulator(FRAMES[0].id) : THIS_PC,
+    session: null, sessionIssues: project.framework?.warnings ?? [],
     preview: { ...get().preview, selected: 0, selectable: false, accessibility: false, language: '', ios: savedIOS(project.root) },
   });
   void refreshGit();
@@ -38,6 +40,8 @@ export async function trustProject() {
   set({ project: { ...project }, dialog: null });
   await ready(project);
 }
+/** SwiftUI, Flutter and React Native projects show their app on the canvas. */
+export const previews = (project: Project | null | undefined) => Boolean(project?.usesSwiftUI || project?.framework);
 export const simulator = (id: string): Destination => ({ kind: 'simulator', id, name: FRAMES.find((f) => f.id === id)!.name });
 
 function defaultFile(): string | null {
@@ -45,13 +49,16 @@ function defaultFile(): string | null {
   const walk = (n: NonNullable<ReturnType<typeof get>['tree']>) => { for (const c of n.children ?? []) if (c.dir) walk(c); else files.push(c.path); };
   const tree = get().tree;
   if (tree) walk(tree);
+  // Flutter and React Native projects open on their entry point, or else the App component of React Native templates.
+  const entry = get().project?.framework?.entry.replace(/\//g, '\\').toLowerCase();
+  if (entry) return files.find((f) => f.toLowerCase().endsWith(`\\${entry}`)) ?? files.find((f) => /[\\/]App\.[jt]sx?$/.test(f)) ?? null;
   return files.find((f) => /ContentView\.swift$/.test(f)) ?? files.find((f) => /main\.swift$/.test(f)) ?? files.find((f) => f.endsWith('.swift')) ?? null;
 }
 export async function closeProject() {
   if (!(await settle(unsavedFiles()))) return;
   for (const d of openDocs()) closeDoc(d.path);
   void api.invoke('project:close');
-  set({ project: null, tree: null, groups: [{ tabs: [], active: null }], activeGroup: 0, running: null, paused: null, git: null, dialog: null });
+  set({ project: null, tree: null, groups: [{ tabs: [], active: null }], activeGroup: 0, running: null, paused: null, git: null, dialog: null, session: null, sessionIssues: [] });
 }
 export async function refreshTree() {
   const root = get().project?.root;
@@ -101,6 +108,7 @@ export async function runApp() {
   const { project, destination } = get();
   if (!project) return;
   if (destination.kind === 'cloud') { set({ dialog: 'cloud' }); return; }
+  if (project.framework) { await runFramework(project); return; }
   if (get().running) await stopApp();
   set({ console: [], debugOpen: true, debugTab: 'console', stats: [] });
   const r = await job(`Building ${project.name}…`, () => api.invoke('build:run', debugEnabled(), runArgs()));
@@ -111,6 +119,59 @@ export async function runApp() {
   await api.invoke('preview:send', { type: 'restart' });
   configure({ selected: 'app', selectable: false, accessibility: false });
   if (destination.kind === 'device') await previewOnDevice(destination.id);
+}
+
+// MARK: Flutter and React Native
+
+const live = (s: SessionInfo | null): s is SessionInfo => Boolean(s && s.state !== 'stopped' && s.state !== 'failed');
+/** Why a phone cannot run this project yet, or null when it can. */
+export function phoneProblem(project: Project, device: Device): string | null {
+  if (project.framework?.framework !== 'flutter') return `WinCode can’t run ${frameworkLabel(project.framework!.framework)} apps on a phone yet. Use the preview instead.`;
+  if (device.platform !== 'android') return 'Flutter apps run on Android phones from WinCode. Use the preview for iPhone.';
+  if (device.state !== 'ready') return `${device.name} isn’t ready. Unlock it and allow USB debugging.`;
+  return null;
+}
+async function runFramework(project: Project) {
+  const { destination } = get();
+  const device = destination.kind === 'device' ? get().devices.find((d) => d.id === destination.id) : undefined;
+  if (destination.kind === 'device') {
+    const problem = device ? phoneProblem(project, device) : 'That device is no longer connected';
+    if (problem) { toast(problem, true); return; }
+  }
+  await attempt(saveAll());
+  set({ console: [], debugOpen: true, debugTab: 'console', ...(device ? {} : { canvasOpen: true }) });
+  const shown = get().previewPlatform;
+  const start = device ? { mode: 'device' as const, platforms: ['android' as const], deviceId: device.id, deviceName: device.name } : { mode: 'preview' as const, platforms: shown === 'both' ? ['ios' as const, 'android' as const] : [shown] };
+  const session = await attempt(api.invoke('session:start', start));
+  if (session) showSession(session);
+}
+/** Applies saved changes to the running app. A full restart also resets its state. */
+export async function hotReload(full: boolean) {
+  const s = get().session;
+  if (!live(s)) { await runApp(); return; }
+  if (s.state !== 'running') return;
+  await attempt(saveAll());
+  await attempt(api.invoke('session:reload', s.id, full));
+}
+export const canReload = () => { const s = get().session; return Boolean(s && s.state === 'running' && s.supportsReload); };
+
+function showSession(s: SessionInfo) {
+  const current = get().session;
+  // Events from a session that was replaced arrive after the new one has started.
+  if (current && current.id !== s.id && live(current) && s.startedAt < current.startedAt) return;
+  const where = s.mode === 'device' ? s.deviceName ?? 'phone' : 'Preview';
+  const activity = {
+    starting: s.message ?? `Starting ${name()}…`,
+    reloading: s.message ?? `Reloading ${name()}…`,
+    running: s.reloadMs !== undefined ? `Running ${name()} on ${where} · reloaded in ${s.reloadMs} ms` : `Running ${name()} on ${where}`,
+    stopped: `Finished running ${name()}`,
+    failed: `${name()} stopped: ${s.message ?? 'see the console'}`,
+  }[s.state];
+  set({ session: s, activity, running: live(s) ? { name: name(), debug: false, preview: false, pid: 0 } : null });
+  if (s.state === 'failed' && current?.state !== 'failed') {
+    toast(s.message ?? `${name()} stopped`, true);
+    if (get().sessionIssues.some((i) => i.severity === 'error')) set({ navigator: 'issues', navigatorOpen: true });
+  }
 }
 
 /** Keeps a release build in the Organizer. */
@@ -156,6 +217,8 @@ export async function previewOnDevice(id: string) {
 }
 
 export async function stopApp() {
+  const session = get().session;
+  if (live(session)) { await attempt(api.invoke('session:stop', session.id)); return; }
   if (get().running?.preview) {
     if (get().recording) void api.invoke('preview:send', { type: 'profile', on: false });
     set({ running: null, activity: `Finished running ${name()}` });
@@ -266,7 +329,12 @@ export function setupEvents() {
   api.on('crash:saved', (c) => { set((s) => ({ crashes: s.crashes + 1 })); log(`${c.app} crashed: ${c.reason}. The report is in Window › Organizer.\n`, 'error'); });
   api.on('test:coverage', (files) => set((s) => ({ coverage: files.length ? files : s.coverage })));
   api.on('test:update', (t) => set((s) => ({ tests: s.tests?.map((x) => (x.id === t.id ? t : x)) ?? null })));
-  api.on('devices:changed', (devices) => set((s) => ({ devices, ...(s.destination.kind === 'device' && !devices.some((d) => d.id === s.destination.id) ? { destination: s.project?.usesSwiftUI ? simulator(FRAMES[0].id) : THIS_PC } : {}) })));
+  api.on('devices:changed', (devices) => set((s) => ({ devices, ...(s.destination.kind === 'device' && !devices.some((d) => d.id === s.destination.id) ? { destination: previews(s.project) ? simulator(FRAMES[0].id) : THIS_PC } : {}) })));
+  api.on('session:state', showSession);
+  // Output can arrive before the session's first state, so only a different live session's events are ignored.
+  const mine = (id: string) => { const c = get().session; return !c || c.id === id || !live(c); };
+  api.on('session:output', ({ id, stream, lines }) => { if (mine(id)) log(`${lines.join('\n')}\n`, stream, get().project?.framework?.framework === 'flutter' ? 'flutter' : 'metro'); });
+  api.on('session:issues', ({ id, issues }) => { if (mine(id)) set({ sessionIssues: [...(get().project?.framework?.warnings ?? []), ...issues] }); });
   void api.invoke('devices:list').then((devices) => set({ devices }));
 
   let structural = 0;
@@ -280,7 +348,8 @@ export function setupEvents() {
       const changed = before !== JSON.stringify(get().tree);
       if (changed && get().project?.trusted) {
         const project = await api.invoke('project:refresh').catch(() => null);
-        if (project) set({ project });
+        // Installing packages can settle a framework warning.
+        if (project) set((s) => ({ project, sessionIssues: [...(project.framework?.warnings ?? []), ...s.sessionIssues.filter((i) => !s.project?.framework?.warnings.includes(i))] }));
       }
       if (changed || paths.some((p) => /\.xcassets\\/.test(p)) || paths.some((p) => p.endsWith('.swift') && !openDocs().some((d) => d.path === p))) void resetPreview();
     }, 250);

@@ -12,9 +12,12 @@ import { GitHubActions } from './services/cloud';
 import { Framed } from './services/dap';
 import { Extensions } from './services/extensions';
 import { DeviceManager } from './services/devices';
+import { FrameworkEngine } from './services/frameworks/engine';
+import { flutterSdk, nodeSdk } from './services/frameworks/sdk';
 import { Git } from './services/git';
 import { XcodeProject } from './services/pbxproj';
 import { PreviewServer } from './services/previewServer';
+import { ProcessHost } from './services/process/processHost';
 import { locate, Organizer } from './services/organizer';
 import { killTree, Toolchain } from './services/toolchain';
 import { Tools } from './services/tools';
@@ -37,13 +40,16 @@ const emit = <E extends keyof Events>(event: E, payload: Events[E]) => { if (win
 
 const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources');
 const toolchain = new Toolchain(join(resources, 'swiftui'));
-const workspace = new Workspace(toolchain, (paths) => emit('fs:changed', { paths }));
+const workspace = new Workspace(toolchain, (paths) => { emit('fs:changed', { paths }); frameworks.filesChanged(paths); });
 const builder = new Builder(toolchain, workspace, emit);
 const organizer = new Organizer(app.getPath('userData'), toolchain, () => workspace.project);
 builder.organizer = organizer;
 const git = new Git(() => workspace.root);
 const cloud = new GitHubActions(() => { if (!workspace.project) throw new Error('No project is open'); return workspace.project; });
 const preview = new PreviewServer({ assets: join(__dirname, '../renderer'), port: 5179, token: saved.previewToken, onLog: (text, error = false) => emit('preview:log', { text, error }), onMessage: (m) => emit('preview:message', m), onInfo: (i) => emit('preview:info', i) });
+/** Flutter, Metro and Gradle run here, in a job object that ends them if WinCode does. */
+const processes = new ProcessHost((text) => emit('run:output', { text, stream: 'debugger' }));
+const frameworks = new FrameworkEngine(processes, workspace, emit);
 const devices = new DeviceManager(preview, join(app.getPath('userData'), 'tools'), (d) => emit('devices:changed', d), (text) => emit('devices:log', { text }));
 
 const tools = new Tools(join(app.getPath('userData'), 'tools'), toolchain);
@@ -58,7 +64,8 @@ function stopLsp() { const c = lsp?.child; lsp = null; if (c) killTree(c.pid); }
 function startLsp(): boolean {
   stopLsp();
   const p = workspace.project;
-  if (!p?.trusted) return false;
+  // Dart and TypeScript have language servers of their own; sourcekit-lsp only knows Swift.
+  if (!p?.trusted || p.framework) return false;
   const flags = p.kind === 'package'
     ? toolchain.stubFlags().flatMap((f) => ['-Xswiftc', f])
     : ['--default-workspace-type', 'compilationDatabase', '--compilation-db-search-path', '.wincode'];
@@ -75,6 +82,7 @@ const terminals = new Map<number, pty.IPty>();
 let nextTerminal = 1;
 
 function closeProject() {
+  void frameworks.stopAll();
   builder.stop();
   stopLsp();
   for (const t of terminals.values()) t.kill();
@@ -255,6 +263,13 @@ const handlers: Handlers = {
   'cloud:runs': () => cloud.runs(),
   'cloud:log': (id) => cloud.log(id),
   'cloud:download': (id) => cloud.download(id),
+
+  'framework:info': () => frameworks.info(),
+  'framework:sdk': async () => { const f = frameworks.info(); return f ? (f.framework === 'flutter' ? flutterSdk() : nodeSdk()) : null; },
+  'session:start': (o) => frameworks.start(o),
+  'session:stop': (id) => frameworks.stop(id),
+  'session:reload': (id, full) => frameworks.reload(id, full),
+  'session:list': () => frameworks.list(),
 };
 
 for (const [channel, handler] of Object.entries(handlers)) {
@@ -303,5 +318,5 @@ else {
     updates.start();
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => { updates.stop(); closeProject(); builder.dispose(); devices.stop(); preview.stop(); });
+  app.on('will-quit', () => { updates.stop(); closeProject(); builder.dispose(); devices.stop(); preview.stop(); processes.dispose(); });
 }

@@ -3,7 +3,7 @@ import { UpdateButton } from './Updates';
 import { XcodeTooltip } from './Tooltip';
 import type { PreviewServerInfo } from '@shared/types';
 import { ChevronDown, CircleCheck, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, TabletSmartphone, X } from 'lucide-react';
-import { issueCounts, qr, refreshGit, simulator } from './actions';
+import { issueCounts, phoneProblem, previews, qr, refreshGit, simulator } from './actions';
 import { commands, mainMenu } from './commands';
 import { Library } from './Library';
 import { api, attempt, FRAMES, get, set, THIS_PC, useStore, type Destination } from './store';
@@ -14,12 +14,14 @@ const run = (id: string) => () => { const c = commands[id]; if (!c.enabled || c.
 function destinations(): MenuItem[] {
   const s = get();
   const pick = (d: Destination): MenuItem => ({ label: d.name, checked: s.destination.kind === d.kind && s.destination.id === d.id, run: () => set({ destination: d }) });
-  const ui = s.project?.usesSwiftUI;
+  const ui = previews(s.project);
+  // SwiftUI apps preview on any phone; Flutter apps run on Android phones.
+  const usable = (d: (typeof s.devices)[number]) => (s.project?.framework ? !phoneProblem(s.project, d) : Boolean(s.project?.usesSwiftUI));
   return [
     { title: 'Physical Devices' },
     ...(s.devices.length
       ? s.devices.map((d) => ({
-          ...pick({ kind: 'device', id: d.id, name: d.name }), icon: <Icon as={Smartphone} />, disabled: !ui,
+          ...pick({ kind: 'device', id: d.id, name: d.name }), icon: <Icon as={Smartphone} />, disabled: !usable(d),
           note: <span className="flex items-center gap-1.5" style={{ flex: 'none' }}>{d.state !== 'ready' && <em className="not-italic text-tertiary">{d.state === 'untrusted' ? 'Not trusted' : d.state === 'limited' ? 'Network preview' : d.state}</em>}<i className={`dot ${d.state === 'ready' ? 'ok' : 'warn'}`} /><b className="usb">{d.connection === 'usb' ? 'USB' : 'Wi-Fi'}</b></span>,
         }))
       : [{ label: 'No devices connected', disabled: true }]),
@@ -129,9 +131,10 @@ function Activity() {
   const build = useStore((s) => s.buildIssues);
   const lsp = useStore((s) => s.lspIssues);
   const preview = useStore((s) => s.previewIssues);
+  const session = useStore((s) => s.sessionIssues);
   const lint = useStore((s) => s.lintIssues);
   const toast = useStore((s) => s.toast);
-  const { errors, warnings } = issueCounts({ buildIssues: build, lspIssues: lsp, previewIssues: preview, lintIssues: lint });
+  const { errors, warnings } = issueCounts({ buildIssues: build, lspIssues: lsp, previewIssues: preview, lintIssues: lint, sessionIssues: session });
   const show = () => set({ navigator: 'issues', navigatorOpen: true });
   return (
     <div className="capsule activity" role="status" aria-label="Activity">

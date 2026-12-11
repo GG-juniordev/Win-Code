@@ -25,7 +25,7 @@ function Workspace() {
   const nav = useStore((x) => x.navigatorOpen);
   const insp = useStore((x) => x.inspectorOpen);
   const debug = useStore((x) => x.debugOpen);
-  const canvas = useStore((x) => x.canvasOpen && Boolean(x.project?.usesSwiftUI));
+  const canvas = useStore((x) => x.canvasOpen && Boolean(x.project?.usesSwiftUI || x.project?.framework));
   const groups = useStore((x) => x.groups.length);
   const root = useStore((x) => x.project!.root);
   return (

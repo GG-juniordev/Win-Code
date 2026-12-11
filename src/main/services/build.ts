@@ -15,6 +15,7 @@ import { readCoverage, readEvents } from './testing';
 import { killTree, type Toolchain } from './toolchain';
 import { parseBacktrace, type Organizer } from './organizer';
 import { Profiler } from './profiler';
+import { ANSI, clean } from './process/text';
 import { ProcessMonitor } from './windows';
 import type { Workspace } from './workspace';
 
@@ -67,8 +68,6 @@ export function parseTestLine(line: string): TestResult | null {
   const st = /Test (\w+\([^)]*\)|"[^"]+") (passed|failed|skipped)(?: after ([\d.]+) seconds)?/.exec(line);
   return st ? { name: st[1].replace(/"/g, ''), status: st[2] as TestResult['status'], duration: st[3] ? Number(st[3]) : undefined } : null;
 }
-
-const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][A-Z0-9]|[=>])/g;
 
 const EXCEPTIONS: Record<string, string> = { '0xc0000005': 'Access violation: the program used memory it does not own', '0xc000001d': 'The program stopped itself (illegal instruction)', '0xc00000fd': 'Stack overflow', '0xc0000094': 'Division by zero', '0x80000003': 'The program stopped itself (breakpoint trap)' };
 
@@ -408,6 +407,3 @@ export class Builder {
 
   dispose() { this.stop(); this.dap?.kill(); this.monitor?.stop(); }
 }
-
-/** Removes colour codes and normalises line endings in tool output. */
-function clean(text: string): string { return text.replace(ANSI, '').replace(/\r+\n/g, '\n'); }

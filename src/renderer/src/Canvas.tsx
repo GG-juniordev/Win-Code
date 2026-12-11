@@ -6,10 +6,11 @@ import { isRTL, RTL_PSEUDO } from '@preview/localize';
 import { previewOnDevice, simulator } from './actions';
 import { languageName } from './stringCatalog';
 import { configure, restartPreview, runAudit } from './preview';
+import { FrameworkCanvas } from './FrameworkCanvas';
 import { activeTab, FRAMES, get, set, toast, useStore, type DeviceFrame } from './store';
 import { contextMenu, Empty, Icon, IssueIcon, MenuButton, Segmented, Tool } from './ui';
 
-type Variant = { key: string; label: string; query: string; dark: boolean };
+export type Variant = { key: string; label: string; query: string; dark: boolean };
 const TYPE_SIZES: [string, number][] = [['Small', 0.88], ['Large (Default)', 1], ['xxLarge', 1.24], ['Accessibility 2', 1.65]];
 const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/ [AP]M/, '');
 
@@ -23,7 +24,7 @@ function StatusIcons({ color }: { color: string }) {
   );
 }
 
-function Phone({ frame, scale, variant, url }: { frame: DeviceFrame; scale: number; variant: Variant; url: string }) {
+export function Phone({ frame, scale, variant, url }: { frame: DeviceFrame; scale: number; variant: Variant; url: string }) {
   const [time, setTime] = useState(clock);
   const rtl = useStore((s) => s.preview.language === RTL_PSEUDO || isRTL(s.preview.language));
   useEffect(() => { const t = setInterval(() => setTime(clock()), 5000); return () => clearInterval(t); }, []);
@@ -54,6 +55,11 @@ function Phone({ frame, scale, variant, url }: { frame: DeviceFrame; scale: numb
 }
 
 export function Canvas() {
+  const framework = useStore((s) => Boolean(s.project?.framework));
+  return framework ? <FrameworkCanvas /> : <SwiftCanvas />;
+}
+
+function SwiftCanvas() {
   const server = useStore((s) => s.server);
   const preview = useStore((s) => s.preview);
   const previews = useStore((s) => s.previews);

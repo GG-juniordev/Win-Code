@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import type { Bridge } from '@shared/ipc';
 import type { A11yInfo } from '@preview/a11y';
 import type { PreviewConfig } from '@shared/previewProtocol';
+import type { PreviewPlatform, SessionInfo } from '@shared/frameworks';
 import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileCoverage, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type ProfileResult, type Project, type Settings, type TestCase, type InstalledExtension, type UpdateState } from '@shared/types';
 
 declare global { interface Window { wincode: Bridge } }
@@ -92,6 +93,12 @@ export interface State {
   previewError: string;
   unsupported: string[];
   latency: number | null;
+  /** The Flutter or React Native app WinCode is running, in the preview or on a phone. */
+  session: SessionInfo | null;
+  /** Problems reported by the running session, and the project’s framework warnings. */
+  sessionIssues: Issue[];
+  /** Which platform the canvas imitates for Flutter and React Native projects. */
+  previewPlatform: PreviewPlatform | 'both';
 
   git: GitStatus | null;
   lspReady: boolean;
@@ -110,6 +117,7 @@ export const useStore = create<State>(() => ({
   tests: null, coverage: [], testError: '', breakpoints: [], breakpointsOn: true, bookmarks: [],
   running: null, paused: null, stats: [], frames: [], recording: false, update: { status: 'idle', current: '' }, crashes: 0, spoken: null, profile: null, console: [],
   destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '', accessibility: false }, languages: [], previews: [], previewError: '', unsupported: [], latency: null,
+  session: null, sessionIssues: [], previewPlatform: (localStorage.getItem('previewPlatform') as PreviewPlatform | 'both' | null) ?? 'ios',
   git: null, lspReady: false, toast: null, question: null,
 }));
 
@@ -150,11 +158,11 @@ export function log(text: string, kind: ConsoleLine['kind'], origin?: string) {
 }
 
 // Selectors return stable primitives or stored references, so derived lists are computed by callers.
-export const allIssues = (s: Pick<State, 'buildIssues' | 'lspIssues' | 'previewIssues' | 'lintIssues'>): Issue[] => {
+export const allIssues = (s: Pick<State, 'buildIssues' | 'lspIssues' | 'previewIssues' | 'lintIssues'> & { sessionIssues?: Issue[] }): Issue[] => {
   const live = Object.values(s.lspIssues).flat();
   const covered = new Set(Object.keys(s.lspIssues).map((f) => f.toLowerCase()));
   // The language server is fresher than the last build for files it has checked.
-  return [...live, ...s.buildIssues.filter((i) => i.severity !== 'note' && (i.source === 'test' || !(i.file && covered.has(i.file.toLowerCase())))), ...s.previewIssues, ...Object.values(s.lintIssues).flat()];
+  return [...live, ...s.buildIssues.filter((i) => i.severity !== 'note' && (i.source === 'test' || !(i.file && covered.has(i.file.toLowerCase())))), ...s.previewIssues, ...(s.sessionIssues ?? []), ...Object.values(s.lintIssues).flat()];
 };
 
 export const activeTab = (s: State): string | null => s.groups[s.activeGroup]?.active ?? null;

@@ -151,6 +151,7 @@ function CodeEditor({ path }: { path: string }) {
   const lsp = useStore((s) => s.lspIssues);
   const build = useStore((s) => s.buildIssues);
   const preview = useStore((s) => s.previewIssues);
+  const session = useStore((s) => s.sessionIssues);
   const lint = useStore((s) => s.lintIssues);
   const tests = useStore((s) => s.tests);
   const coverage = useStore((s) => s.coverage);
@@ -230,7 +231,7 @@ function CodeEditor({ path }: { path: string }) {
 
   useEffect(() => { ref.current?.updateOptions(editorOptions()); minimap.current = null; fitMinimap(); }, [settings]);
 
-  const issues = allIssues({ lspIssues: lsp, buildIssues: build, previewIssues: preview, lintIssues: lint }).filter((i) => i.file?.toLowerCase() === path.toLowerCase() && i.line);
+  const issues = allIssues({ lspIssues: lsp, buildIssues: build, previewIssues: preview, lintIssues: lint, sessionIssues: session }).filter((i) => i.file?.toLowerCase() === path.toLowerCase() && i.line);
   const current = paused?.frames[paused.frame];
 
   useEffect(() => {
