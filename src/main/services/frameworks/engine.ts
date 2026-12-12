@@ -27,10 +27,14 @@ export class FrameworkEngine {
   private sessions = new Map<string, Session>();
   private batcher: OutputBatcher;
   private reloadTimer: NodeJS.Timeout | null = null;
+  private watchers = new Set<(info: SessionInfo) => void>();
 
   constructor(private host: ProcessHost, private workspace: Workspace, private emit: Emit) {
     this.batcher = new OutputBatcher((id, stream, lines) => this.emit('session:output', { id, stream, lines }));
   }
+
+  /** Calls `f` with each session's state as it changes. Returns the function that stops it. */
+  watch(f: (info: SessionInfo) => void): () => void { this.watchers.add(f); return () => this.watchers.delete(f); }
 
   info(): FrameworkInfo | null { return this.workspace.project?.framework ?? null; }
   list(): SessionInfo[] { return [...this.sessions.values()].map((s) => ({ ...s.info })); }
@@ -45,7 +49,7 @@ export class FrameworkEngine {
     const ctx: SessionContext = {
       root: p.root, info: p.framework,
       events: {
-        state: (info) => { this.batcher.drain(); this.emit('session:state', info); },
+        state: (info) => { this.batcher.drain(); this.emit('session:state', info); for (const w of this.watchers) w(info); },
         output: (id, stream, line) => this.batcher.push(id, stream, line),
         issues: (id, issues) => this.emit('session:issues', { id, issues }),
       },

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { XcodeTooltip } from './Tooltip';
-import { Cloud, Search, Smartphone, Download, ExternalLink } from 'lucide-react';
+import { Cloud, Search, Smartphone, Download, ExternalLink, Wifi, Apple } from 'lucide-react';
 import type { CloudRun, CloudStatus, DriverHealth, FileNode, ToolchainInfo } from '@shared/types';
-import { closeProject, debugEnabled, previewOnDevice, refreshTree, runArgs, trustProject, updateSettings } from './actions';
+import { closeProject, debugEnabled, installIpaOn, phoneProblem, previewOnDevice, refreshTree, runArgs, runOnPhone, trustProject, updateSettings } from './actions';
+import { DeployDialog, IphoneSetup, PairAndroid } from './RunOnPhone';
 import { IOSPicker } from './Canvas';
 import { commands } from './commands';
 import { workspaceSymbols } from './lsp';
@@ -14,8 +15,8 @@ import { ExtensionsWindow } from './Extensions';
 import { OrganizerWindow } from './Organizer';
 import { UpdateWindow } from './Updates';
 import { NewProject } from './Welcome';
+import { defaultTemplate, fileName, templatesFor } from './fileTemplates';
 import { EmulatorSetupDialog } from './simulator/EmulatorSetup';
-import { IconMakerDialog } from './IconMaker';
 import { newStore } from './StoreKitEditor';
 import { Check, Empty, FileIcon, Icon, Modal, Row, Section, Segmented } from './ui';
 
@@ -32,39 +33,42 @@ export function Dialogs() {
     case 'trust': return <Trust />;
     case 'shortcuts': return <Shortcuts />;
     case 'cloud': return <CloudBuilds />;
+    case 'deploy': return <DeployDialog />;
     case 'update': return <UpdateWindow />;
     case 'organizer': return <OrganizerWindow />;
     case 'extensions': return <ExtensionsWindow />;
     case 'scheme': return <Scheme />;
     case 'emulator-setup': return <EmulatorSetupDialog />;
-    case 'icon-maker': return <IconMakerDialog />;
     default: return null;
   }
 }
 
 // MARK: Creating
 
-const FILES: [string, string, (n: string) => string][] = [
-  ['SwiftUI View', 'swift', (n) => `import SwiftUI\n\nstruct ${n}: View {\n    var body: some View {\n        Text("Hello, World!")\n    }\n}\n\n#Preview {\n    ${n}()\n}\n`],
-  ['Swift File', 'swift', () => 'import Foundation\n'],
-  ['Observable Model', 'swift', (n) => `import Foundation\nimport Observation\n\n@Observable\nfinal class ${n} {\n}\n`],
-  ['Swift Testing Suite', 'swift', (n) => `import Testing\n\n@Suite struct ${n} {\n    @Test func example() {\n        #expect(true)\n    }\n}\n`],
-  ['String Catalog', 'xcstrings', () => '{\n  "sourceLanguage" : "en",\n  "strings" : {\n\n  },\n  "version" : "1.0"\n}'],
-  ['StoreKit Configuration', 'storekit', () => newStore()],
-  ['Asset Catalog', 'xcassets', () => ''], ['Empty File', '', () => ''],
-];
 function NewFile() {
-  const [kind, setKind] = useState(get().project?.usesSwiftUI ? 0 : 1);
+  const project = get().project;
+  const tree = get().tree;
+  const templates = useMemo(() => templatesFor(project, tree), [project, tree]);
+  const [kind, setKind] = useState(() => defaultTemplate(project, templates));
   const [name, setName] = useState('');
-  const folders = useMemo(() => { const out: string[] = []; const walk = (n: FileNode) => { out.push(n.path); n.children?.filter((c) => c.dir).forEach(walk); }; if (get().tree) walk(get().tree!); return out; }, []);
+  const folders = useMemo(() => { const out: string[] = []; const walk = (n: FileNode) => { out.push(n.path); n.children?.filter((c) => c.dir).forEach(walk); }; if (tree) walk(tree); return out; }, [tree]);
   const tab = activeTab(get());
-  const [dir, setDir] = useState(isFile(tab) && folders.includes(dirName(tab)) ? dirName(tab) : folders.find((f) => /\\Sources\\[^\\]+$/.test(f)) ?? folders[1] ?? folders[0]);
+  const root = folders[0] ?? '';
+  /** The folder files of this kind usually go in, when the project has it. */
+  const usual = (t: number) => { const f = templates[t]?.folder; return f ? folders.find((d) => d.toLowerCase() === `${root}\\${f}`.toLowerCase()) : undefined; };
+  const [dir, setDir] = useState(() => (isFile(tab) && folders.includes(dirName(tab)) ? dirName(tab) : usual(kind) ?? folders.find((f) => /\\Sources\\[^\\]+$/.test(f)) ?? (project?.framework ? root : folders[1]) ?? root));
+  const choose = (t: number) => { setKind(t); const u = usual(t); if (u && !(isFile(tab) && dirName(tab) === dir)) setDir(u); };
+  const template = templates[kind];
   const create = async () => {
-    const [, ext, body] = FILES[kind];
-    const base = ext && name.endsWith(`.${ext}`) ? name.slice(0, -ext.length - 1) : name;
+    const { ext } = template;
+    let base = ext && name.endsWith(`.${ext}`) ? name.slice(0, -ext.length - 1) : name;
     if (/[\\/:*?"<>|]/.test(base)) { toast('That name contains characters Windows does not allow', true); return; }
+    const symbol = base.replace(/\W/g, '_');
+    // Dart names files in snake_case; the class inside keeps the name as typed.
+    if (ext === 'dart') base = fileName.snake(base);
     const path = `${dir}\\${base}${ext ? `.${ext}` : ''}`;
-    const ok = await attempt((ext === 'xcassets' ? api.invoke('fs:create', `${path}\\Contents.json`, false, '{\n  "info" : { "author" : "xcode", "version" : 1 }\n}\n') : api.invoke('fs:create', path, false, body(base.replace(/\W/g, '_')))).then(() => true));
+    const body = ext === 'storekit' ? newStore() : template.body(symbol);
+    const ok = await attempt((ext === 'xcassets' ? api.invoke('fs:create', `${path}\\Contents.json`, false, '{\n  "info" : { "author" : "xcode", "version" : 1 }\n}\n') : api.invoke('fs:create', path, false, body)).then(() => true));
     if (!ok) return;
     close();
     await refreshTree();
@@ -73,8 +77,8 @@ function NewFile() {
   return (
     <Modal title="New File" width={460} footer={<><button type="button" className="button" onClick={close}>Cancel</button><button type="button" className="button primary" disabled={!name} onClick={() => void create()}>Create</button></>}>
       <form className="grid gap-2 p-4" onSubmit={(e) => { e.preventDefault(); if (name) void create(); }}>
-        <Row name="Template"><select className="field w-full" aria-label="Template" value={kind} onChange={(e) => setKind(Number(e.target.value))}>{FILES.map(([t], i) => <option key={t} value={i}>{t}</option>)}</select></Row>
-        <Row name="Name"><input autoFocus className="field w-full" aria-label="File name" value={name} onChange={(e) => setName(e.target.value)} /></Row>
+        <Row name="Template"><select className="field w-full" aria-label="Template" value={kind} onChange={(e) => choose(Number(e.target.value))}>{templates.map((t, i) => <option key={t.title} value={i}>{t.title}</option>)}</select></Row>
+        <Row name="Name"><input autoFocus className="field w-full" aria-label="File name" placeholder={template?.ext === 'dart' ? 'ProfileCard' : template?.ext === 'swift' || /sx$/.test(template?.ext ?? '') ? 'ContentView' : 'name'} value={name} onChange={(e) => setName(e.target.value)} /></Row>
         <Row name="Group"><select className="field w-full" aria-label="Group" value={dir} onChange={(e) => setDir(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f === folders[0] ? baseName(f) : f.slice(folders[0].length + 1)}</option>)}</select></Row>
         <button type="submit" hidden />
       </form>
@@ -152,6 +156,9 @@ function Devices() {
   const devices = useStore((s) => s.devices);
   const server = useStore((s) => s.server);
   const ui = useStore((s) => s.project?.usesSwiftUI);
+  const project = useStore((s) => s.project);
+  const pane = useStore((s) => s.devicesPane);
+  const show = (p: 'device' | 'pair' | 'iphone') => set({ devicesPane: p });
   const [selected, setSelected] = useState<string | null>(devices[0]?.id ?? null);
   const [health, setHealth] = useState<DriverHealth[]>([]);
   const [log, setLog] = useState('');
@@ -159,7 +166,7 @@ function Devices() {
   const ref = useRef<HTMLPreElement>(null);
   const d = devices.find((x) => x.id === selected) ?? devices[0];
   useEffect(() => { void api.invoke('devices:health').then(setHealth); }, [devices]);
-  useEffect(() => { const off = api.on('devices:log', ({ text }) => setLog((l) => (l + text).slice(-60_000))); return () => { off(); void api.invoke('devices:stopLog'); }; }, []);
+  useEffect(() => { const off = api.on('devices:log', ({ text }) => setLog((l) => (l + text).slice(-60_000))); return () => { off(); void api.invoke('devices:stopLog'); set({ devicesPane: 'device' }); }; }, []);
   useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [log]);
   const toggleLog = async () => { if (logging) { await api.invoke('devices:stopLog'); setLogging(false); } else { setLog(''); if (await attempt(api.invoke('devices:startLog', d!.id).then(() => true))) setLogging(true); } };
   const state = { ready: 'Connected', unauthorized: 'Allow USB debugging on the phone', offline: 'Offline', untrusted: 'Unlock the iPhone and tap Trust', limited: 'Detected by Windows; Apple Devices isn’t connected to it' };
@@ -168,15 +175,20 @@ function Devices() {
       <div className="grid h-full grid-cols-[220px_minmax(0,1fr)]">
         <div className="scroll list border-r border-divider py-1">
           <div className="heading">Connected</div>
-          {devices.map((x) => <button key={x.id} type="button" className={`row ${x.id === d?.id ? 'selected' : ''}`} style={{ paddingLeft: 10, height: 34 }} onClick={() => { setSelected(x.id); setLogging(false); void api.invoke('devices:stopLog'); }}><Icon as={Smartphone} size={18} /><span className="label">{x.name}<br /><span className="meta">{x.platform === 'ios' ? 'iOS' : 'Android'} {x.osVersion}</span></span><i className={`dot ${x.state === 'ready' ? 'ok' : 'warn'}`} /></button>)}
+          {devices.map((x) => <button key={x.id} type="button" className={`row ${pane === 'device' && x.id === d?.id ? 'selected' : ''}`} style={{ paddingLeft: 10, height: 34 }} onClick={() => { setSelected(x.id); show('device'); setLogging(false); void api.invoke('devices:stopLog'); }}><Icon as={Smartphone} size={18} /><span className="label">{x.name}<br /><span className="meta">{x.platform === 'ios' ? 'iOS' : 'Android'} {x.osVersion}</span></span><i className={`dot ${x.state === 'ready' ? 'ok' : 'warn'}`} /></button>)}
           {!devices.length && <p className="px-3 py-1 text-tertiary">Connect a phone with a USB cable</p>}
+          <div className="heading">Set Up</div>
+          <button type="button" className={`row ${pane === 'pair' ? 'selected' : ''}`} style={{ paddingLeft: 10 }} onClick={() => show('pair')}><Icon as={Wifi} size={15} /><span className="label">Pair Android over Wi-Fi</span></button>
+          <button type="button" className={`row ${pane === 'iphone' ? 'selected' : ''}`} style={{ paddingLeft: 10 }} onClick={() => show('iphone')}><Icon as={Apple} size={15} /><span className="label">iPhone Setup</span></button>
           <div className="heading">Preview Clients</div>
           {server?.clients.filter((c) => !c.desktop).map((c) => <div key={c.id} className="row" style={{ paddingLeft: 10 }}><i className="dot ok" /><span className="label">{c.name} <span className="meta">{c.address}</span></span></div>)}
         </div>
         <div className="flex min-h-0 flex-col">
-          {d && <Section title={d.name}><Row name="Model">{d.model}</Row><Row name="System">{d.platform === 'ios' ? 'iOS' : 'Android'} {d.osVersion || '—'}</Row><Row name="Identifier">{d.id}</Row><Row name="Status">{state[d.state]} <b className="usb">{d.connection === 'usb' ? 'USB' : 'Wi-Fi'}</b></Row><Row name="Tunnel"><span className="inline-flex items-center gap-1.5"><i className={`dot ${d.tunnel === 'active' ? 'ok' : d.tunnel === 'error' ? 'bad' : ''}`} />{d.tunnelDetail ?? 'Not started'}</span></Row><div className="flex gap-2 pl-[86px]"><button type="button" className="button primary" disabled={!ui || (d.platform === 'android' && d.state !== 'ready')} onClick={() => { close(); void previewOnDevice(d.id); }}>Preview on Device</button><button type="button" className="button" onClick={() => void toggleLog()}>{logging ? 'Stop Log' : 'Open Console'}</button></div></Section>}
-          <Section title="Driver Health">{health.map((h) => <div key={h.id} className="flex items-start gap-2"><i className={`dot mt-1 ${h.ok ? 'ok' : h.id === 'pymobiledevice3' ? '' : 'warn'}`} /><span className="min-w-0"><b className="font-medium">{h.label}</b><br /><span className="select-text break-words text-[11px] text-secondary">{h.detail}</span></span></div>)}</Section>
-          <pre ref={ref} className="console scroll m-0" style={{ fontSize: 11 }} aria-label="Device log">{log || (logging ? 'Waiting for log messages…' : '')}</pre>
+          {pane === 'pair' && <div className="scroll min-h-0"><PairAndroid /></div>}
+          {pane === 'iphone' && <div className="scroll min-h-0"><IphoneSetup /></div>}
+          {pane === 'device' && d && <Section title={d.name}><Row name="Model">{d.model}</Row><Row name="System">{d.platform === 'ios' ? 'iOS' : 'Android'} {d.osVersion || '—'}</Row><Row name="Identifier">{d.id}</Row><Row name="Status">{state[d.state]} <b className="usb">{d.connection === 'usb' ? 'USB' : 'Wi-Fi'}</b></Row><Row name="Tunnel"><span className="inline-flex items-center gap-1.5"><i className={`dot ${d.tunnel === 'active' ? 'ok' : d.tunnel === 'error' ? 'bad' : ''}`} />{d.tunnelDetail ?? 'Not started'}</span></Row><div className="flex flex-wrap gap-2 pl-[86px]">{project && <button type="button" className="button primary" disabled={Boolean(phoneProblem(project, d))} title={phoneProblem(project, d) ?? undefined} onClick={() => { set({ destination: { kind: 'device', id: d.id, name: d.name } }); void runOnPhone(d.id); }}>Run on Device</button>}{d.platform === 'ios' && <button type="button" className="button" disabled={!project} onClick={() => void installIpaOn(d.id)}>Install an .ipa…</button>}{ui && <button type="button" className="button" disabled={d.platform === 'android' && d.state !== 'ready'} onClick={() => { close(); void previewOnDevice(d.id); }}>Preview on Device</button>}<button type="button" className="button" onClick={() => void toggleLog()}>{logging ? 'Stop Log' : 'Open Console'}</button></div></Section>}
+          {pane === 'device' && <><Section title="Driver Health">{health.map((h) => <div key={h.id} className="flex items-start gap-2"><i className={`dot mt-1 ${h.ok ? 'ok' : h.id === 'pymobiledevice3' ? '' : 'warn'}`} /><span className="min-w-0"><b className="font-medium">{h.label}</b><br /><span className="select-text break-words text-[11px] text-secondary">{h.detail}</span></span></div>)}</Section>
+          <pre ref={ref} className="console scroll m-0" style={{ fontSize: 11 }} aria-label="Device log">{log || (logging ? 'Waiting for log messages…' : '')}</pre></>}
         </div>
       </div>
     </Modal>

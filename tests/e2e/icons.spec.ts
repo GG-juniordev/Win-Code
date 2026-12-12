@@ -1,6 +1,7 @@
-// The app icon editor: an image on a background, previewed in each launcher's shape, written into a Flutter app's iOS,
-// Android and web folders and a Swift app's asset catalog, and shown at once on the canvas's simulated home screens.
-// The Flutter part runs the app on the canvas, so it is skipped when Flutter is not installed.
+// The Icon Composer (Liquid Composer's editor): found on the home page and in the toolbar, it composes a Liquid Glass
+// icon from artwork, exports every size to a folder, writes the icon into a Flutter app's iOS, Android and web folders
+// and a Swift app's asset catalog, keeps each project's document, and shows the icon on the canvas's home screens.
+// The home-screen part runs the app on the canvas, so it is skipped when Flutter is not installed.
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -37,20 +38,20 @@ const open = async (root: string) => {
   await page.keyboard.press('Control+O');
   await page.getByRole('dialog', { name: 'Trust This Project?' }).getByRole('button', { name: 'Trust and Open' }).click();
 };
-/** Pure red and pure green pixels on a phone's screen, as the canvas draws it: the test icon's dot and background. */
+/** Red and cyan pixels on a phone's screen, as the canvas draws it: the test icon's glass-shaded dot and the composer's default background. */
 const iconPixels = (platform: Platform) => app!.evaluate(async ({ BrowserWindow, webContents }, p) => {
   const wc = webContents.getAllWebContents().find((w) => w.getURL().includes(`wincode_platform=${p}`));
   const view = wc && BrowserWindow.getAllWindows()[0].contentView.children.find((v) => (v as Electron.WebContentsView).webContents === wc);
-  if (!wc || !view) return { red: 0, green: 0 };
+  if (!wc || !view) return { red: 0, cyan: 0 };
   const { width, height } = view.getBounds();
   const px = (await wc.capturePage({ x: 0, y: 0, width, height })).toBitmap();
-  let red = 0, green = 0;
+  let red = 0, cyan = 0;
   for (let i = 0; i < px.length; i += 4) {
     const [b, g, r] = [px[i], px[i + 1], px[i + 2]];
-    if (r > 220 && g < 50 && b < 50) red++;
-    if (g > 220 && r < 50 && b < 50) green++;
+    if (r > 170 && g < 90 && b < 90) red++;
+    if (r < 80 && g > 170 && b > 170) cyan++;
   }
-  return { red, green };
+  return { red, cyan };
 }, platform);
 const report = (platform: Platform) => app!.evaluate(({ webContents }, p) => webContents.getAllWebContents().find((w) => w.getURL().includes(`wincode_platform=${p}`))?.getTitle() ?? null, platform).catch(() => null);
 
@@ -63,73 +64,89 @@ test.beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'wincode-icons-')); });
 test.afterEach(async () => { await app?.close().catch(() => {}); app = undefined; });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
 
-test('makes an icon, writes it into a Flutter app, and shows it on the phones at once', async () => {
-  test.skip(!flutter, 'Flutter is not installed');
-  test.setTimeout(600_000);
-  const root = join(dir, 'flutter_preview');
+/** Adds artwork to the composer, as the + button in Layers does. */
+const addArt = (file: string) => page.locator('.lc input[type="file"][accept*="image/png"]').setInputFiles(file);
+const composer = () => page.getByRole('region', { name: 'Icon Composer' });
+/** A Flutter app's iOS and Android folders, with the icon set its template makes. */
+function flutterApp(name: string) {
+  const root = join(dir, name);
   cpSync('tests/fixtures/FlutterPreview', root, { recursive: true });
-  // The iOS and Android folders a Flutter app has, with the icon sets its template makes.
   put(root, 'ios/Runner.xcodeproj/project.pbxproj', 'ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;');
   put(root, 'ios/Runner/Assets.xcassets/Contents.json', '{ "info": { "version": 1, "author": "xcode" } }');
   put(root, 'ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json', JSON.stringify({ images: [{ size: '1024x1024', idiom: 'ios-marketing', filename: 'Icon-App-1024x1024@1x.png', scale: '1x' }] }));
   put(root, 'android/app/src/main/AndroidManifest.xml', '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <application\n        android:label="flutter_preview"\n        android:icon="@mipmap/ic_launcher">\n    </application>\n</manifest>\n');
   mkdirSync(join(root, 'android/app/src/main/res/mipmap-hdpi'), { recursive: true });
-  await logo(join(dir, 'logo.png'));
+  return root;
+}
 
+test('opens from the home page, composes an icon and exports every size to a folder', async () => {
+  await logo(join(dir, 'logo.png'));
+  await launch();
+  // The home page shows the Icon Composer under its actions.
+  const tile = page.getByRole('main').getByRole('button', { name: /Icon Composer/ });
+  await expect(tile).toBeVisible();
+  await expect(tile).toContainText('Ctrl+Alt+I');
+  await page.screenshot({ path: 'out/shots/welcome.png' });
+  await tile.click();
+  await expect(composer()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'WinCode' })).toBeHidden();
+  // Without a project there is nothing to write into, so it exports to a folder.
+  await expect(composer().getByRole('button', { name: 'Use as App Icon' })).toHaveCount(0);
+  await composer().getByRole('button', { name: 'Export Icon Sets…' }).click();
+  await expect(composer().getByRole('status')).toContainText('Add artwork first');
+
+  await addArt(join(dir, 'logo.png'));
+  await expect(composer().getByRole('button', { name: 'Remove logo' })).toBeAttached();
+  await page.screenshot({ path: 'out/shots/icon-composer.png' });
+  const out = join(dir, 'export');
+  mkdirSync(out);
+  await answer(out);
+  await composer().getByRole('button', { name: 'Export Icon Sets…' }).click();
+  await expect(composer().getByRole('status')).toContainText(/^Wrote \d+ icon files to /);
+  expect(await size(join(out, 'ios/App Store.png'))).toEqual({ width: 1024, height: 1024, channels: 3 });
+  expect(await size(join(out, 'android/Play Store.png'))).toMatchObject({ width: 512 });
+  expect(existsSync(join(out, 'android/res/mipmap-xxxhdpi/ic_launcher_monochrome.png'))).toBe(true);
+  // The App Store icon is square, unmasked and lit: its corners are the background, its middle the red artwork.
+  const { data } = await sharp(join(out, 'ios/App Store.png')).raw().toBuffer({ resolveWithObject: true });
+  const at = (x: number, y: number) => [...data.subarray((y * 1024 + x) * 3, (y * 1024 + x) * 3 + 3)];
+  expect(at(2, 2).some((v) => v > 0)).toBe(true);
+  const [r, g, b] = at(512, 512);
+  expect(r).toBeGreaterThan(g + 60);
+  expect(r).toBeGreaterThan(b + 60);
+
+  // Closing returns to the home page; the document is kept for next time.
+  await composer().getByRole('button', { name: 'Close the Icon Composer' }).click();
+  await expect(page.getByRole('heading', { name: 'WinCode' })).toBeVisible();
+  await page.keyboard.press('Control+Alt+I');
+  await expect(composer().getByRole('button', { name: 'Remove logo' })).toBeAttached();
+  expect(problems).toEqual([]);
+});
+
+test('writes the icon into a Flutter app and keeps the document with the project', async () => {
+  const root = flutterApp('flutter_icons');
+  await logo(join(dir, 'logo.png'));
   await launch();
   await open(root);
   await expect(page.getByRole('tab', { name: 'main.dart' })).toBeVisible();
-  await page.keyboard.press('Control+R');
-  await expect.poll(() => report('ios'), { timeout: 360_000 }).toContain('v1 iOS');
-  const canvas = page.getByRole('complementary', { name: 'Canvas' });
-  await canvas.getByRole('button', { name: 'Preview as iOS and Android side by side' }).click();
-  await expect.poll(() => report('android'), { timeout: 240_000 }).toContain('v1 android');
-  expect(await iconPixels('ios')).toMatchObject({ green: 0 });
-
+  // The navigator's + makes a Dart file in lib, not a Swift one.
+  await page.getByRole('button', { name: 'Add file' }).click();
+  await expect.poll(() => existsSync(join(root, 'lib/new_file.dart'))).toBe(true);
+  await page.keyboard.press('Escape');
+  expect(existsSync(join(root, 'File.swift')) || existsSync(join(root, 'lib/File.swift'))).toBe(false);
   // From the toolbar.
-  await page.getByRole('button', { name: 'App Icon' }).click();
-  const editor = page.getByRole('dialog', { name: 'App Icon' });
-  await expect(editor.getByRole('img', { name: 'iOS icon', exact: true })).toBeVisible();
-  for (const name of ['Android Circle icon', 'Android Rounded Square icon', 'Android Squircle icon']) await expect(editor.getByRole('img', { name })).toBeVisible();
-  const targets = editor.getByRole('region', { name: 'Write To' });
+  await page.getByRole('button', { name: 'Icon Composer' }).click();
+  await expect(composer()).toBeVisible();
+  await addArt(join(dir, 'logo.png'));
+  await composer().getByRole('button', { name: 'Use as App Icon' }).click();
+  const targets = composer().getByRole('dialog', { name: 'Use as App Icon' });
   await expect(targets).toContainText('ios/Runner/Assets.xcassets/AppIcon.appiconset');
   await expect(targets).toContainText('android/app/src/main/res');
   await expect(targets).toContainText('Web');
-  await expect(editor.getByRole('button', { name: 'Generate Icons' })).toBeDisabled();
-
-  // An SVG dropped on the editor is used, and drawn in every shape.
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="#0000ff"/></svg>';
-  await editor.locator('.icon-maker').evaluate((el, text) => {
-    const dt = new DataTransfer();
-    dt.items.add(new File([text], 'banner.svg', { type: 'image/svg+xml' }));
-    el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
-  }, svg);
-  await expect(editor.getByRole('region', { name: 'Image' })).toContainText('banner.svg');
-  await expect(editor.getByRole('region', { name: 'Image' })).toContainText('SVG · 64 × 32');
-  await expect(editor.locator('[data-shape="squircle"] image')).toHaveCount(1);
-
-  // A PNG chosen from a file.
-  await answer(join(dir, 'logo.png'));
-  await editor.getByRole('button', { name: /banner\.svg/ }).click();
-  await expect(editor.getByRole('region', { name: 'Image' })).toContainText('PNG · 400 × 400');
-  // A new image starts as large as the safe zone allows.
-  await expect(editor.getByRole('region', { name: 'Size and Position' })).toContainText('65%');
-  await editor.getByRole('button', { name: 'Solid Background' }).click();
-  await editor.getByRole('textbox', { name: 'Color Hex' }).fill('#00ff00');
-  await editor.getByRole('textbox', { name: 'Color Hex' }).press('Enter');
-  await expect(editor.getByRole('img', { name: 'iOS icon', exact: true }).locator('rect')).toHaveAttribute('fill', '#00ff00');
-  await editor.getByRole('slider', { name: 'Scale' }).fill('0.6');
-  await expect(editor.getByRole('region', { name: 'Size and Position' })).toContainText('60%');
-  await expect(editor.locator('.safe-zone')).toHaveCount(4);
-  await editor.getByText('Show Safe Zone').click();
-  await expect(editor.locator('.safe-zone')).toHaveCount(0);
   // The icon set's Contents.json and the manifest are there already, and are changed.
   await expect(targets).toContainText('replaces 1');
-  await page.screenshot({ path: 'out/shots/icon-maker.png' });
-
-  await editor.getByRole('button', { name: 'Generate Icons' }).click();
-  await expect(editor).toBeHidden();
-  await expect(page.getByText(/^Wrote \d+ icon files; the phones show the new icon\.$/)).toBeVisible();
+  await page.screenshot({ path: 'out/shots/icon-composer-targets.png' });
+  await targets.getByRole('button', { name: 'Write Icons' }).click();
+  await expect(composer().getByRole('status')).toContainText(/^Wrote \d+ icon files/);
 
   const set = join(root, 'ios/Runner/Assets.xcassets/AppIcon.appiconset');
   expect(JSON.parse(readFileSync(join(set, 'Contents.json'), 'utf8')).images).toHaveLength(19);
@@ -139,34 +156,27 @@ test('makes an icon, writes it into a Flutter app, and shows it on the phones at
   expect(await size(join(res, 'mipmap-xxxhdpi/ic_launcher.png'))).toMatchObject({ width: 192 });
   expect(await size(join(res, 'mipmap-mdpi/ic_launcher_round.png'))).toMatchObject({ width: 48 });
   expect(await size(join(res, 'mipmap-xxhdpi/ic_launcher_foreground.png'))).toMatchObject({ width: 324 });
+  expect(await size(join(res, 'mipmap-xxhdpi/ic_launcher_background.png'))).toMatchObject({ width: 324 });
   expect(existsSync(join(res, 'mipmap-xhdpi/ic_launcher_monochrome.png'))).toBe(true);
-  expect(readFileSync(join(res, 'mipmap-anydpi-v26/ic_launcher.xml'), 'utf8')).toContain('@color/ic_launcher_background');
-  expect(readFileSync(join(res, 'values/ic_launcher_background.xml'), 'utf8')).toContain('#00FF00');
+  expect(readFileSync(join(res, 'mipmap-anydpi-v26/ic_launcher.xml'), 'utf8')).toContain('@mipmap/ic_launcher_background');
   expect(readFileSync(join(root, 'android/app/src/main/AndroidManifest.xml'), 'utf8')).toContain('android:roundIcon="@mipmap/ic_launcher_round"');
   expect(await size(join(root, 'web/icons/Icon-192.png'))).toMatchObject({ width: 192 });
+  // The foreground layer is the artwork alone: see-through at its corners.
+  const corner = await sharp(join(res, 'mipmap-xxhdpi/ic_launcher_foreground.png')).extract({ left: 0, top: 0, width: 1, height: 1 }).raw().toBuffer();
+  expect(corner[3]).toBe(0);
 
-  // Both phones went to their home screens, which show the new icon: a red dot on green.
-  for (const p of ['ios', 'android'] as const) {
-    await expect.poll(() => iconPixels(p), { timeout: 15_000 }).toMatchObject({ red: expect.any(Number), green: expect.any(Number) });
-    await expect.poll(async () => { const n = await iconPixels(p); return n.red > 30 && n.green > 30; }, { timeout: 15_000 }).toBe(true);
-  }
-  // As the phones draw them, which a page screenshot cannot show.
-  for (const p of ['ios', 'android'] as const) {
-    const png = await app!.evaluate(async ({ BrowserWindow, webContents }, platform) => {
-      const wc = webContents.getAllWebContents().find((w) => w.getURL().includes(`wincode_platform=${platform}`))!;
-      const view = BrowserWindow.getAllWindows()[0].contentView.children.find((v) => (v as Electron.WebContentsView).webContents === wc)!;
-      const { width, height } = view.getBounds();
-      return (await wc.capturePage({ x: 0, y: 0, width, height })).toPNG().toString('base64');
-    }, p);
-    writeFileSync(`out/shots/icon-home-${p}.png`, Buffer.from(png, 'base64'));
-  }
+  // The document is kept with the project, and opens as it was left.
 
-  // The editor opens as it was left.
-  await page.getByRole('button', { name: 'App Icon' }).click();
-  await expect(editor.getByRole('region', { name: 'Image' })).toContainText('logo.png');
-  await expect(editor.getByRole('img', { name: 'iOS icon', exact: true }).locator('rect')).toHaveAttribute('fill', '#00ff00');
-  await expect(targets).toContainText('replaces');
-  await editor.getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(() => existsSync(join(root, '.wincode/icon/AppIcon.icon.zip')), { timeout: 10_000 }).toBe(true);
+  await composer().getByRole('button', { name: 'Close the Icon Composer' }).click();
+  await expect(composer()).toBeHidden();
+  await expect(page.getByRole('tab', { name: 'main.dart' })).toBeVisible();
+  await app!.close();
+  app = undefined;
+  await launch();
+  await open(root);
+  await page.keyboard.press('Control+Alt+I');
+  await expect(composer().getByRole('button', { name: 'Remove logo' })).toBeAttached();
   expect(problems).toEqual([]);
 });
 
@@ -180,19 +190,56 @@ test('writes the icon into a Swift app’s asset catalog, from the Product menu'
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('menuitem', { name: 'Product', exact: true }).hover();
   await page.getByRole('menuitem', { name: 'App Icon…' }).click();
-  const editor = page.getByRole('dialog', { name: 'App Icon' });
-  const targets = editor.getByRole('region', { name: 'Write To' });
+  await addArt(join(dir, 'logo.png'));
+  await composer().getByRole('button', { name: 'Use as App Icon' }).click();
+  const targets = composer().getByRole('dialog', { name: 'Use as App Icon' });
   await expect(targets).toContainText('Atlas/Assets.xcassets/AppIcon.appiconset');
-  await answer(join(dir, 'logo.png'));
-  await editor.getByRole('button', { name: /Choose Image/ }).click();
-  await editor.getByRole('button', { name: 'Radial Background' }).click();
-  await editor.getByRole('button', { name: 'Generate Icons' }).click();
-  await expect(page.getByText(/^Wrote 16 icon files\.$/)).toBeVisible();
+  await targets.getByRole('button', { name: 'Write Icons' }).click();
+  await expect(composer().getByRole('status')).toHaveText('Wrote 16 icon files.');
   const set = join(root, 'Atlas/Assets.xcassets/AppIcon.appiconset');
   const images = JSON.parse(readFileSync(join(set, 'Contents.json'), 'utf8')).images as { filename: string }[];
   for (const i of images) expect(existsSync(join(set, i.filename)), i.filename).toBe(true);
   expect(await size(join(set, 'Icon-App-83.5x83.5@2x.png'))).toEqual({ width: 167, height: 167, channels: 3 });
-  // A Swift app has no simulated home screen on its canvas, and no Android folder.
+  // A Swift app has no Android folder.
   expect(existsSync(join(root, 'android'))).toBe(false);
+  expect(problems).toEqual([]);
+});
+
+test('shows the new icon on the canvas’s phones at once', async () => {
+  test.skip(!flutter, 'Flutter is not installed');
+  test.setTimeout(600_000);
+  const root = flutterApp('flutter_preview');
+  await logo(join(dir, 'logo.png'));
+  await launch();
+  await open(root);
+  await expect(page.getByRole('tab', { name: 'main.dart' })).toBeVisible();
+  await page.keyboard.press('Control+R');
+  await expect.poll(() => report('ios'), { timeout: 360_000 }).toContain('v1 iOS');
+  const canvas = page.getByRole('complementary', { name: 'Canvas' });
+  await canvas.getByRole('button', { name: 'Preview as iOS and Android side by side' }).click();
+  await expect.poll(() => report('android'), { timeout: 240_000 }).toContain('v1 android');
+  expect((await iconPixels('ios')).cyan).toBeLessThan(10);
+
+  await page.keyboard.press('Control+Alt+I');
+  // The phones are native views over the page: they hide while the composer covers them.
+  const phonesShown = () => app!.evaluate(({ BrowserWindow, webContents }) => webContents.getAllWebContents().filter((w) => w.getURL().includes('wincode_platform=')).map((wc) => BrowserWindow.getAllWindows()[0].contentView.children.find((v) => (v as Electron.WebContentsView).webContents === wc)?.getVisible() ?? false));
+  await expect.poll(phonesShown).toEqual([false, false]);
+  await addArt(join(dir, 'logo.png'));
+  await composer().getByRole('button', { name: 'Use as App Icon' }).click();
+  await composer().getByRole('dialog', { name: 'Use as App Icon' }).getByRole('button', { name: 'Write Icons' }).click();
+  await expect(composer().getByRole('status')).toContainText('the phones show the new icon');
+  await composer().getByRole('button', { name: 'Close the Icon Composer' }).click();
+  await expect.poll(phonesShown).toEqual([true, true]);
+  // Both phones went to their home screens, which show the new icon's red artwork.
+  for (const p of ['ios', 'android'] as const) {
+    const png = await app!.evaluate(async ({ BrowserWindow, webContents }, platform) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL().includes(`wincode_platform=${platform}`))!;
+      const view = BrowserWindow.getAllWindows()[0].contentView.children.find((v) => (v as Electron.WebContentsView).webContents === wc)!;
+      const { width, height } = view.getBounds();
+      return (await wc.capturePage({ x: 0, y: 0, width, height })).toPNG().toString('base64');
+    }, p);
+    writeFileSync(`out/shots/icon-home-${p}.png`, Buffer.from(png, 'base64'));
+    await expect.poll(async () => { const n = await iconPixels(p); return n.cyan > 100 && n.red > 10; }, { timeout: 15_000 }).toBe(true);
+  }
   expect(problems).toEqual([]);
 });

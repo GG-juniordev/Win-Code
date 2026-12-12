@@ -1,27 +1,30 @@
 // Builds iOS apps remotely. GitHub Actions is the first provider.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import type { CloudRun, CloudStatus, Project } from '@shared/types';
-import { run } from './toolchain';
+import { WORKFLOW, WORKFLOW_VERSION, workflowFor, workflowVersion } from './deploy/workflows';
+import { runCommand } from './process/winSpawn';
+import { findOnPath } from './toolchain';
+
+/** The GitHub CLI, or the stand-in WINCODE_GH names for tests. */
+export const ghPath = () => process.env.WINCODE_GH || findOnPath('gh.exe') || 'gh';
 
 export interface CloudBuildProvider {
   status(): Promise<CloudStatus>;
   /** Writes provider configuration into the project and returns its path. */
   install(): Promise<string>;
-  start(signed: boolean): Promise<void>;
+  start(signed: boolean, ipa?: boolean): Promise<void>;
   runs(): Promise<CloudRun[]>;
   log(id: number): Promise<string>;
   /** Downloads a finished build and returns the folder. */
   download(id: number): Promise<string>;
 }
 
-const WORKFLOW = 'wincode-ios.yml';
-
 export class GitHubActions implements CloudBuildProvider {
   constructor(private project: () => Project) {}
 
-  private async gh(args: string[]): Promise<string> {
-    const r = await run('gh', args, { cwd: this.project().root, env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' } });
+  private async gh(args: string[], input?: string): Promise<string> {
+    const r = await runCommand(ghPath(), args, { cwd: this.project().root, env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' }, input, timeout: 300_000 });
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || 'GitHub CLI failed');
     return r.stdout;
   }
@@ -30,26 +33,86 @@ export class GitHubActions implements CloudBuildProvider {
   async status(): Promise<CloudStatus> {
     const workflowInstalled = (await readFile(this.file, 'utf8').catch(() => '')) !== '';
     const fail = (problem: string): CloudStatus => ({ ready: false, workflowInstalled, problem });
-    if (!this.project().projectFile) return fail('Cloud builds need an Xcode project');
-    if ((await run('gh', ['--version'])).code !== 0) return fail('Install the GitHub CLI: winget install GitHub.cli');
-    if ((await run('gh', ['auth', 'status'])).code !== 0) return fail('Sign in with: gh auth login');
+    if (!this.project().projectFile && !this.project().framework) return fail('Cloud builds need an Xcode, Flutter or React Native project');
+    if ((await runCommand(ghPath(), ['--version'], { timeout: 20_000 })).code !== 0) return fail('Install the GitHub CLI: winget install GitHub.cli');
+    if ((await runCommand(ghPath(), ['auth', 'status'], { timeout: 20_000 })).code !== 0) return fail('Sign in to GitHub with: gh auth login');
     let repo: string;
     try { repo = JSON.parse(await this.gh(['repo', 'view', '--json', 'nameWithOwner'])).nameWithOwner; } catch { return fail('This project has no GitHub repository yet. Create one with: gh repo create'); }
     if (!workflowInstalled) return { ...fail('Add the build workflow to this project'), repo };
+    if (await this.outdated()) return { ...fail('Update the build workflow: WinCode has a newer one that also builds for iPhones'), repo };
     const pushed = await this.gh(['workflow', 'view', WORKFLOW]).then(() => true, () => false);
     return pushed ? { ready: true, repo, workflowInstalled } : { ...fail('Commit and push the build workflow to the default branch'), repo };
   }
 
-  async install() {
+  /** True when the project's workflow is older than the one WinCode writes. */
+  async outdated(): Promise<boolean> {
+    const text = await readFile(this.file, 'utf8').catch(() => '');
+    return Boolean(text) && workflowVersion(text) < WORKFLOW_VERSION;
+  }
+
+  /** The workflow for this project: Flutter's, React Native's or Expo's, or an Xcode project's. */
+  async text(): Promise<string> {
     const p = this.project();
+    const f = p.framework;
+    if (f) return workflowFor({ kind: f.framework, packageManager: f.packageManager });
+    // The project's path from the repository's root, which is where the runner checks it out.
+    const project = p.projectFile ? relative(p.root, p.projectFile).replace(/\\/g, '/').replace(/\.xcodeproj$/, '') : p.name;
+    return workflowFor({ kind: 'swift', project, scheme: p.targets.find((t) => t.type === 'app')?.name ?? p.name });
+  }
+
+  async install() {
     await mkdir(dirname(this.file), { recursive: true });
-    await writeFile(this.file, workflow(p.name, p.targets.find((t) => t.type === 'app')?.name ?? p.name));
+    await writeFile(this.file, await this.text());
     return this.file;
   }
 
-  async start(signed: boolean) {
-    const branch = (await run('git', ['branch', '--show-current'], { cwd: this.project().root })).stdout.trim();
-    await this.gh(['workflow', 'run', WORKFLOW, '--ref', branch || 'main', '-f', `signed=${signed}`]);
+  private async branch() {
+    return (await runCommand('git', ['branch', '--show-current'], { cwd: this.project().root })).stdout.trim() || 'main';
+  }
+
+  async start(signed: boolean, ipa = false) {
+    const text = await readFile(this.file, 'utf8').catch(() => '');
+    // Workflows from before version 2 have no ipa input, and GitHub refuses inputs a workflow doesn't declare.
+    const inputs = ['-f', `signed=${signed}`, ...(workflowVersion(text) >= 2 ? ['-f', `ipa=${ipa || signed}`] : [])];
+    await this.gh(['workflow', 'run', WORKFLOW, '--ref', await this.branch(), ...inputs]);
+  }
+
+  /** The run `start` began: the newest one of the workflow created after `since`. */
+  async findRun(since: number, timeout = 60_000): Promise<CloudRun> {
+    for (const started = Date.now(); Date.now() - started < timeout;) {
+      const run = (await this.runs()).find((r) => Date.parse(r.createdAt) >= since - 5000);
+      if (run) return run;
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+    throw new Error('GitHub didn’t start the build. Open the repository’s Actions tab to see why.');
+  }
+  async run(id: number): Promise<CloudRun> {
+    const r = JSON.parse(await this.gh(['run', 'view', String(Number(id)), '--json', 'databaseId,displayTitle,status,conclusion,headBranch,createdAt,url']));
+    return { id: r.databaseId, title: r.displayTitle, status: r.status === 'completed' || r.status === 'in_progress' ? r.status : 'queued', conclusion: r.conclusion, branch: r.headBranch, createdAt: r.createdAt, url: r.url };
+  }
+  async cancel(id: number) { await this.gh(['run', 'cancel', String(Number(id))]).catch(() => ''); }
+
+  /** Downloads one artifact of a run into its own folder and returns the folder. */
+  async downloadArtifact(id: number, name: string): Promise<string> {
+    const dir = join(this.project().root, '.wincode', 'cloud', String(Number(id)));
+    await mkdir(dir, { recursive: true });
+    await this.gh(['run', 'download', String(Number(id)), '--name', name, '--dir', dir]);
+    return dir;
+  }
+
+  /** Sets repository secrets, each passed to gh on its standard input rather than its command line. */
+  async setSecrets(secrets: Record<string, string>) {
+    for (const [name, value] of Object.entries(secrets)) await this.gh(['secret', 'set', name], value);
+  }
+
+  /** Commits that are not on GitHub yet, or changed files: the cloud builds what was pushed. */
+  async unpushed(): Promise<string | null> {
+    const root = this.project().root;
+    const dirty = (await runCommand('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: root })).stdout.trim();
+    const ahead = (await runCommand('git', ['rev-list', '--count', '@{u}..HEAD'], { cwd: root })).stdout.trim();
+    if (Number(ahead) > 0) return `${ahead} commit${ahead === '1' ? '' : 's'} on this PC aren’t pushed yet; the cloud builds what is on GitHub.`;
+    if (dirty) return 'Some changes aren’t committed; the cloud builds the last pushed commit.';
+    return null;
   }
   async runs(): Promise<CloudRun[]> {
     const list = JSON.parse(await this.gh(['run', 'list', '--workflow', WORKFLOW, '--limit', '20', '--json', 'databaseId,displayTitle,status,conclusion,headBranch,createdAt,url']));
@@ -62,98 +125,9 @@ export class GitHubActions implements CloudBuildProvider {
     await this.gh(['run', 'download', String(Number(id)), '--dir', dir]);
     return dir;
   }
+
+  get workflowFile() { return this.file; }
 }
 
-export function workflow(project: string, scheme: string): string {
-  const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
-  return `# Created by WinCode. Builds the app on a macOS runner.
-name: WinCode iOS build
-on:
-  workflow_dispatch:
-    inputs:
-      signed:
-        description: Build a signed IPA (needs the Apple secrets below)
-        type: boolean
-        default: false
-permissions:
-  contents: read
-env:
-  PROJECT: ${q(`${project}.xcodeproj`)}
-  SCHEME: ${q(scheme)}
-jobs:
-  simulator:
-    if: \${{ !inputs.signed }}
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build for the simulator
-        run: |
-          set -o pipefail
-          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-      - name: Launch and take a screenshot
-        run: |
-          APP=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)
-          BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
-          DEVICE=$(xcrun simctl list devices available -j | /usr/bin/python3 -c 'import json,sys; print(next(d["udid"] for l in json.load(sys.stdin)["devices"].values() for d in l if d["name"].startswith("iPhone")))')
-          xcrun simctl bootstatus "$DEVICE" -b
-          xcrun simctl install "$DEVICE" "$APP"
-          xcrun simctl launch "$DEVICE" "$BUNDLE"
-          sleep 8
-          mkdir -p output
-          xcrun simctl io "$DEVICE" screenshot output/screenshot.png
-          ditto -c -k --keepParent "$APP" output/simulator-app.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: simulator
-          path: output
-  signed:
-    if: \${{ inputs.signed }}
-    runs-on: macos-26
-    timeout-minutes: 45
-    env:
-      # Add these in the repository settings under Secrets and variables > Actions.
-      CERTIFICATE: \${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
-      CERTIFICATE_PASSWORD: \${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      PROFILE: \${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
-      TEAM: \${{ secrets.APPLE_TEAM_ID }}
-      METHOD: \${{ vars.APPLE_EXPORT_METHOD || 'debugging' }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install signing files
-        run: |
-          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
-          PASS=$(uuidgen)
-          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
-          security create-keychain -p "$PASS" "$KEYCHAIN"
-          security set-keychain-settings -lut 3600 "$KEYCHAIN"
-          security unlock-keychain -p "$PASS" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/cert.p12" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple: -k "$PASS" "$KEYCHAIN" > /dev/null
-          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
-          security cms -D -i "$RUNNER_TEMP/app.mobileprovision" > "$RUNNER_TEMP/profile.plist"
-          UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$RUNNER_TEMP/profile.plist")
-          echo "PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$RUNNER_TEMP/profile.plist")" >> "$GITHUB_ENV"
-          for DIR in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
-            mkdir -p "$DIR"
-            cp "$RUNNER_TEMP/app.mobileprovision" "$DIR/$UUID.mobileprovision"
-          done
-      - name: Archive and export
-        run: |
-          set -o pipefail
-          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/app.xcarchive" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" archive
-          BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print ApplicationProperties:CFBundleIdentifier' "$RUNNER_TEMP/app.xcarchive/Info.plist")
-          OPTIONS="$RUNNER_TEMP/export.plist"
-          /usr/libexec/PlistBuddy -c "Add :method string $METHOD" -c "Add :teamID string $TEAM" -c "Add :signingStyle string manual" -c "Add :provisioningProfiles dict" -c "Add :provisioningProfiles:$BUNDLE string $PROFILE_NAME" "$OPTIONS"
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/app.xcarchive" -exportOptionsPlist "$OPTIONS" -exportPath output
-          # Debug symbols turn crash reports into readable code locations.
-          cp -R "$RUNNER_TEMP/app.xcarchive/dSYMs" output/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ipa
-          path: |
-            output/*.ipa
-            output/dSYMs
-`;
-}
+/** The Swift workflow, kept for callers that name the project and scheme. */
+export const workflow = (project: string, scheme: string) => workflowFor({ kind: 'swift', project, scheme });

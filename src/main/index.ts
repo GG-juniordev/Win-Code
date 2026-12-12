@@ -2,7 +2,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'n
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, screen, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, screen, shell, type IpcMainInvokeEvent } from 'electron';
 import * as pty from 'node-pty';
 import QRCode from 'qrcode';
 import type { Api, Channel, Events } from '@shared/ipc';
@@ -29,6 +29,11 @@ import { createProject, isApp, Workspace } from './services/workspace';
 import { projectKindAt } from './services/recent';
 import { Scaffolder } from './services/scaffold';
 import { IconMaker } from './services/icons/iconMaker';
+import { connectTo, pairByCode, QrPairing } from './services/deploy/android';
+import { AppStoreConnect, checkKey } from './services/deploy/appStoreConnect';
+import { installCloudflared, installLibimobiledevice, installPymobiledevice3 } from './services/deploy/ios';
+import { DeployManager } from './services/deploy/runner';
+import { SigningStore } from './services/deploy/signing';
 
 // The UI is served from its own origin so module workers, WASM and CSP behave as on the web.
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
@@ -79,7 +84,15 @@ const owner = () => (lastFocused && windows.has(lastFocused.id) ? lastFocused : 
 
 const preview = new PreviewServer({ assets: join(__dirname, '../renderer'), port: 5179, token: saved.previewToken, onLog: (text, error = false) => owner()?.emit('preview:log', { text, error }), onMessage: (m) => owner()?.emit('preview:message', m), onInfo: (i) => broadcast('preview:info', i) });
 const devices = new DeviceManager(preview, join(app.getPath('userData'), 'tools'), (d) => broadcast('devices:changed', d), (text) => broadcast('devices:log', { text }));
-const tools = new Tools(join(app.getPath('userData'), 'tools'), toolchain);
+const toolsDir = join(app.getPath('userData'), 'tools');
+const tools = new Tools(toolsDir, toolchain);
+/** The App Store Connect key and what WinCode made with it, read once the app is ready, when safeStorage can decrypt. */
+let signingStore: SigningStore | null = null;
+const signing = () => (signingStore ??= new SigningStore(join(app.getPath('userData'), 'signing.bin'), safeStorage));
+/** Android's QR pairing, which one phone at a time scans. */
+let pairing: QrPairing | null = null;
+/** Links WinCode opens outside: web pages, and the Microsoft Store page of Apple Devices. */
+const externalLink = (url: string) => /^https:\/\//.test(url) || url === 'ms-windows-store://pdp/?productid=9NP83LWLPZ9K';
 const extensions = new Extensions(join(app.getPath('userData'), 'extensions'));
 const updates = new Updates((s) => broadcast('update:state', s), () => saved.settings.autoUpdate);
 const scaffolder = new Scaffolder();
@@ -109,6 +122,8 @@ class ProjectWindow {
   readonly emulators: EmulatorManager;
   /** The app icon editor's image and settings. */
   readonly icons: IconMaker;
+  /** Runs on phones: building, signing, installing and launching. */
+  readonly deploy: DeployManager;
   lsp: Framed | null = null;
   readonly terminals = new Map<number, pty.IPty>();
   /** What the next launch reopens. Tabs come from the window's page as they change. */
@@ -138,6 +153,12 @@ class ProjectWindow {
     });
 
     this.icons = new IconMaker(() => this.workspace.project);
+    const flush = (runId: string, stream: 'stdout' | 'stderr', lines: string[]) => this.emit('deploy:output', { runId, stream, lines });
+    this.deploy = new DeployManager({
+      host: this.processes, project: () => this.workspace.project, devices: () => devices.devices, engine: this.frameworks, cloud: () => this.cloud, tools: toolsDir,
+      get signing() { return signing(); },
+      emit: (run) => this.emit('deploy:progress', run), output: flush,
+    });
     this.emulators = new EmulatorManager(this.processes, (s) => this.emit('emulator:state', s), (f) => this.emit('emulator:frame', f), (text) => this.emit('run:output', { text, stream: 'debugger' }));
 
     const w = this.window;
@@ -193,6 +214,7 @@ class ProjectWindow {
 
   closeProject() {
     this.viewports.closeAll();
+    void this.deploy.stopAll();
     void this.frameworks.stopAll().then(() => this.emulators.stopAll());
     this.builder.stop();
     this.stopLsp();
@@ -215,6 +237,7 @@ class ProjectWindow {
     this.terminals.clear();
     this.workspace.close();
     this.emulators.dispose();
+    void this.deploy.stopAll();
     const end = () => this.processes.dispose();
     if (quitting) end();
     // The emulator saves its state for a quick boot next time if it has a moment to.
@@ -263,7 +286,7 @@ const handlers: Handlers = {
   'update:download': (w) => updates.download(),
   'update:install': () => { beginQuit(); updates.install(); },
   'app:quit': () => app.quit(),
-  'app:openExternal': (w, url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); },
+  'app:openExternal': (w, url) => { if (externalLink(url)) void shell.openExternal(url); },
   'app:reveal': (w, path) => shell.showItemInFolder(w.workspace.inside(path)),
 
   'settings:get': (w) => saved.settings,
@@ -472,23 +495,77 @@ const handlers: Handlers = {
   'emulator:type': (w, avd, text) => w.emulators.type(avd, text),
   'emulator:screenshot': (w, avd) => w.emulators.screenshot(avd, app.getPath('desktop')),
   'emulator:settings': (w, avd, s) => w.emulators.settings(avd, { ...s, appId: w.frameworks.info()?.applicationId }),
-  'icon:state': (w) => w.icons.state(),
-  'icon:import': async (w, file) => {
-    if (file) return w.icons.import(Buffer.from(file.data), file.name);
-    const r = await dialog.showOpenDialog(w.window, { title: 'Choose an Image for the App Icon', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }] });
-    return r.filePaths[0] ? w.icons.importFile(r.filePaths[0]) : null;
+  'deploy:run': (w, deviceId, o) => w.deploy.start(deviceId, o ?? {}),
+  'deploy:cancel': (w, id) => w.deploy.cancel(id),
+  'deploy:list': (w) => w.deploy.list(),
+  'deploy:action': async (w, id, a) => {
+    const run = w.deploy.list().find((r) => r.id === id);
+    // Only files and links the run itself offered.
+    if (a.kind === 'show-file') { if (run?.actions.some((x) => x.kind === 'show-file' && x.path === a.path)) shell.showItemInFolder(a.path); return; }
+    if (a.kind === 'open-url') { if (externalLink(a.url)) void shell.openExternal(a.url); return; }
+    await w.deploy.action(id, a);
   },
-  'icon:targets': (w, spec) => w.icons.targets(spec),
-  'icon:export': async (w, spec, targets) => {
-    const result = await w.icons.export(spec, targets);
+  'deploy:pickIpa': async (w) => (await dialog.showOpenDialog(w.window, { title: 'Choose an iPhone App', filters: [{ name: 'iPhone apps', extensions: ['ipa'] }], properties: ['openFile'] })).filePaths[0] ?? null,
+  'android:pairQr': async (w) => {
+    pairing?.cancel();
+    const p = new QrPairing((s) => { if (pairing === p) broadcast('android:pairing', s); });
+    pairing = p;
+    const state = await p.start();
+    void devices.refresh();
+    return state;
+  },
+  'android:pairCancel': (w) => { pairing?.cancel(); pairing = null; },
+  'android:pairCode': async (w, address, code) => { const s = await pairByCode(address, code); void devices.refresh(); return s; },
+  'android:connect': async (w, address) => {
+    if (!/^[\w.:[\]-]+:\d+$/.test(address.trim())) throw new Error('Enter the IP address and port the phone shows, such as 192.168.1.20:41235.');
+    const r = await connectTo(address.trim());
+    void devices.refresh();
+    return r;
+  },
+  'ios:setup': (w) => w.deploy.setup(),
+  'ios:installTool': async (w, tool) => {
+    if (tool === 'libimobiledevice') await installLibimobiledevice(toolsDir);
+    else if (tool === 'cloudflared') await installCloudflared(toolsDir);
+    else if (tool === 'pymobiledevice3') await installPymobiledevice3(toolsDir, (line) => w.emit('run:output', { text: `${line}\n`, stream: 'debugger' }));
+    else throw new Error('Unknown tool');
+    return w.deploy.setup();
+  },
+  'ios:signingSetup': async (w, issuerId, keyId) => {
+    const r = await dialog.showOpenDialog(w.window, { title: 'Choose the App Store Connect Key', filters: [{ name: 'App Store Connect key', extensions: ['p8'] }], properties: ['openFile'] });
+    const file = r.filePaths[0];
+    if (!file) return null;
+    if ((await stat(file)).size > 16_384) throw new Error('This isn’t an App Store Connect key. Choose the AuthKey_….p8 file you downloaded.');
+    const key = { issuerId: issuerId.trim(), keyId: keyId.trim(), privateKey: await readFile(file, 'utf8') };
+    const problem = checkKey(key);
+    if (problem) throw new Error(problem);
+    // One small request proves Apple accepts the key before it is kept.
+    await new AppStoreConnect(key).request('GET', '/bundleIds?limit=1');
+    await signing().setKey(key);
+    return signing().status();
+  },
+  'ios:signingClear': async (w) => { await signing().clear(); return signing().status(); },
+  'ios:ota': (w, ipa) => w.deploy.shareOta(ipa, (message) => w.emit('ios:otaEnded', { message })),
+  'ios:otaStop': (w) => w.deploy.stopOta(),
+  'composer:state': (w) => w.icons.composer(),
+  'composer:save': (w, root, data) => w.icons.saveComposer(String(root), new Uint8Array(data)),
+  'composer:export': async (w, art, targets) => {
+    const result = await w.icons.exportComposed(art, targets);
     // The phones on the canvas go to their home screens, where the new icon is.
     const shown = await w.viewports.refreshIcons(true);
     return { ...result, shown };
   },
-  'icon:exportTo': async (w, spec) => {
+  'composer:exportTo': async (w, art) => {
     const r = await dialog.showOpenDialog(w.window, { title: 'Choose a Folder for the Icons', properties: ['openDirectory', 'createDirectory'] });
     const folder = r.filePaths[0];
-    return folder ? { ...(await w.icons.exportTo(folder, spec)), shown: false, folder } : null;
+    return folder ? { ...(await w.icons.exportComposedTo(folder, art)), shown: false, folder } : null;
+  },
+  'file:saveAs': async (w, name, data, filters) => {
+    if (data.length > 512 * 1024 * 1024) throw new Error('This file is too large to save.');
+    const safe = name.replace(/[\\/:*?"<>|]/g, '-').slice(0, 120) || 'Untitled';
+    const r = await dialog.showSaveDialog(w.window, { defaultPath: join(app.getPath('downloads'), safe), filters: filters.slice(0, 4) });
+    if (r.canceled || !r.filePath) return null;
+    await writeFile(r.filePath, data);
+    return r.filePath;
   },
 };
 

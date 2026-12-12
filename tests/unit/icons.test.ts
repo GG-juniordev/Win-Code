@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanSpec, IconMaker } from '../../src/main/services/icons/iconMaker';
-import { cut, layer, loadSource, sized } from '../../src/main/services/icons/render';
+import { composedLayer, cut, layer, loadComposed, loadSource, sized } from '../../src/main/services/icons/render';
 import { projectPlans } from '../../src/main/services/icons/targets';
 import { appIcon } from '../../src/main/services/simulator/appIcon';
 import { DEFAULT_ICON, fillGeometry, hexColor, imageBox, IOS_ICONS, iosContents, safeScale, SAFE_ZONE, type IconSpec } from '@shared/icons';
@@ -270,5 +270,83 @@ describe('writing into projects', () => {
     const root = temp();
     put(root, 'android/app/src/main/AndroidManifest.xml', FLUTTER_MANIFEST);
     await expect(maker(project(root, 'flutter')).export(SOLID, ['android'])).rejects.toThrow('Choose an image');
+  });
+});
+
+describe('icons from the Icon Composer', () => {
+  /** The composer's three PNGs: a blue background with a red dot, the dot alone, and the background alone. */
+  const art = async (px = 512) => {
+    const dot = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}"><circle cx="${px / 2}" cy="${px / 2}" r="${px / 4}" fill="#ff0000"/></svg>`);
+    const background = await sharp({ create: { width: px, height: px, channels: 4, background: '#0000ff' } }).png().toBuffer();
+    const foreground = await sharp(dot).png().toBuffer();
+    const square = await sharp(background).composite([{ input: foreground }]).png().toBuffer();
+    return { square: new Uint8Array(square), foreground: new Uint8Array(foreground), background: new Uint8Array(background), color: '#0000ff' };
+  };
+
+  it('turns away images that are not square PNGs', async () => {
+    const good = await art();
+    const wide = new Uint8Array(await sharp({ create: { width: 20, height: 10, channels: 4, background: '#fff' } }).png().toBuffer());
+    await expect(loadComposed({ ...good, square: wide })).rejects.toThrow('can’t use');
+    await expect(loadComposed({ ...good, foreground: new Uint8Array([1, 2, 3]) })).rejects.toThrow('can’t use');
+    await expect(loadComposed(good)).resolves.toBeTruthy();
+  });
+
+  it('lays the layers out as launchers show them', async () => {
+    const layers = await loadComposed(await art());
+    const d = temp();
+    const save = async (name: string, b: Buffer) => { writeFileSync(join(d, name), b); return join(d, name); };
+    // The whole icon is the composer's square, as it is.
+    const full = await save('full.png', await composedLayer(layers, 'icon', 'full', 108));
+    expect(await pixel(full, 54, 54)).toEqual([255, 0, 0, 255]);
+    expect(await pixel(full, 2, 2)).toEqual([0, 0, 255, 255]);
+    // On an adaptive layer the icon fills the middle 72 of 108: the dot's edge moves in, the corners stay clear.
+    const fg = await save('fg.png', await composedLayer(layers, 'adaptive', 'foreground', 108));
+    expect((await pixel(fg, 54, 54))[0]).toBe(255);
+    expect((await pixel(fg, 30, 54))[3]).toBe(0);
+    expect((await pixel(fg, 2, 2))[3]).toBe(0);
+    // The background reaches the edges, which launchers show as icons move.
+    const bg = await save('bg.png', await composedLayer(layers, 'adaptive', 'background', 108));
+    expect(await pixel(bg, 1, 1)).toEqual([0, 0, 255, 255]);
+    // The monochrome layer is white wherever the artwork is.
+    const mono = await save('mono.png', await composedLayer(layers, 'adaptive', 'monochrome', 108));
+    expect(await pixel(mono, 54, 54)).toEqual([255, 255, 255, 255]);
+    expect((await pixel(mono, 2, 2))[3]).toBe(0);
+  });
+
+  it('writes a composed icon into a Flutter app, and keeps the document with the project', async () => {
+    const root = temp();
+    put(root, 'pubspec.yaml', 'name: demo\n');
+    put(root, 'ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json', '{ "images": [] }');
+    put(root, 'android/app/src/main/AndroidManifest.xml', '<manifest><application android:icon="@mipmap/ic_launcher"></application></manifest>');
+    const p = project(root, 'flutter');
+    const m = new IconMaker(() => p);
+    const state = await m.composer();
+    expect(state).toMatchObject({ project: root, document: null });
+    expect(state.targets.map((t) => t.id)).toEqual(['ios', 'android']);
+    const result = await m.exportComposed(await art(), ['ios', 'android']);
+    expect(result.written).toBeGreaterThan(40);
+    const set = join(root, 'ios/Runner/Assets.xcassets/AppIcon.appiconset');
+    expect(await size(join(set, 'Icon-App-1024x1024@1x.png'))).toEqual({ width: 1024, height: 1024, channels: 3 });
+    const res = join(root, 'android/app/src/main/res');
+    // A composed background is a picture, not one colour.
+    expect(existsSync(join(res, 'mipmap-xxxhdpi/ic_launcher_background.png'))).toBe(true);
+    expect(existsSync(join(res, 'mipmap-xxxhdpi/ic_launcher_monochrome.png'))).toBe(true);
+    expect(readFileSync(join(res, 'mipmap-anydpi-v26/ic_launcher.xml'), 'utf8')).toContain('@mipmap/ic_launcher_background');
+
+    await m.saveComposer(root, new Uint8Array([80, 75, 3, 4]));
+    expect([...(await m.composer()).document!]).toEqual([80, 75, 3, 4]);
+    expect(readFileSync(join(root, '.wincode/.gitignore'), 'utf8')).toBe('*\n');
+    // A save meant for a project that is no longer open is dropped.
+    await m.saveComposer(join(root, 'other'), new Uint8Array([1]));
+    expect([...(await m.composer()).document!]).toEqual([80, 75, 3, 4]);
+  });
+
+  it('has nothing to write into without a project', async () => {
+    const m = new IconMaker(() => null);
+    expect(await m.composer()).toEqual({ project: null, document: null, targets: [] });
+    const d = temp();
+    const r = await m.exportComposedTo(d, await art());
+    expect(r.written).toBeGreaterThan(40);
+    expect(await size(join(d, 'ios', 'App Store.png'))).toEqual({ width: 1024, height: 1024, channels: 3 });
   });
 });

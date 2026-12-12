@@ -17,8 +17,8 @@ function destinations(): MenuItem[] {
   const pick = (d: Destination): MenuItem => ({ label: d.name, checked: s.destination.kind === d.kind && s.destination.id === d.id, run: () => set({ destination: d }) });
   const ui = previews(s.project);
   const framework = Boolean(s.project?.framework);
-  // SwiftUI apps preview on any phone; Flutter apps run on Android phones.
-  const usable = (d: (typeof s.devices)[number]) => (s.project?.framework ? !phoneProblem(s.project, d) : Boolean(s.project?.usesSwiftUI));
+  // Flutter and React Native apps run on either kind of phone; Swift apps on iPhones, and SwiftUI previews on any phone.
+  const usable = (d: (typeof s.devices)[number]) => Boolean(s.project) && (!phoneProblem(s.project!, d) || Boolean(s.project?.usesSwiftUI));
   // Emulators are listed with the canvas's phones, where they run in exact mode.
   const phones = s.devices.filter((d) => !d.id.startsWith('emulator-'));
   return [
@@ -163,6 +163,7 @@ export function Toolbar() {
   const nav = useStore((s) => s.navigatorOpen);
   const insp = useStore((s) => s.inspectorOpen);
   const debug = useStore((s) => s.debugOpen);
+  const composer = useStore((s) => s.composerOpen);
   return (
     <header className="toolbar" onDoubleClick={(e) => e.target === e.currentTarget && void api.invoke('window:toggleMaximize')}>
       <MenuButton label="Menu" items={mainMenu}><Icon as={MenuIcon} size={15} /></MenuButton>
@@ -189,12 +190,12 @@ export function Toolbar() {
       {project && (
         <>
           {project.usesSwiftUI && <QrButton />}
-          <Tool icon={Squircle} label="App Icon" onClick={run('appIcon')} />
           <LibraryButton />
           <Tool icon={PanelBottom} label="Hide or Show the Debug Area" shortcut="Ctrl+Shift+Y" on={debug} onClick={run('debugArea')} />
           <Tool icon={PanelRight} label="Hide or Show the Inspectors" shortcut="Ctrl+Alt+0" on={insp} onClick={run('inspector')} />
         </>
       )}
+      <Tool icon={Squircle} label="Icon Composer" shortcut="Ctrl+Alt+I" on={composer} onClick={run('iconComposer')} />
       <UpdateButton />
       <div className="window-buttons">
         <button type="button" aria-label="Minimize" onClick={() => void api.invoke('window:minimize')}><Minus size={14} strokeWidth={1.2} /></button>

@@ -18,6 +18,13 @@
   --font-mono: var(--code-font);
 }
 
+/* Used by the Icon Composer's components (Liquid Composer). */
+@theme {
+  --font-system: var(--ui-font);
+  --text-2xs: 10px;
+  --text-2xs--line-height: 1.2;
+}
+
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 body { font: var(--ui-weight) 12px/1.35 var(--ui-font); color: var(--text); background: var(--editor); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
 button { cursor: default; }
@@ -128,16 +135,16 @@ iframe { border: 0; display: block; }
 
 /* Editor */
 .groups { flex: 1 1 0; display: flex; min-height: 0; min-width: 0; }
-.group { flex: 1 1 0; display: flex; flex-direction: column; min-width: 160px; background: var(--editor); }
-.group:only-of-type { min-width: 340px; }
-.group + .group { border-left: 1px solid var(--divider); }
+section.group { flex: 1 1 0; display: flex; flex-direction: column; min-width: 160px; background: var(--editor); }
+section.group:only-of-type { min-width: 340px; }
+section.group + section.group { border-left: 1px solid var(--divider); }
 .tabs { display: flex; height: 28px; background: var(--toolbar); border-bottom: 1px solid var(--divider); overflow-x: auto; flex: none; }
 .tabs::-webkit-scrollbar { height: 0; }
 .tab { display: flex; align-items: center; gap: 5px; padding: 0 12px 0 9px; max-width: 220px; border-right: 1px solid var(--divider-inner); font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; transition: background var(--ease); }
 .tab > span { overflow: hidden; text-overflow: ellipsis; }
 .tab:hover { background: var(--control-hover); }
 .tab[aria-selected='true'] { background: var(--editor); color: var(--text); box-shadow: inset 0 -2px 0 transparent; }
-.group.active .tab[aria-selected='true'] { box-shadow: inset 0 2px 0 var(--accent); }
+section.group.active .tab[aria-selected='true'] { box-shadow: inset 0 2px 0 var(--accent); }
 /* The file icon turns into the close button under the pointer. */
 .tab .slot { position: relative; display: grid; flex: none; }
 .tab .close { position: absolute; inset: -1.5px; display: grid; place-items: center; border-radius: 4px; color: var(--text-secondary); opacity: 0; }
@@ -321,17 +328,26 @@ textarea.field { height: auto; padding: 5px 7px; resize: none; line-height: 1.4;
 
 /* Welcome */
 .welcome { display: grid; place-items: center; min-height: 0; overflow: auto; background: var(--welcome); padding: 24px; }
-.welcome-card { display: grid; grid-template-columns: 430px 410px; height: 480px; border-radius: 12px; overflow: hidden; background: var(--sidebar); border: 0.5px solid var(--popover-border); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.35); }
+.welcome-card { display: grid; grid-template-columns: 430px 410px; height: 520px; border-radius: 12px; overflow: hidden; background: var(--sidebar); border: 0.5px solid var(--popover-border); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.35); }
 .welcome-card > section { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 60px; text-align: center; }
 .welcome h1 { margin-top: 14px; font-size: 34px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
 .welcome section > p { margin-top: 4px; color: var(--text-secondary); }
 .welcome section > p.text-warning { margin-top: 14px; color: var(--warning); }
-.welcome nav { display: grid; gap: 6px; width: 100%; margin-top: 28px; }
+.welcome nav { display: grid; gap: 6px; width: 100%; margin-top: 24px; }
 .welcome nav button { display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 12px; border-radius: 7px; background: var(--control-hover); font-size: 13px; font-weight: 500; text-align: left; transition: background var(--ease); }
 .welcome nav button:hover { background: var(--control-active); }
 .welcome nav span { flex: 1; }
 .welcome nav svg { color: var(--accent); }
 .welcome nav kbd { color: var(--text-tertiary); font-size: 11px; font-weight: 400; }
+/* The Icon Composer's tile, under the actions, so it is easy to find. */
+.welcome .feature { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 12px; padding: 10px 12px 10px 10px; border-radius: 10px; text-align: left; background: linear-gradient(120deg, color-mix(in srgb, #5e9bff 18%, var(--control-hover)), color-mix(in srgb, #7b4dff 20%, var(--control-hover))); box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #7b4dff 45%, transparent); transition: filter var(--ease), box-shadow var(--ease); }
+.welcome .feature:hover { filter: brightness(1.06); box-shadow: inset 0 0 0 1px color-mix(in srgb, #7b4dff 60%, transparent); }
+.welcome .feature > span { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.welcome .feature b { font-size: 13px; font-weight: 600; }
+.welcome .feature > span > span { font-size: 11px; line-height: 1.35; color: var(--text-secondary); }
+.welcome .feature kbd { flex: none; color: var(--text-tertiary); font-size: 11px; }
+.welcome .feature > svg:last-child { flex: none; color: var(--text-tertiary); }
+.welcome .glass-icon { flex: none; filter: drop-shadow(0 2px 5px rgba(70, 50, 170, 0.35)); }
 .welcome .recent { display: flex; flex-direction: column; min-height: 0; background: var(--editor); border-left: 1px solid var(--divider); }
 .welcome .recent > header { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--divider-inner); font-size: 12px; color: var(--text-secondary); }
 .welcome .recent > header b { flex: 1; font-weight: 600; }
@@ -459,32 +475,17 @@ textarea.field { height: auto; padding: 5px 7px; resize: none; line-height: 1.4;
 
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } .progress { width: 100% !important; transform: none !important; } }
 
-/* App icon editor */
-.icon-maker { display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 470px; position: relative; }
-.icon-maker.dragging::after { content: 'Drop to use this image'; position: absolute; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; pointer-events: none; }
-.icon-controls { display: grid; align-content: start; gap: 14px; padding: 14px; border-right: 1px solid var(--divider-inner); overflow: auto; }
-.icon-controls section { display: grid; gap: 8px; }
-.icon-maker h3 { font-size: 11px; font-weight: 600; color: var(--text-secondary); }
-.icon-source { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px dashed var(--divider); border-radius: 8px; text-align: left; color: var(--text-secondary); transition: background var(--ease); }
-.icon-source:hover { background: var(--control); }
-.icon-source span { display: grid; min-width: 0; }
-.icon-source b { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.icon-source small { font-size: 11px; }
-.icon-row { display: grid; grid-template-columns: 74px 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
-.icon-row > span { color: var(--text-secondary); }
-.icon-row input[type='range'] { width: 100%; accent-color: var(--accent); }
-.icon-row output { width: 38px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
-.icon-row input[type='color'] { width: 100%; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
-.icon-stage { display: grid; align-content: start; gap: 16px; padding: 16px; min-width: 0; overflow: auto; }
-.icon-shapes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.icon-shapes figure { display: grid; justify-items: center; gap: 8px; padding: 14px 6px 10px; border-radius: 10px; background: repeating-conic-gradient(color-mix(in srgb, var(--text) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 14px 14px; }
-.icon-shapes .icon-preview { width: 100%; height: auto; max-width: 132px; }
-.icon-shapes figcaption { font-size: 11px; color: var(--text-secondary); text-align: center; }
-.icon-preview { overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25)); }
-.icon-preview .safe-zone { stroke: #fff; stroke-width: 1; stroke-dasharray: 3 2; mix-blend-mode: difference; }
-.icon-small { display: flex; align-items: flex-end; gap: 14px; padding: 0 4px; }
-.icon-small .divider { width: 1px; align-self: stretch; background: var(--divider-inner); }
-.icon-targets { display: grid; gap: 6px; }
-.icon-target { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 6px 8px; border-radius: 6px; background: var(--control); font-size: 12px; }
-.icon-target code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-secondary); }
-.icon-target p { grid-column: 1 / -1; font-size: 11px; }
+/* Icon Composer: it covers the project or the welcome screen, which stay as they were underneath. */
+.app > main, .app > .composer-screen { grid-row: 2; grid-column: 1; }
+.app.composing > main { visibility: hidden; }
+.composer-screen { z-index: 5; }
+
+/* Run on Device */
+.deploy-steps { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.deploy-steps li { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 8px; padding: 5px 4px; border-radius: 6px; }
+.deploy-steps li[data-status='running'] { background: var(--control); }
+.deploy-icon { display: grid; place-items: center; height: 18px; }
+.deploy-detail { display: block; overflow-wrap: anywhere; font-size: 11px; color: var(--text-secondary); }
+.deploy-message { margin: 12px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--control); overflow-wrap: anywhere; }
+.deploy-ota { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px; align-items: start; margin-top: 14px; }
+.deploy-ota img { border-radius: 6px; background: #fff; padding: 4px; }

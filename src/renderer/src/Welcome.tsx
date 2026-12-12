@@ -1,15 +1,38 @@
 // The welcome window and the New Project assistant.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AppWindow, FolderOpen, FolderSearch, Package, Plus, RefreshCw, Smartphone, Sparkles, SquareTerminal, Trash2, X } from 'lucide-react';
+import { AppWindow, ChevronRight, FolderOpen, FolderSearch, Package, Plus, RefreshCw, Smartphone, Sparkles, SquareTerminal, Squircle, Trash2, X } from 'lucide-react';
 import type { ProjectKind, RecentProject, ScaffoldOptions, ScaffoldTemplate, TemplateId, ToolchainInfo } from '@shared/types';
 import { openProject } from './actions';
 import { commands } from './commands';
 import { DartIcon, ExpoIcon, FlutterIcon, ReactIcon } from './fileIcons';
 import { XcodeTooltip } from './Tooltip';
-import { api, attempt, set } from './store';
+import { api, attempt, get, set } from './store';
 import { ago, Check, contextMenu, Empty, FileIcon, FilterField, Icon, Logo, Modal, ProjectIcon, Row, Segmented } from './ui';
 
 const close = () => set({ dialog: null });
+
+/** Opens a recent project, then the Icon Composer with its icon. */
+async function designIcon(path: string) {
+  await openProject(path);
+  if (get().project) set({ composerOpen: true });
+}
+
+/** A Liquid Glass app icon, drawn small, for the Icon Composer's tile. */
+function GlassIcon({ size = 44 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="glass-icon">
+      <defs>
+        <linearGradient id="gi-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#5e9bff" /><stop offset="1" stopColor="#7b4dff" /></linearGradient>
+        <linearGradient id="gi-glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fff" stopOpacity="0.85" /><stop offset="1" stopColor="#fff" stopOpacity="0.35" /></linearGradient>
+        <linearGradient id="gi-rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fff" stopOpacity="0.9" /><stop offset="0.5" stopColor="#fff" stopOpacity="0" /><stop offset="1" stopColor="#fff" stopOpacity="0.45" /></linearGradient>
+      </defs>
+      <path d="M32 1.5c15.7 0 22.6 0 26.5 3.9S62.5 16.3 62.5 32s0 22.6-3.9 26.5S47.7 62.5 32 62.5s-22.6 0-26.5-3.9S1.5 47.7 1.5 32s0-22.6 3.9-26.5S16.3 1.5 32 1.5Z" fill="url(#gi-bg)" />
+      <circle cx="27" cy="28" r="13" fill="url(#gi-glass)" />
+      <rect x="29" y="30" width="20" height="20" rx="6" fill="#fff" fillOpacity="0.28" stroke="url(#gi-rim)" strokeWidth="1.2" />
+      <path d="M32 1.5c15.7 0 22.6 0 26.5 3.9S62.5 16.3 62.5 32s0 22.6-3.9 26.5S47.7 62.5 32 62.5s-22.6 0-26.5-3.9S1.5 47.7 1.5 32s0-22.6 3.9-26.5S16.3 1.5 32 1.5Z" fill="none" stroke="url(#gi-rim)" strokeWidth="1.2" />
+    </svg>
+  );
+}
 
 const FRAMEWORK: Record<ProjectKind, [label: string, className: string]> = {
   flutter: ['Flutter', 'flutter'], 'react-native': ['React Native', 'react'], expo: ['Expo', 'expo'], xcodeproj: ['Swift', 'swift'], package: ['Swift Package', 'swift'], folder: ['Folder', 'folder'],
@@ -42,6 +65,7 @@ export function Welcome() {
   const actions = (r: RecentProject) => [
     { label: 'Open', run: () => void openProject(r.path) },
     { label: 'Open in New Window', icon: <Icon as={AppWindow} size={13} />, run: () => void attempt(api.invoke('window:new', r.path)) },
+    { label: 'Design App Icon…', icon: <Icon as={Squircle} size={13} />, run: () => void designIcon(r.path) },
     { label: 'Show in File Explorer', icon: <Icon as={FolderSearch} size={13} />, run: () => void attempt(api.invoke('project:revealRecent', r.path)) },
     { label: 'Remove from Recent Projects', icon: <Icon as={Trash2} size={13} />, run: () => void forget(r) },
   ];
@@ -53,7 +77,7 @@ export function Welcome() {
     <main className="welcome">
       <div className="welcome-card">
         <section>
-          <Logo size={92} />
+          <Logo size={84} />
           <h1>WinCode</h1>
           <p>{tools ? (tools.found ? `Swift ${tools.version} · Flutter · React Native` : 'Flutter · React Native · Swift') : ' '}</p>
           <nav>
@@ -62,6 +86,15 @@ export function Welcome() {
             {action(AppWindow, 'New Window', commands.newWindow.key, commands.newWindow.run)}
             {action(Smartphone, 'Devices and Simulators', commands.devices.key, commands.devices.run)}
           </nav>
+          <button type="button" className="feature" onClick={commands.iconComposer.run} aria-describedby="feature-icon-composer">
+            <GlassIcon />
+            <span>
+              <b>Icon Composer</b>
+              <span id="feature-icon-composer">Liquid Glass app icons for iOS, Android and Expo</span>
+            </span>
+            <kbd>{commands.iconComposer.key}</kbd>
+            <Icon as={ChevronRight} size={14} />
+          </button>
           {tools && !tools.found && <p className="text-warning">Swift projects need the Swift toolchain: “winget install Swift.Toolchain”. Flutter and React Native projects don’t.</p>}
         </section>
         <div className="recent">
@@ -85,6 +118,7 @@ export function Welcome() {
                     </button>
                   </XcodeTooltip>
                   <span className="quick">
+                    {quick('Design App Icon', Squircle, () => void designIcon(r.path))}
                     {quick('Open in New Window', AppWindow, () => void attempt(api.invoke('window:new', r.path)))}
                     {quick('Show in File Explorer', FolderSearch, () => void attempt(api.invoke('project:revealRecent', r.path)))}
                     {quick('Remove from Recent Projects', X, () => void forget(r))}

@@ -36,7 +36,7 @@ export async function loadSource(data: Buffer, name: string): Promise<LoadedSour
 export type Canvas = 'icon' | 'adaptive';
 export type Layer = 'full' | 'background' | 'foreground' | 'monochrome';
 
-const art = (canvas: Canvas, size: number) => {
+const artBox = (canvas: Canvas, size: number) => {
   const inset = canvas === 'adaptive' ? size * ADAPTIVE_INSET : 0;
   return { x: inset, y: inset, size: size - 2 * inset };
 };
@@ -45,13 +45,13 @@ const blank = (sharp: typeof Sharp, size: number) => sharp({ create: { width: si
 
 async function background(spec: IconSpec, canvas: Canvas, size: number): Promise<Buffer> {
   const sharp = await load();
-  const a = art(canvas, size);
+  const a = artBox(canvas, size);
   return sharp(Buffer.from(fillSvg(spec.background, size, a.x, a.y, a.size))).ensureAlpha().png().toBuffer();
 }
 
 async function foreground(src: LoadedSource, spec: IconSpec, canvas: Canvas, size: number): Promise<Buffer> {
   const sharp = await load();
-  const a = art(canvas, size);
+  const a = artBox(canvas, size);
   const box = imageBox(spec, src.info.width, src.info.height);
   const width = Math.max(1, Math.round(box.width * a.size));
   const height = Math.max(1, Math.round(box.height * a.size));
@@ -96,4 +96,41 @@ export async function sized(image: Buffer, px: number, opaque = false): Promise<
   let s = sharp(image).resize(px, px, { kernel: 'lanczos3' });
   if (opaque) s = s.flatten({ background: '#000000' }).removeAlpha();
   return s.png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer();
+}
+
+/** The three PNGs of a composed icon, read and checked once. */
+export interface ComposedLayers { square: Buffer; foreground: Buffer; background: Buffer }
+
+/** Checks the Icon Composer's PNGs: square, at most 4096 pixels, and PNG. */
+export async function loadComposed(art: { square: Uint8Array; foreground: Uint8Array; background: Uint8Array }): Promise<ComposedLayers> {
+  const sharp = await load();
+  const out: Partial<ComposedLayers> = {};
+  for (const key of ['square', 'foreground', 'background'] as const) {
+    const data = Buffer.from(art[key]);
+    if (data.length > MAX_BYTES) throw new Error('The icon is too large.');
+    const meta = await sharp(data).metadata().catch(() => null);
+    if (meta?.format !== 'png' || !meta.width || meta.width !== meta.height || meta.width > 4096) throw new Error('The Icon Composer sent an image WinCode can’t use.');
+    out[key] = data;
+  }
+  return out as ComposedLayers;
+}
+
+/**
+ * One layer of a composed icon, `size` pixels square. On an adaptive canvas the icon fills the middle 72 of 108 dp,
+ * as a launcher shows it, and the background is stretched to the edges, which launchers reveal as icons move.
+ */
+export async function composedLayer(art: ComposedLayers, canvas: Canvas, which: Layer, size = MASTER): Promise<Buffer> {
+  const sharp = await load();
+  const a = artBox(canvas, size);
+  const fit = (image: Buffer, px: number) => sharp(image).resize(px, px, { kernel: 'lanczos3' }).ensureAlpha().png().toBuffer();
+  const placed = async (image: Buffer) => (a.x ? blank(sharp, size).composite([{ input: await fit(image, Math.round(a.size)), left: Math.round(a.x), top: Math.round(a.y) }]).png().toBuffer() : fit(image, size));
+  if (which === 'background') return fit(art.background, size);
+  const fg = await placed(art.foreground);
+  if (which === 'foreground') return fg;
+  if (which === 'monochrome') {
+    const alpha = await sharp(fg).extractChannel(3).png().toBuffer();
+    return sharp({ create: { width: size, height: size, channels: 3, background: '#ffffff' } }).joinChannel(alpha).png().toBuffer();
+  }
+  if (canvas === 'icon') return fit(art.square, size);
+  return sharp(await fit(art.background, size)).composite([{ input: await placed(art.square) }]).png().toBuffer();
 }

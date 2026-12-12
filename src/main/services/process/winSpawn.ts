@@ -29,13 +29,14 @@ export function spawnCommand(file: string, args: string[], opts: SpawnOptionsWit
 }
 
 /** Runs a program, or a batch file, to completion. */
-export function runCommand(file: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {}): Promise<RunResult> {
+export function runCommand(file: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number; input?: string } = {}): Promise<RunResult> {
   return new Promise((resolve) => {
     let child: ChildProcessWithoutNullStreams;
     try { child = spawnCommand(file, args, { cwd: opts.cwd, env: opts.env }); } catch (e) { resolve({ code: -1, stdout: '', stderr: (e as Error).message }); return; }
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     const timer = opts.timeout ? setTimeout(() => { child.kill(); }, opts.timeout) : null;
+    if (opts.input !== undefined) child.stdin.end(opts.input); else child.stdin.end();
     child.stdout.on('data', (b: Buffer) => out.push(b));
     child.stderr.on('data', (b: Buffer) => err.push(b));
     child.on('error', (e) => { if (timer) clearTimeout(timer); resolve({ code: -1, stdout: '', stderr: e.message }); });

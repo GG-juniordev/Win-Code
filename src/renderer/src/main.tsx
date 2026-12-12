@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { restoreWindow, setupEvents } from './actions';
 import { Canvas } from './Canvas';
@@ -49,10 +50,21 @@ function Workspace() {
   );
 }
 
+// The Icon Composer and its glass renderer load the first time it opens.
+const IconComposer = lazy(() => import('./IconComposer').then((m) => ({ default: m.IconComposer })));
+
 function App() {
   const open = useStore((s) => s.project !== null);
   const focused = useStore((s) => s.window.focused);
-  return <div className={`app ${focused ? '' : 'unfocused'}`}><Toolbar />{open ? <Workspace /> : <Welcome />}<Dialogs /><ContextMenuHost /><AskHost /><TooltipHost /></div>;
+  const composer = useStore((s) => s.composerOpen);
+  return (
+    <div className={`app ${focused ? '' : 'unfocused'} ${composer ? 'composing' : ''}`}>
+      <Toolbar />
+      {open ? <Workspace /> : <Welcome />}
+      {composer && <Suspense fallback={<section className="lc composer-screen" aria-busy="true" />}><IconComposer /></Suspense>}
+      <Dialogs /><ContextMenuHost /><AskHost /><TooltipHost />
+    </div>
+  );
 }
 
 // Small windows give the inspector's space to the editor, and return it when there is room again.

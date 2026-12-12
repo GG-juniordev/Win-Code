@@ -3,9 +3,9 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
-import { DEFAULT_ICON, hexColor, type IconSource, type IconSpec, type IconTarget, type IconTargetId } from '@shared/icons';
+import { DEFAULT_ICON, hexColor, type ComposedArt, type ComposerState, type IconSource, type IconSpec, type IconTarget, type IconTargetId } from '@shared/icons';
 import type { Project } from '@shared/types';
-import { cut, layer, loadSource, sized, type LoadedSource } from './render';
+import { composedLayer, cut, layer, loadComposed, loadSource, sized, type Canvas, type Layer, type LoadedSource } from './render';
 import { folderPlans, projectPlans, type PngRecipe, type TargetPlan } from './targets';
 
 export interface IconState { spec: IconSpec; source: IconSource | null; targets: IconTarget[] }
@@ -98,7 +98,7 @@ export class IconMaker {
     const clean = cleanSpec(spec);
     const plans = (await this.plans(p, clean)).filter((t) => ids.includes(t.target.id));
     if (!plans.length) throw new Error('This project has no iOS, Android or Expo app to put an icon in.');
-    const result = await this.write(p.root, plans, clean);
+    const result = await this.write(p.root, plans, (c, l) => layer(this.source, clean, c, l));
     this.spec = clean;
     await this.save(p, clean);
     return result;
@@ -108,10 +108,56 @@ export class IconMaker {
   async exportTo(folder: string, spec: Partial<IconSpec>) {
     if (!this.source) throw new Error('Choose an image for the icon first.');
     const clean = cleanSpec(spec);
-    return this.write(folder, await folderPlans(folder, clean, this.source.info.transparent), clean);
+    const source = this.source;
+    return this.write(folder, await folderPlans(folder, clean, source.info.transparent), (c, l) => layer(source, clean, c, l));
   }
 
-  private async write(root: string, plans: TargetPlan[], spec: IconSpec) {
+  // MARK: The Icon Composer
+
+  private composerFile(root: string) { return join(this.folder(root), 'AppIcon.icon.zip'); }
+
+  /** Where composed icons go: a background that is a picture, and a monochrome layer from the artwork's outline. */
+  private composedSpec(color = '#000000'): IconSpec {
+    const c = hexColor(color) ?? '#000000';
+    return { ...DEFAULT_ICON, background: { kind: 'linear', from: c, to: c, angle: 180 } };
+  }
+
+  /** The open project's Icon Composer document and the places its icon would go. */
+  async composer(): Promise<ComposerState> {
+    const p = this.project();
+    if (!p) return { project: null, document: null, targets: [] };
+    const document = await readFile(this.composerFile(p.root)).catch(() => null);
+    return { project: p.root, document: document && new Uint8Array(document), targets: (await projectPlans(p, this.composedSpec(), true)).map((t) => t.target) };
+  }
+
+  /** Keeps the Icon Composer's document with the project, so it opens as it was left. */
+  async saveComposer(root: string, data: Uint8Array) {
+    const p = this.open();
+    // A save that arrives after another project was opened belongs to the one before: it is dropped.
+    if (resolve(root) !== resolve(p.root)) return;
+    if (data.length > 200 * 1024 * 1024) throw new Error('This icon document is too large to keep.');
+    await mkdir(this.folder(p.root), { recursive: true });
+    const ignore = join(p.root, '.wincode', '.gitignore');
+    if (!existsSync(ignore)) await writeFile(ignore, '*\n');
+    await writeFile(this.composerFile(p.root), data);
+  }
+
+  /** Writes a composed icon into the project's targets named in `ids`. */
+  async exportComposed(art: ComposedArt, ids: IconTargetId[]) {
+    const p = this.open();
+    const layers = await loadComposed(art);
+    const plans = (await projectPlans(p, this.composedSpec(art.color), true)).filter((t) => ids.includes(t.target.id));
+    if (!plans.length) throw new Error('This project has no iOS, Android or Expo app to put an icon in.');
+    return this.write(p.root, plans, (c, l) => composedLayer(layers, c, l));
+  }
+
+  /** Writes every size of a composed icon into `folder`. */
+  async exportComposedTo(folder: string, art: ComposedArt) {
+    const layers = await loadComposed(art);
+    return this.write(folder, await folderPlans(folder, this.composedSpec(art.color), true), (c, l) => composedLayer(layers, c, l));
+  }
+
+  private async write(root: string, plans: TargetPlan[], draw: (canvas: Canvas, layer: Layer) => Promise<Buffer>) {
     const top = resolve(root);
     const place = (rel: string) => {
       const full = resolve(top, rel);
@@ -125,7 +171,7 @@ export class IconMaker {
       const key = `${r.canvas}:${r.layer}:${r.shape ?? ''}:${r.inset ?? 0}`;
       let m = masters.get(key);
       if (!m) {
-        m = layer(this.source, spec, r.canvas, r.layer).then((b) => (r.shape ? cut(b, r.shape, r.inset) : b));
+        m = draw(r.canvas, r.layer).then((b) => (r.shape ? cut(b, r.shape, r.inset) : b));
         masters.set(key, m);
       }
       return m;

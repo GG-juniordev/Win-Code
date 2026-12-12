@@ -1,5 +1,5 @@
 // Every menu command and its keyboard shortcut. Ctrl stands in for Xcode's Command key.
-import { archive, build, canReload, clean, closeProject, debugStep, hotReload, previews, refreshGit, runApp, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, toggleProfile, updateSettings } from './actions';
+import { archive, build, canReload, clean, closeProject, debugStep, hotReload, previews, refreshGit, runApp, runOnPhone, runTests, stopApp, toggleAllBreakpoints, toggleBookmark, toggleBreakpoint, toggleProfile, updateSettings } from './actions';
 import { docFor, saveAll, saveDoc, trigger } from './editor';
 import { formatActive } from './formatting';
 import { closeTab, go, openTab, splitEditor } from './navigate';
@@ -81,7 +81,11 @@ export const commands: Record<string, Command> = {
   stop: { title: 'Stop', key: 'Ctrl+.', run: () => { if (get().busy) void api.invoke('build:stop'); else void stopApp(); }, enabled: () => Boolean(get().running || get().busy || [get().session, get().exactSession].some((s) => s && !['stopped', 'failed'].includes(s.state))) },
   scheme: { title: 'Edit Scheme…', key: 'Ctrl+Shift+,', run: () => set({ dialog: 'scheme' }), enabled: open },
   cloud: { title: 'iOS Cloud Builds…', run: () => set({ dialog: 'cloud' }), enabled: open },
-  appIcon: { title: 'App Icon…', run: () => set({ dialog: 'icon-maker' }), enabled: open },
+  // Swift apps run on a phone as a preview; this builds and installs the real app, as for Flutter and React Native.
+  runOnDevice: { title: 'Build and Install on Device', run: () => { const d = get().destination; if (d.kind === 'device') void runOnPhone(d.id); else set({ dialog: 'devices' }); }, enabled: open },
+  runProgress: { title: 'Show Device Run', run: () => set({ dialog: 'deploy' }), enabled: () => Boolean(get().deploy) },
+  appIcon: { title: 'App Icon…', run: () => set({ composerOpen: true, dialog: null }) },
+  iconComposer: { title: 'Icon Composer', key: 'Ctrl+Alt+I', run: () => set((s) => ({ composerOpen: !s.composerOpen, dialog: null })), checked: () => get().composerOpen },
   buildSettings: { title: 'Project Settings', run: () => openTab('settings:'), enabled: () => Boolean(get().project?.projectFile) },
 
   continue: { title: 'Continue', key: 'F5', run: () => void debugStep(get().paused ? 'continue' : 'pause'), enabled: () => Boolean(get().running?.debug) },
@@ -106,10 +110,10 @@ export const MENUS: [string, (string | null | [string, string[]])[]][] = [
   ['View', ['library', null, ['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
   ['Find', ['findProject', 'find', 'replace']],
   ['Navigate', ['back', 'forward', null, 'definition', 'references', 'line', 'bookmark']],
-  ['Product', ['run', 'test', 'profile', 'archive', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'appIcon', 'cloud', null, 'hotReload', 'hotRestart', 'refreshCanvas', 'audit', 'resetPurchases']],
+  ['Product', ['run', 'test', 'profile', 'archive', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'appIcon', 'cloud', 'runOnDevice', 'runProgress', null, 'hotReload', 'hotRestart', 'refreshCanvas', 'audit', 'resetPurchases']],
   ['Debug', ['continue', 'stepOver', 'stepInto', 'stepOut', null, 'breakpoint', 'breakpoints', 'clearConsole']],
   ['Source Control', ['commit', 'pull', 'push']],
-  ['Window', ['devices', 'organizer', 'extensions']],
+  ['Window', ['devices', 'organizer', 'extensions', null, 'iconComposer']],
   ['Help', ['shortcuts', 'update']],
 ];
 
@@ -127,6 +131,8 @@ const keyOf = (e: KeyboardEvent) => {
 const normal = (key: string) => { const p = key.split('+'); const k = key.endsWith('++') ? '+' : p.at(-1)!; return `${p.includes('Ctrl') ? 'Ctrl+' : ''}${p.includes('Alt') ? 'Alt+' : ''}${p.includes('Shift') ? 'Shift+' : ''}${k}`; };
 const byKey = new Map(Object.values(commands).flatMap((c) => [c.key, c.alias].filter((k) => k !== undefined).map((k) => [normal(k), c] as const)));
 
+const COMPOSER_PASSES = new Set<Command>([commands.iconComposer, commands.newWindow, commands.newProject, commands.openProject, commands.settings, commands.closeWindow, commands.quit, commands.devices]);
+
 export function setupKeys() {
   addEventListener('message', (e) => {
     const k = e.data?.wincodeKey;
@@ -138,6 +144,8 @@ export function setupKeys() {
     const k = keyOf(e);
     const c = byKey.get(k) ?? byKey.get(k.replace('Shift+<', 'Shift+,').replace('Shift+;', 'Shift+,'));
     if (!c) return;
+    // The Icon Composer has its own shortcuts (undo, copy, arrange, the grid); only window-wide commands pass it.
+    if (get().composerOpen && !COMPOSER_PASSES.has(c)) return;
     const inTerminal = (e.target as Element).closest?.('.xterm');
     if (inTerminal && !e.shiftKey && !/^(F\d|Ctrl\+`)/.test(k)) return;
     // Leave text editing in plain fields alone.

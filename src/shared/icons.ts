@@ -180,3 +180,26 @@ export interface IconResult {
   /** The phones on the canvas show the new icon on their home screens. */
   shown: boolean;
 }
+
+// MARK: Icons from the Icon Composer
+
+/**
+ * An icon drawn by the Icon Composer, as three 1024-pixel PNGs: the whole icon square and unmasked, as iOS and the
+ * stores want it (phones cut it to their own shape); its artwork alone, on a see-through background; and the
+ * background alone. Android's adaptive layers and monochrome icon are made from the last two.
+ */
+export interface ComposedArt {
+  square: Uint8Array;
+  foreground: Uint8Array;
+  background: Uint8Array;
+  /** The background's main colour, for config files that take one colour, such as Expo's adaptive icon. */
+  color: string;
+}
+
+/** Where a composed icon goes: the open project's targets, and the saved Icon Composer document, if any. */
+export interface ComposerState {
+  project: string | null;
+  /** The project's Icon Composer document, a zipped .icon, as it was last saved. */
+  document: Uint8Array | null;
+  targets: IconTarget[];
+}

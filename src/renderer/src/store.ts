@@ -6,6 +6,7 @@ import type { PreviewConfig } from '@shared/previewProtocol';
 import type { PreviewPlatform, SessionInfo } from '@shared/frameworks';
 import type { Linkable, ViewportConfig } from '@shared/viewport';
 import type { AndroidSdkStatus, Avd, EmulatorState } from '@shared/emulator';
+import type { DeployRun } from '@shared/deploy';
 import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileCoverage, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type ProfileResult, type Project, type Settings, type TestCase, type InstalledExtension, type UpdateState } from '@shared/types';
 
 declare global { interface Window { wincode: Bridge } }
@@ -14,7 +15,7 @@ export const api = window.wincode;
 export const NAVIGATORS = ['project', 'source', 'bookmarks', 'find', 'issues', 'tests', 'debug', 'breakpoints', 'reports'] as const;
 export type Navigator = (typeof NAVIGATORS)[number];
 export type InspectorTab = 'file' | 'history' | 'help' | 'attributes';
-export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'organizer' | 'update' | 'extensions' | 'scheme' | 'emulator-setup' | 'icon-maker';
+export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'organizer' | 'update' | 'extensions' | 'scheme' | 'emulator-setup' | 'deploy';
 
 export interface Group { tabs: string[]; active: string | null }
 export interface ConsoleLine { text: string; kind: 'stdout' | 'stderr' | 'debugger' | 'event' | 'error' | 'input'; origin?: string }
@@ -116,6 +117,12 @@ export interface State {
   emulators: Record<string, EmulatorState>;
   /** The app running on the emulator in exact mode, beside any preview in `session`. */
   exactSession: SessionInfo | null;
+  /** The last run on a physical phone. */
+  deploy: DeployRun | null;
+  /** What the Devices window shows on its right: a phone, Android pairing or iPhone setup. */
+  devicesPane: 'device' | 'pair' | 'iphone';
+  /** The Icon Composer covers the window, over the project or the welcome screen. */
+  composerOpen: boolean;
 
   git: GitStatus | null;
   lspReady: boolean;
@@ -146,7 +153,7 @@ export const useStore = create<State>(() => ({
   running: null, paused: null, stats: [], frames: [], recording: false, update: { status: 'idle', current: '' }, crashes: 0, spoken: null, profile: null, console: [],
   destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '', accessibility: false }, languages: [], previews: [], previewError: '', unsupported: [], latency: null,
   session: null, sessionIssues: [], previewPlatform: (localStorage.getItem('previewPlatform') as PreviewPlatform | 'both' | null) ?? 'ios', viewports: storedViewports(),
-  linked: stored('linked', LINKED), emulator: localStorage.getItem('emulator'), androidSdk: null, avds: [], emulators: {}, exactSession: null,
+  linked: stored('linked', LINKED), emulator: localStorage.getItem('emulator'), androidSdk: null, avds: [], emulators: {}, exactSession: null, deploy: null, devicesPane: 'device', composerOpen: false,
   git: null, lspReady: false, toast: null, question: null,
 }));
 

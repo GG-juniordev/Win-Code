@@ -5,11 +5,15 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { Device, DriverHealth } from '@shared/types';
 import type { PreviewServer } from './previewServer';
-import { findOnPath, killTree, run } from './toolchain';
+import { runCommand, spawnCommand } from './process/winSpawn';
+import { imobileTool, pymobiledevice3 } from './deploy/ios';
+import { findOnPath, killTree } from './toolchain';
 import { modelName, Usbmux } from './usbmux';
 import { applePhones, WindowsProbe, type WindowsState } from './windows';
 
 export function findAdb(): string | null {
+  // Tests stand in for adb with a script.
+  if (process.env.WINCODE_ADB) return process.env.WINCODE_ADB;
   const local = process.env.LOCALAPPDATA ?? '';
   const winget = join(local, 'Microsoft', 'WinGet', 'Packages');
   const packages = existsSync(winget) ? readdirSync(winget).filter((d) => d.startsWith('Google.PlatformTools')).map((d) => join(winget, d, 'platform-tools', 'adb.exe')) : [];
@@ -53,7 +57,7 @@ export class DeviceManager {
     if (this.timer) clearInterval(this.timer);
     this.stopLog();
     this.probe.stop();
-    const adb = this.ownsAdb && findAdb();
+    const adb = this.ownsAdb && !process.env.WINCODE_ADB && findAdb();
     if (adb) spawn(adb, ['kill-server'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   }
 
@@ -72,12 +76,12 @@ export class DeviceManager {
     const adb = findAdb();
     if (!adb) return [];
     this.ownsAdb ??= !(await portOpen(5037));
-    const list = parseAdbDevices((await run(adb, ['devices', '-l'], { timeout: 8000 })).stdout);
+    const list = parseAdbDevices((await runCommand(adb, ['devices', '-l'], { timeout: 8000 })).stdout);
     for (const d of list) {
       if (d.state !== 'ready') continue;
       let info = this.details.get(d.id);
       if (!info) {
-        const r = await run(adb, ['-s', d.id, 'shell', 'getprop ro.build.version.release; settings get global device_name'], { timeout: 5000 });
+        const r = await runCommand(adb, ['-s', d.id, 'shell', 'getprop ro.build.version.release; settings get global device_name'], { timeout: 5000 });
         const [osVersion = '', name = ''] = r.stdout.split(/\r?\n/);
         info = { osVersion, name: name && name !== 'null' ? name : d.model };
         if (r.code === 0) this.details.set(d.id, info);
@@ -101,12 +105,12 @@ export class DeviceManager {
     return out;
   }
   private async libimobiledevice(): Promise<Device[]> {
-    const ids = findOnPath('idevice_id.exe');
-    const info = findOnPath('ideviceinfo.exe');
+    const ids = imobileTool(this.tools, 'idevice_id');
+    const info = imobileTool(this.tools, 'ideviceinfo');
     if (!ids) return [];
-    const r = await run(ids, ['-l'], { timeout: 5000 });
+    const r = await runCommand(ids, ['-l'], { timeout: 5000 });
     return Promise.all(r.stdout.split(/\s+/).filter((l) => /^[\da-f-]{25,40}$/i.test(l)).map(async (id): Promise<Device> => {
-      const out = info ? await run(info, ['-u', id], { timeout: 5000 }) : null;
+      const out = info ? await runCommand(info, ['-u', id], { timeout: 5000 }) : null;
       const value = (k: string) => new RegExp(`^${k}: (.*?)\\r?$`, 'm').exec(out?.stdout ?? '')?.[1] ?? '';
       return { id, platform: 'ios', name: value('DeviceName') || 'iPhone', model: modelName(value('ProductType')), osVersion: value('ProductVersion'), state: out?.code === 0 ? 'ready' : 'untrusted', connection: 'usb', tunnel: 'none' };
     }));
@@ -126,11 +130,11 @@ export class DeviceManager {
       if (d.state !== 'ready') throw new Error('Unlock the phone and allow USB debugging, then try again');
       const adb = findAdb()!;
       const port = `tcp:${this.server.port}`;
-      const r = await run(adb, ['-s', id, 'reverse', port, port], { timeout: 8000 });
+      const r = await runCommand(adb, ['-s', id, 'reverse', port, port], { timeout: 8000 });
       if (r.code !== 0) { this.setTunnel(id, 'error', r.stderr.trim()); throw new Error(`USB port forwarding failed: ${r.stderr.trim()}`); }
       this.setTunnel(id, 'active', `adb reverse ${port}`);
       const url = this.server.url('127.0.0.1');
-      const open = await run(adb, ['-s', id, 'shell', `am start -a android.intent.action.VIEW -d '${url}'`], { timeout: 8000 });
+      const open = await runCommand(adb, ['-s', id, 'shell', `am start -a android.intent.action.VIEW -d '${url}'`], { timeout: 8000 });
       const ok = open.code === 0 && !/Error/.test(open.stdout + open.stderr);
       return { opened: ok, message: ok ? `Opened on ${d.name}` : 'Scan this with the phone to open the preview' };
     }
@@ -148,17 +152,17 @@ export class DeviceManager {
     const best = this.server.networks[0];
     const usb = this.server.networks.find((a) => a.usb);
     const py = this.pymobiledevice();
+    const limd = imobileTool(this.tools, 'ideviceinstaller');
     return [
       { id: 'server', label: 'Preview server', ok: Boolean(best?.reachable) && best?.firewall !== 'blocked', detail: !best ? 'This PC is not connected to a network' : `${best.reachable ? 'Running' : 'Not answering'} on http://${best.address}:${this.server.port}${best.firewall === 'blocked' ? ', but Windows Firewall blocks it' : ''}` },
       { id: 'adb', label: 'Android Debug Bridge', ok: Boolean(adb), detail: adb ?? 'Install with: winget install Google.PlatformTools' },
       { id: 'usbmuxd', label: 'Apple device service (usbmuxd)', ok: mux, detail: mux ? 'Listening on 127.0.0.1:27015' : 'Previews work without it. For the phone’s name, iOS version and logs, install “Apple Devices” from the Microsoft Store and open it once' },
       { id: 'hotspot', label: 'iPhone USB network', ok: Boolean(usb), detail: usb ? usb.address : 'Connect an iPhone and turn on Personal Hotspot' },
-      { id: 'pymobiledevice3', label: 'iPhone device logs', ok: Boolean(py), detail: py ?? 'Optional: install pymobiledevice3 to see iPhone system logs' },
+      { id: 'pymobiledevice3', label: 'iPhone tools', ok: Boolean(limd || py), detail: limd ?? py ?? 'Optional: download libimobiledevice from iPhone Setup to install apps and see iPhone logs' },
     ];
   }
   private pymobiledevice(): string | null {
-    const bundled = join(this.tools, 'pymobiledevice3', 'Scripts', 'pymobiledevice3.exe');
-    return existsSync(bundled) ? bundled : findOnPath('pymobiledevice3.exe');
+    return pymobiledevice3(this.tools);
   }
 
   startLog(id: string) {
@@ -166,9 +170,11 @@ export class DeviceManager {
     const d = this.devices.find((x) => x.id === id);
     if (!d) throw new Error('That device is no longer connected');
     if (d.state === 'limited') throw new Error('iPhone logs need Apple Devices from the Microsoft Store. Open it once, then tap Trust on the phone');
-    const tool = d.platform === 'android' ? findAdb() : this.pymobiledevice();
-    if (!tool) throw new Error('Device logs need pymobiledevice3, which is not installed');
-    const child = spawn(tool, d.platform === 'android' ? ['-s', id, 'logcat', '-T', '100', '-v', 'time'] : ['syslog', 'live', '--udid', id], { windowsHide: true });
+    const syslog = d.platform === 'ios' ? imobileTool(this.tools, 'idevicesyslog') : null;
+    const tool = d.platform === 'android' ? findAdb() : syslog ?? this.pymobiledevice();
+    if (!tool) throw new Error('iPhone logs need libimobiledevice or pymobiledevice3. Download one from the iPhone setup list.');
+    const args = d.platform === 'android' ? ['-s', id, 'logcat', '-T', '100', '-v', 'time'] : syslog ? ['-u', id] : ['syslog', 'live', '--udid', id];
+    const child = spawnCommand(tool, args, {});
     child.stdout.on('data', (b: Buffer) => this.onLog(b.toString('utf8')));
     child.stderr.on('data', (b: Buffer) => this.onLog(b.toString('utf8')));
     child.on('error', (e) => this.onLog(`${e.message}\n`));

@@ -21,6 +21,9 @@ asarUnpack:
 extraResources:
   - from: resources/swiftui
     to: swiftui
+  # The Icon Composer is Liquid Composer (MIT); its license ships with the app.
+  - from: src/renderer/src/composer/LICENSE
+    to: licenses/liquid-composer.txt
 npmRebuild: false
 # Installed copies look for updates here. `pnpm release` uploads them.
 publish:

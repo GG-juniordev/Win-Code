@@ -4,6 +4,7 @@ import { Bookmark, Bug, CircleCheck, CircleX, Cpu, Diamond, FileClock, FolderClo
 import type { FileNode, GitCommit, GitFile, Issue, PackageDependency, TestCase, SearchHit, SearchOptions } from '@shared/types';
 import { loadTests, refreshGit, refreshTree, runTests, selectFrame, toggleBookmark, toggleBreakpoint, toggleProfile, updateBreakpoint, updateSettings } from './actions';
 import { docFor } from './editor';
+import { quickFile } from './fileTemplates';
 import { findTests, targetOf } from './tests';
 import { commands } from './commands';
 import { closeTab, openFile, openTab } from './navigate';
@@ -61,12 +62,20 @@ function ProjectNav() {
   const matches = (n: FileNode): boolean => n.name.toLowerCase().includes(filter.toLowerCase()) || Boolean(n.children?.some(matches));
   const create = async (dir: string, folder: boolean) => {
     collapsed.delete(dir);
-    const siblings = new Set((await api.invoke('fs:tree').then(function find(n: FileNode): FileNode[] { return n.path === dir ? n.children ?? [] : (n.children ?? []).flatMap(find); })).map((c) => c.name));
-    const base = folder ? 'New Group' : 'File';
-    let name = folder ? base : `${base}.swift`;
-    for (let i = 2; siblings.has(name); i++) name = folder ? `${base} ${i}` : `${base}${i}.swift`;
+    const tree = await api.invoke('fs:tree');
+    // Dart files belong in lib/, not beside pubspec.yaml.
+    const lib = tree.children?.find((c) => c.dir && c.name === 'lib');
+    if (!folder && dir === tree.path && get().project?.framework?.framework === 'flutter' && lib) { dir = lib.path; collapsed.delete(dir); }
+    const node =(function find(n: FileNode): FileNode | null { return n.path === dir ? n : (n.children ?? []).reduce<FileNode | null>((f, c) => f ?? find(c), null); })(tree);
+    const siblings = new Set((node?.children ?? []).map((c) => c.name));
+    // A file like those beside it, in the project's language: not always Swift.
+    const file = quickFile(get().project, tree, node);
+    const base = folder ? 'New Group' : file.base;
+    const ext = folder ? '' : `.${file.ext}`;
+    let name = `${base}${ext}`;
+    for (let i = 2; siblings.has(name); i++) name = folder ? `${base} ${i}` : `${base}${file.ext === 'dart' ? '_' : ''}${i}${ext}`;
     const path = `${dir}\\${name}`;
-    if ((await attempt(api.invoke('fs:create', path, folder, folder ? undefined : 'import Foundation\n').then(() => true)))) { await refreshTree(); setEditing(path); }
+    if ((await attempt(api.invoke('fs:create', path, folder, folder ? undefined : file.body).then(() => true)))) { await refreshTree(); setEditing(path); }
   };
   const rename = async (n: FileNode, name: string) => {
     setEditing(null);

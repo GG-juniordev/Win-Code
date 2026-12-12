@@ -45,8 +45,11 @@ The Library (`Ctrl+Shift+L`) has views, modifiers and glass templates to click o
 | In-app purchases | Open a `.storekit` file | Purchases in previews are simulated. Nothing contacts Apple |
 | Code review | Source Control navigator | Stage, unstage or revert one change at a time |
 | Organizer | `Ctrl+Alt+Shift+O` | Archives, app size and crash reports |
+| Icon Composer | `Ctrl+Alt+I`, or the home page | Liquid Glass app icons from layered artwork. Use as App Icon writes every size into the open app’s iOS, Android, Expo and web folders; Export Icon Sets… writes them to a folder. Each project’s icon is kept in `.wincode/icon` |
 
 SwiftLint and SwiftFormat download from their GitHub releases when you click Install, and are checked against a fixed SHA-256. `docs/xcode-gaps.md` lists what Xcode has that WinCode does not.
+
+The Icon Composer is [Liquid Composer](https://github.com/frontedu/liquid-composer) by Eddu, used under the MIT License (`src/renderer/src/composer/LICENSE`). WinCode adds writing icons into projects, an unmasked square render for phones that cut icons themselves, per-project documents and saving through Windows dialogs.
 
 ## Preview on a phone
 
@@ -64,6 +67,7 @@ The preview server listens on every network while WinCode is open (port 5179, or
 | --- | --- |
 | `src/main` | Electron main process: toolchain, builds, debugging, git, devices, preview server, cloud builds |
 | `src/renderer` | The IDE interface |
+| `src/renderer/src/composer` | The Icon Composer: Liquid Composer's editor and WebGL2 glass renderer |
 | `packages/swift-preview` | Swift parser, interpreter and SwiftUI renderer |
 | `swift/SwiftUIStubs` | Declaration-only SwiftUI, Combine and StoreKit modules, and the `#Preview` compiler plugin |
 

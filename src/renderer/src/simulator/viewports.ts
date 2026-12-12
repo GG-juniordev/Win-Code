@@ -55,8 +55,8 @@ export function setupViewportEvents() {
   });
 }
 
-/** IDE menus, popovers and dialogs. A native phone screen would draw over them, so a screen they cover hides behind a picture. */
-const OVERLAYS = '.popover, .modal, [role="menu"], [role="dialog"], [role="alertdialog"]';
+/** IDE menus, popovers, dialogs and the Icon Composer. A native phone screen would draw over them, so a screen they cover hides behind a picture. */
+const OVERLAYS = '.popover, .modal, .composer-screen, [role="menu"], [role="dialog"], [role="alertdialog"]';
 const intersects = (a: DOMRect, b: Rect) => a.width > 0 && a.height > 0 && a.left < b.x + b.width && a.right > b.x && a.top < b.y + b.height && a.bottom > b.y;
 
 /** Whether the screen must hide: covered by an IDE overlay, or not wholly inside the part of the canvas that shows. */

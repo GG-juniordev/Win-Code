@@ -1,6 +1,7 @@
 // Project, build, run and debug actions, and the events that drive them.
 import { frameworkLabel, type PreviewPlatform, type SessionInfo } from '@shared/frameworks';
 import type { BuildReport, Device, Project, TestCase } from '@shared/types';
+import type { DeployRun } from '@shared/deploy';
 import { applySettings, closeDoc, ensureDoc, openDocs, reloadDoc, saveAll, settle, unsavedFiles } from './editor';
 import { startLanguageServer } from './lsp';
 import { custom, openFile, openTab } from './navigate';
@@ -152,10 +153,47 @@ export async function runApp() {
 const live = (s: SessionInfo | null): s is SessionInfo => Boolean(s && s.state !== 'stopped' && s.state !== 'failed');
 /** Why a phone cannot run this project yet, or null when it can. */
 export function phoneProblem(project: Project, device: Device): string | null {
-  if (project.framework?.framework !== 'flutter') return `WinCode can’t run ${frameworkLabel(project.framework!.framework)} apps on a phone yet. Use the preview instead.`;
-  if (device.platform !== 'android') return 'Flutter apps run on Android phones from WinCode. Use the preview for iPhone.';
-  if (device.state !== 'ready') return `${device.name} isn’t ready. Unlock it and allow USB debugging.`;
+  if (!project.framework && device.platform === 'android') return 'Swift apps run on iPhones. Choose an iPhone, or a Flutter or React Native project for Android.';
+  if (!project.framework && !project.projectFile && !project.usesSwiftUI) return 'This project has no iPhone app to install.';
+  if (device.platform === 'android' && device.state === 'unauthorized') return `Allow USB debugging on ${device.name}: unlock it and tap Allow.`;
+  if (device.platform === 'android' && device.state !== 'ready') return `${device.name} isn’t ready. Unlock it and connect it again.`;
   return null;
+}
+
+// MARK: Running on a phone
+
+const deployLive = () => get().deploy?.state === 'running';
+
+/** Builds, installs and launches the app on a phone, with each step in the Run on Device window. */
+export async function runOnPhone(deviceId: string, o?: { prebuild?: boolean; ipa?: string }) {
+  const project = get().project;
+  const device = get().devices.find((d) => d.id === deviceId);
+  if (!project || !device) { toast('That phone is no longer connected', true); return; }
+  const problem = phoneProblem(project, device);
+  if (problem) { toast(problem, true); return; }
+  await attempt(saveAll());
+  set({ console: [], debugOpen: true, debugTab: 'console', dialog: 'deploy' });
+  const run = await attempt(api.invoke('deploy:run', deviceId, o));
+  if (run) showDeploy(run);
+}
+
+/** Installs an .ipa the person picks on an iPhone. */
+export async function installIpaOn(deviceId: string) {
+  const ipa = await attempt(api.invoke('deploy:pickIpa'));
+  if (ipa) await runOnPhone(deviceId, { ipa });
+}
+
+function showDeploy(run: DeployRun) {
+  const current = get().deploy;
+  // Events from a replaced run arrive after the new one has started.
+  if (current && current.id !== run.id && current.state === 'running' && run.startedAt < current.startedAt) return;
+  const step = run.steps.find((s) => s.status === 'running');
+  const activity = run.state === 'running'
+    ? step?.id === 'logs' ? `Running ${name()} on ${run.deviceName}` : `${step?.label ?? 'Starting'}… · ${run.deviceName}`
+    : run.state === 'done' ? (run.message?.split('. ')[0] ?? `Finished on ${run.deviceName}`) : run.state === 'failed' ? `Run on ${run.deviceName} Failed` : `Stopped on ${run.deviceName}`;
+  set({ deploy: run, activity, ...(run.sessionId ? {} : { running: run.state === 'running' ? { name: name(), debug: false, preview: false, pid: 0 } : live(get().session) ? get().running : null }) });
+  // Flutter's own session reports its failure.
+  if (run.state === 'failed' && current?.state === 'running' && !run.sessionId && get().dialog !== 'deploy') toast(run.message ?? 'The run failed', true);
 }
 /** The emulator the Android phone runs on, when the canvas shows Android in exact mode. */
 function exactAvd(): string | null {
@@ -166,18 +204,9 @@ const shownPlatforms = (): PreviewPlatform[] => { const p = get().previewPlatfor
 
 async function runFramework(project: Project) {
   const { destination } = get();
-  const device = destination.kind === 'device' ? get().devices.find((d) => d.id === destination.id) : undefined;
-  if (destination.kind === 'device') {
-    const problem = device ? phoneProblem(project, device) : 'That device is no longer connected';
-    if (problem) { toast(problem, true); return; }
-  }
+  if (destination.kind === 'device') { await runOnPhone(destination.id); return; }
   await attempt(saveAll());
-  set({ console: [], debugOpen: true, debugTab: 'console', ...(device ? {} : { canvasOpen: true }) });
-  if (device) {
-    const session = await attempt(api.invoke('session:start', { mode: 'device', platforms: ['android'], deviceId: device.id, deviceName: device.name }));
-    if (session) showSession(session);
-    return;
-  }
+  set({ console: [], debugOpen: true, debugTab: 'console', canvasOpen: true });
   const avd = exactAvd();
   // In exact mode the Android phone is the emulator, so only the iPhone, if shown, needs a preview server.
   const platforms = shownPlatforms().filter((p) => !(avd && p === 'android'));
@@ -332,6 +361,11 @@ export async function previewOnDevice(id: string) {
 export async function stopApp() {
   const session = get().session;
   const exact = get().exactSession;
+  const run = get().deploy;
+  if (run && deployLive()) {
+    await attempt(api.invoke('deploy:cancel', run.id));
+    if (!live(get().session) && !live(get().exactSession)) return;
+  }
   if (live(session) || live(exact)) {
     // The emulator keeps running, as in Android Studio, so the next run needn't boot it again.
     await Promise.all([session, exact].filter(live).map((s) => attempt(api.invoke('session:stop', s.id))));
@@ -449,6 +483,8 @@ export function setupEvents() {
   api.on('test:update', (t) => set((s) => ({ tests: s.tests?.map((x) => (x.id === t.id ? t : x)) ?? null })));
   api.on('devices:changed', (devices) => set((s) => ({ devices, ...(s.destination.kind === 'device' && !devices.some((d) => d.id === s.destination.id) ? { destination: defaultDestination(s.project) } : {}) })));
   api.on('session:state', showSession);
+  api.on('deploy:progress', showDeploy);
+  api.on('deploy:output', ({ runId, stream, lines }) => { if (get().deploy?.id === runId || !get().deploy) log(`${lines.join('\n')}\n`, stream, 'deploy'); });
   // Output can arrive before the session's first state, so only a different live session's events are ignored.
   const mine = (id: string) => { const c = get().session; return !c || c.id === id || !live(c) || get().exactSession?.id === id; };
   api.on('session:output', ({ id, stream, lines }) => { if (mine(id)) log(`${lines.join('\n')}\n`, stream, get().project?.framework?.framework === 'flutter' ? 'flutter' : 'metro'); });

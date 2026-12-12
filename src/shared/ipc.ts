@@ -6,7 +6,8 @@ import type { ServerToIde, IdeToServer } from './previewProtocol';
 import type { FrameworkInfo, SdkInfo, SessionInfo, SessionStart } from './frameworks';
 import type { HardwareAction, Rect, ViewportConfig, ViewportEvent, ViewportOpen } from './viewport';
 import type { AndroidSdkStatus, Avd, EmulatorFrame, EmulatorKey, EmulatorState, EmulatorTouch } from './emulator';
-import type { IconResult, IconSource, IconSpec, IconTarget, IconTargetId } from './icons';
+import type { ComposedArt, ComposerState, IconResult, IconTargetId } from './icons';
+import type { DeployAction, DeployRun, IosSetup, OtaLink, PairingState, SigningStatus } from './deploy';
 
 /** Request/response calls from the renderer to the main process. */
 export interface Api {
@@ -183,16 +184,41 @@ export interface Api {
   /** Saves the screen at full resolution to the desktop. Returns the file. */
   'emulator:screenshot': (avd: string) => string;
   'emulator:settings': (avd: string, settings: Pick<ViewportConfig, 'orientation' | 'colorScheme' | 'textScale' | 'locale' | 'network'>) => void;
-  /** The icon maker as it was left for the open project, and where the project keeps its icons. */
-  'icon:state': () => { spec: IconSpec; source: IconSource | null; targets: IconTarget[] };
-  /** Uses an image for the icon: bytes dropped on the editor, or a file the person picks. Null when they cancel. */
-  'icon:import': (file?: { name: string; data: Uint8Array }) => IconSource | null;
-  /** The files writing these settings would touch. */
-  'icon:targets': (spec: IconSpec) => IconTarget[];
-  /** Writes the icons into the project, and shows the new one on the canvas's phones. */
-  'icon:export': (spec: IconSpec, targets: IconTargetId[]) => IconResult;
-  /** Writes every icon into a folder the person picks. Null when they cancel. */
-  'icon:exportTo': (spec: IconSpec) => (IconResult & { folder: string }) | null;
+  /** The Icon Composer's document for the open project, and the places its icon would go. */
+  'composer:state': () => ComposerState;
+  /** Keeps the Icon Composer's document, a zipped .icon, with `project` if it is still the open one. */
+  'composer:save': (project: string, document: Uint8Array) => void;
+  /** Writes a composed icon into the open project. */
+  'composer:export': (art: ComposedArt, targets: IconTargetId[]) => IconResult;
+  /** Writes every size of a composed icon into a folder the person picks. Null when they cancel. */
+  'composer:exportTo': (art: ComposedArt) => (IconResult & { folder: string }) | null;
+  /** Saves bytes the renderer made, such as an exported image, where the person chooses. Null when they cancel. */
+  'file:saveAs': (name: string, data: Uint8Array, filters: { name: string; extensions: string[] }[]) => string | null;
+
+  /** Builds, installs and launches the open app on a phone. Progress comes as `deploy:progress` events. */
+  'deploy:run': (deviceId: string, o?: { prebuild?: boolean; ipa?: string }) => DeployRun;
+  'deploy:cancel': (runId: string) => void;
+  'deploy:list': () => DeployRun[];
+  /** Does what a run offers, such as opening its app in Sideloadly or uninstalling an app that blocks the install. */
+  'deploy:action': (runId: string, action: DeployAction) => void;
+  /** Asks for an .ipa to install. Null when cancelled. */
+  'deploy:pickIpa': () => string | null;
+  /** Shows a QR code for Android's "Pair device with QR code". Progress comes as `android:pairing` events. */
+  'android:pairQr': () => PairingState;
+  'android:pairCancel': () => void;
+  /** Pairs with the address and six-digit code from Android's "Pair device with pairing code". */
+  'android:pairCode': (address: string, code: string) => PairingState;
+  /** Connects to a paired phone at the address its Wireless debugging screen shows. */
+  'android:connect': (address: string) => string;
+  /** What this PC has of the tools that install apps on iPhones, and whether signing is set up. */
+  'ios:setup': () => IosSetup;
+  'ios:installTool': (tool: 'libimobiledevice' | 'pymobiledevice3' | 'cloudflared') => IosSetup;
+  /** Saves an App Store Connect API key, asking for its .p8 file, after checking Apple accepts it. Null when cancelled. */
+  'ios:signingSetup': (issuerId: string, keyId: string) => SigningStatus | null;
+  'ios:signingClear': () => SigningStatus;
+  /** Shares a signed app over the internet behind a QR code, for 15 minutes or one install. */
+  'ios:ota': (ipa: string) => OtaLink;
+  'ios:otaStop': () => void;
 }
 
 /** Events pushed from the main process to the renderer. */
@@ -227,6 +253,10 @@ export interface Events {
   'emulator:state': EmulatorState;
   'emulator:frame': EmulatorFrame;
   'scaffold:output': { line: string };
+  'deploy:progress': DeployRun;
+  'deploy:output': { runId: string; stream: 'stdout' | 'stderr'; lines: string[] };
+  'android:pairing': PairingState;
+  'ios:otaEnded': { message: string };
 }
 
 export type Channel = keyof Api;
