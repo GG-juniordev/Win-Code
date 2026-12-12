@@ -15,6 +15,7 @@ import { OrganizerWindow } from './Organizer';
 import { UpdateWindow } from './Updates';
 import { NewProject } from './Welcome';
 import { EmulatorSetupDialog } from './simulator/EmulatorSetup';
+import { IconMakerDialog } from './IconMaker';
 import { newStore } from './StoreKitEditor';
 import { Check, Empty, FileIcon, Icon, Modal, Row, Section, Segmented } from './ui';
 
@@ -36,6 +37,7 @@ export function Dialogs() {
     case 'extensions': return <ExtensionsWindow />;
     case 'scheme': return <Scheme />;
     case 'emulator-setup': return <EmulatorSetupDialog />;
+    case 'icon-maker': return <IconMakerDialog />;
     default: return null;
   }
 }

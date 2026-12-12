@@ -458,3 +458,33 @@ textarea.field { height: auto; padding: 5px 7px; resize: none; line-height: 1.4;
 .xterm-viewport { background: transparent !important; }
 
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } .progress { width: 100% !important; transform: none !important; } }
+
+/* App icon editor */
+.icon-maker { display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 470px; position: relative; }
+.icon-maker.dragging::after { content: 'Drop to use this image'; position: absolute; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; pointer-events: none; }
+.icon-controls { display: grid; align-content: start; gap: 14px; padding: 14px; border-right: 1px solid var(--divider-inner); overflow: auto; }
+.icon-controls section { display: grid; gap: 8px; }
+.icon-maker h3 { font-size: 11px; font-weight: 600; color: var(--text-secondary); }
+.icon-source { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px dashed var(--divider); border-radius: 8px; text-align: left; color: var(--text-secondary); transition: background var(--ease); }
+.icon-source:hover { background: var(--control); }
+.icon-source span { display: grid; min-width: 0; }
+.icon-source b { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-source small { font-size: 11px; }
+.icon-row { display: grid; grid-template-columns: 74px 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
+.icon-row > span { color: var(--text-secondary); }
+.icon-row input[type='range'] { width: 100%; accent-color: var(--accent); }
+.icon-row output { width: 38px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.icon-row input[type='color'] { width: 100%; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+.icon-stage { display: grid; align-content: start; gap: 16px; padding: 16px; min-width: 0; overflow: auto; }
+.icon-shapes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.icon-shapes figure { display: grid; justify-items: center; gap: 8px; padding: 14px 6px 10px; border-radius: 10px; background: repeating-conic-gradient(color-mix(in srgb, var(--text) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 14px 14px; }
+.icon-shapes .icon-preview { width: 100%; height: auto; max-width: 132px; }
+.icon-shapes figcaption { font-size: 11px; color: var(--text-secondary); text-align: center; }
+.icon-preview { overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25)); }
+.icon-preview .safe-zone { stroke: #fff; stroke-width: 1; stroke-dasharray: 3 2; mix-blend-mode: difference; }
+.icon-small { display: flex; align-items: flex-end; gap: 14px; padding: 0 4px; }
+.icon-small .divider { width: 1px; align-self: stretch; background: var(--divider-inner); }
+.icon-targets { display: grid; gap: 6px; }
+.icon-target { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 6px 8px; border-radius: 6px; background: var(--control); font-size: 12px; }
+.icon-target code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-secondary); }
+.icon-target p { grid-column: 1 / -1; font-size: 11px; }

@@ -81,6 +81,7 @@ export const commands: Record<string, Command> = {
   stop: { title: 'Stop', key: 'Ctrl+.', run: () => { if (get().busy) void api.invoke('build:stop'); else void stopApp(); }, enabled: () => Boolean(get().running || get().busy || [get().session, get().exactSession].some((s) => s && !['stopped', 'failed'].includes(s.state))) },
   scheme: { title: 'Edit Scheme…', key: 'Ctrl+Shift+,', run: () => set({ dialog: 'scheme' }), enabled: open },
   cloud: { title: 'iOS Cloud Builds…', run: () => set({ dialog: 'cloud' }), enabled: open },
+  appIcon: { title: 'App Icon…', run: () => set({ dialog: 'icon-maker' }), enabled: open },
   buildSettings: { title: 'Project Settings', run: () => openTab('settings:'), enabled: () => Boolean(get().project?.projectFile) },
 
   continue: { title: 'Continue', key: 'F5', run: () => void debugStep(get().paused ? 'continue' : 'pause'), enabled: () => Boolean(get().running?.debug) },
@@ -105,7 +106,7 @@ export const MENUS: [string, (string | null | [string, string[]])[]][] = [
   ['View', ['library', null, ['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
   ['Find', ['findProject', 'find', 'replace']],
   ['Navigate', ['back', 'forward', null, 'definition', 'references', 'line', 'bookmark']],
-  ['Product', ['run', 'test', 'profile', 'archive', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'cloud', null, 'hotReload', 'hotRestart', 'refreshCanvas', 'audit', 'resetPurchases']],
+  ['Product', ['run', 'test', 'profile', 'archive', 'build', 'clean', 'stop', null, 'scheme', 'buildSettings', 'appIcon', 'cloud', null, 'hotReload', 'hotRestart', 'refreshCanvas', 'audit', 'resetPurchases']],
   ['Debug', ['continue', 'stepOver', 'stepInto', 'stepOut', null, 'breakpoint', 'breakpoints', 'clearConsole']],
   ['Source Control', ['commit', 'pull', 'push']],
   ['Window', ['devices', 'organizer', 'extensions']],

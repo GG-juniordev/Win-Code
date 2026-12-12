@@ -199,6 +199,21 @@ export class ViewportHost {
     this.emit({ id, type: 'config', config: v.config });
   }
 
+  /**
+   * Reads the app's icon again, after the icon maker wrote a new one, and with `home` shows it on each awake phone's
+   * home screen, as a phone shows an app after installing it. Returns whether a phone shows it.
+   */
+  async refreshIcons(home: boolean): Promise<boolean> {
+    let shown = false;
+    await Promise.all([...this.viewports.values()].map(async (v) => {
+      v.icon = await this.icon(v.config.platform).catch(() => undefined);
+      if (home && !v.asleep) { v.home = true; shown = true; }
+      this.sendChrome(v);
+      this.status(v);
+    }));
+    return shown;
+  }
+
   /** Loads the app again, as after a React Native reload. */
   reload(id: string) { void this.load(this.get(id)); }
 

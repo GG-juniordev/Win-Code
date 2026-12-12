@@ -25,6 +25,7 @@
     "koffi": "^3.5.0",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
     "ws": "^8.23.1"
   },
   "devDependencies": {

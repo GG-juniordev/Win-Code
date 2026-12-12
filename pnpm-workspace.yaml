@@ -4,3 +4,4 @@ allowBuilds:
   node-pty: true
   electron-winstaller: false
   koffi: false
+  protobufjs: false

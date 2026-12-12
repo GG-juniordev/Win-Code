@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { UpdateButton } from './Updates';
 import { XcodeTooltip } from './Tooltip';
 import type { PreviewServerInfo } from '@shared/types';
-import { ChevronDown, CircleCheck, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, TabletSmartphone, X } from 'lucide-react';
+import { ChevronDown, CircleCheck, Cloud, GitBranch, Laptop, Maximize2, Menu as MenuIcon, Minus, PanelBottom, PanelLeft, PanelRight, Play, Plus, QrCode, Smartphone, Square, Squircle, TabletSmartphone, X } from 'lucide-react';
 import { issueCounts, phoneProblem, previews, qr, refreshGit, simulator } from './actions';
 import { commands, mainMenu } from './commands';
 import { Library } from './Library';
@@ -189,6 +189,7 @@ export function Toolbar() {
       {project && (
         <>
           {project.usesSwiftUI && <QrButton />}
+          <Tool icon={Squircle} label="App Icon" onClick={run('appIcon')} />
           <LibraryButton />
           <Tool icon={PanelBottom} label="Hide or Show the Debug Area" shortcut="Ctrl+Shift+Y" on={debug} onClick={run('debugArea')} />
           <Tool icon={PanelRight} label="Hide or Show the Inspectors" shortcut="Ctrl+Alt+0" on={insp} onClick={run('inspector')} />

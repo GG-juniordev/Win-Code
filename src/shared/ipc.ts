@@ -6,6 +6,7 @@ import type { ServerToIde, IdeToServer } from './previewProtocol';
 import type { FrameworkInfo, SdkInfo, SessionInfo, SessionStart } from './frameworks';
 import type { HardwareAction, Rect, ViewportConfig, ViewportEvent, ViewportOpen } from './viewport';
 import type { AndroidSdkStatus, Avd, EmulatorFrame, EmulatorKey, EmulatorState, EmulatorTouch } from './emulator';
+import type { IconResult, IconSource, IconSpec, IconTarget, IconTargetId } from './icons';
 
 /** Request/response calls from the renderer to the main process. */
 export interface Api {
@@ -182,6 +183,16 @@ export interface Api {
   /** Saves the screen at full resolution to the desktop. Returns the file. */
   'emulator:screenshot': (avd: string) => string;
   'emulator:settings': (avd: string, settings: Pick<ViewportConfig, 'orientation' | 'colorScheme' | 'textScale' | 'locale' | 'network'>) => void;
+  /** The icon maker as it was left for the open project, and where the project keeps its icons. */
+  'icon:state': () => { spec: IconSpec; source: IconSource | null; targets: IconTarget[] };
+  /** Uses an image for the icon: bytes dropped on the editor, or a file the person picks. Null when they cancel. */
+  'icon:import': (file?: { name: string; data: Uint8Array }) => IconSource | null;
+  /** The files writing these settings would touch. */
+  'icon:targets': (spec: IconSpec) => IconTarget[];
+  /** Writes the icons into the project, and shows the new one on the canvas's phones. */
+  'icon:export': (spec: IconSpec, targets: IconTargetId[]) => IconResult;
+  /** Writes every icon into a folder the person picks. Null when they cancel. */
+  'icon:exportTo': (spec: IconSpec) => (IconResult & { folder: string }) | null;
 }
 
 /** Events pushed from the main process to the renderer. */

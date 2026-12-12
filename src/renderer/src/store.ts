@@ -14,7 +14,7 @@ export const api = window.wincode;
 export const NAVIGATORS = ['project', 'source', 'bookmarks', 'find', 'issues', 'tests', 'debug', 'breakpoints', 'reports'] as const;
 export type Navigator = (typeof NAVIGATORS)[number];
 export type InspectorTab = 'file' | 'history' | 'help' | 'attributes';
-export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'organizer' | 'update' | 'extensions' | 'scheme' | 'emulator-setup';
+export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'organizer' | 'update' | 'extensions' | 'scheme' | 'emulator-setup' | 'icon-maker';
 
 export interface Group { tabs: string[]; active: string | null }
 export interface ConsoleLine { text: string; kind: 'stdout' | 'stderr' | 'debugger' | 'event' | 'error' | 'input'; origin?: string }

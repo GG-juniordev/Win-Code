@@ -28,6 +28,7 @@ import { Updates } from './services/updates';
 import { createProject, isApp, Workspace } from './services/workspace';
 import { projectKindAt } from './services/recent';
 import { Scaffolder } from './services/scaffold';
+import { IconMaker } from './services/icons/iconMaker';
 
 // The UI is served from its own origin so module workers, WASM and CSP behave as on the web.
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
@@ -106,6 +107,8 @@ class ProjectWindow {
   readonly viewports: ViewportHost;
   /** Android Emulator virtual devices for exact mode, started in the window's job object. */
   readonly emulators: EmulatorManager;
+  /** The app icon editor's image and settings. */
+  readonly icons: IconMaker;
   lsp: Framed | null = null;
   readonly terminals = new Map<number, pty.IPty>();
   /** What the next launch reopens. Tabs come from the window's page as they change. */
@@ -131,9 +134,10 @@ class ProjectWindow {
     this.frameworks = new FrameworkEngine(this.processes, this.workspace, this.emit);
     this.viewports = new ViewportHost(() => (this.window.isDestroyed() ? null : this.window), (e) => this.emit('viewport:event', e), join(__dirname, '../preload/viewport.cjs'), async (platform) => {
       const p = this.workspace.project;
-      return p?.framework ? appIcon(p.root, p.framework, platform) : undefined;
+      return p?.framework ? appIcon(p, platform) : undefined;
     });
 
+    this.icons = new IconMaker(() => this.workspace.project);
     this.emulators = new EmulatorManager(this.processes, (s) => this.emit('emulator:state', s), (f) => this.emit('emulator:frame', f), (text) => this.emit('run:output', { text, stream: 'debugger' }));
 
     const w = this.window;
@@ -468,6 +472,24 @@ const handlers: Handlers = {
   'emulator:type': (w, avd, text) => w.emulators.type(avd, text),
   'emulator:screenshot': (w, avd) => w.emulators.screenshot(avd, app.getPath('desktop')),
   'emulator:settings': (w, avd, s) => w.emulators.settings(avd, { ...s, appId: w.frameworks.info()?.applicationId }),
+  'icon:state': (w) => w.icons.state(),
+  'icon:import': async (w, file) => {
+    if (file) return w.icons.import(Buffer.from(file.data), file.name);
+    const r = await dialog.showOpenDialog(w.window, { title: 'Choose an Image for the App Icon', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }] });
+    return r.filePaths[0] ? w.icons.importFile(r.filePaths[0]) : null;
+  },
+  'icon:targets': (w, spec) => w.icons.targets(spec),
+  'icon:export': async (w, spec, targets) => {
+    const result = await w.icons.export(spec, targets);
+    // The phones on the canvas go to their home screens, where the new icon is.
+    const shown = await w.viewports.refreshIcons(true);
+    return { ...result, shown };
+  },
+  'icon:exportTo': async (w, spec) => {
+    const r = await dialog.showOpenDialog(w.window, { title: 'Choose a Folder for the Icons', properties: ['openDirectory', 'createDirectory'] });
+    const folder = r.filePaths[0];
+    return folder ? { ...(await w.icons.exportTo(folder, spec)), shown: false, folder } : null;
+  },
 };
 
 for (const [channel, handler] of Object.entries(handlers)) {
