@@ -110,8 +110,9 @@ module.exports = (async () => {
         const origin = context.originModulePath || '';
         const fromApp = !inNodeModules(origin) && !origin.startsWith(settings.shims);
         if (fromApp && (name === 'react-native' || name === 'react-native/index')) return { type: 'sourceFile', filePath: path.join(settings.shims, `${flavor}.js`) };
-        // Babel's React Native for Web plugin turns `import { Platform } from 'react-native'` into a direct import.
-        const direct = fromApp && /^react-native-web\/dist\/(?:cjs\/)?exports\/(Platform|AppRegistry)(?:\/index(?:\.js)?)?$/.exec(name);
+        // Babel's React Native for Web plugin turns `import { Platform } from 'react-native'` into a direct import, so the
+        // modules the shim replaces are caught here too.
+        const direct = fromApp && /^react-native-web\/dist\/(?:cjs\/)?exports\/(Platform|AppRegistry|Keyboard|KeyboardAvoidingView|BackHandler)(?:\/index(?:\.js)?)?$/.exec(name);
         if (direct) return { type: 'sourceFile', filePath: path.join(settings.shims, `${flavor}-${direct[1]}.js`) };
         if (fromApp && (name.startsWith('.') || path.isAbsolute(name))) {
           try {

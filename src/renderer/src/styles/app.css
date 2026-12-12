@@ -219,6 +219,19 @@ iframe { border: 0; display: block; }
 .statusbar { position: absolute; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: center; pointer-events: none; font: 600 17px/1 var(--ui-font); }
 .island { position: absolute; top: 11px; left: 50%; width: 126px; height: 37px; margin-left: -63px; border-radius: 20px; background: #000; pointer-events: none; }
 .island::after { content: ''; position: absolute; right: 11px; top: 12px; width: 13px; height: 13px; border-radius: 50%; background: radial-gradient(circle at 40% 40%, #24304a, #0a0d14 65%); }
+/* Simulated phones for Flutter and React Native: the body is drawn here, the screen is a native view placed over .device-screen. */
+.device { position: relative; flex: none; background: linear-gradient(135deg, #a5a3a1, #5b5a5a 18%, #7d7b7a 50%, #4a4949 82%, #9b9997); box-shadow: 0 22px 50px rgba(0, 0, 0, 0.32), 0 2px 6px rgba(0, 0, 0, 0.25), inset 0 0 1.5px 1px rgba(255, 255, 255, 0.45); }
+.device.android { background: linear-gradient(135deg, #4b4f57, #2a2d33 40%, #3b3f46 70%, #24262b); }
+.device-inner { position: absolute; background: #050505; }
+.device-screen { position: absolute; overflow: hidden; background: #000; }
+.device-screen img { display: block; width: 100%; height: 100%; }
+.device-button { position: absolute; background: linear-gradient(90deg, #6f6b67, #45423f); border-radius: 2px; cursor: pointer; padding: 0; border: 0; }
+.device.android .device-button { background: linear-gradient(90deg, #3d4047, #222429); }
+.device-button:active { filter: brightness(0.75); }
+.device-home { position: absolute; border-radius: 50%; border: 2px solid #3a3a3a; background: radial-gradient(circle, #151515 60%, #222); cursor: pointer; padding: 0; }
+.device-home:active { background: #2a2a2a; }
+.device.nudge { animation: device-nudge 0.18s ease-in-out; }
+@keyframes device-nudge { 25% { transform: translateX(-1.5px); } 75% { transform: translateX(1.5px); } }
 .home-indicator { position: absolute; bottom: 8px; left: 50%; width: 139px; height: 5px; margin-left: -69.5px; border-radius: 3px; pointer-events: none; }
 
 /* Controls */

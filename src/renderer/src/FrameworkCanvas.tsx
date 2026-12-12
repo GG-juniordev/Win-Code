@@ -1,40 +1,46 @@
-// The canvas for Flutter and React Native projects: the running app's preview in a phone frame, as iOS, Android or both.
+// The canvas for Flutter and React Native projects: the running app on simulated phones, as iOS, Android or both.
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, Flame, RotateCcw } from 'lucide-react';
+import { Camera, ChevronDown, Flame, RotateCcw, RotateCw, Smartphone } from 'lucide-react';
 import { XcodeTooltip } from './Tooltip';
+import { deviceSpec, devicesFor, screenSize } from '@shared/deviceSpecs';
 import { frameworkLabel, type PreviewPlatform } from '@shared/frameworks';
-import { hotReload, runApp, simulator } from './actions';
-import { Phone, type Variant } from './Canvas';
-import { FRAMES, set, useStore, type DeviceFrame } from './store';
-import { Empty, IssueIcon, MenuButton, Segmented, Tool } from './ui';
+import { hotReload, runApp } from './actions';
+import { DeviceShell } from './simulator/DeviceShell';
+import { pressAll, updateViewport } from './simulator/viewports';
+import { set, useStore } from './store';
+import { Empty, IssueIcon, MenuButton, Segmented, Tool, type MenuItem } from './ui';
 
-/** Stands in for Android phones until the canvas draws Android's own system bars. */
-const ANDROID: DeviceFrame = { id: 'pixel9', name: 'Pixel 9', width: 412, height: 923, radius: 44, top: 52, bottom: 24, island: false };
-const PLAIN: Variant = { key: 'main', label: '', query: '', dark: false };
 const GAP = 16;
-
-const withPlatform = (url: string, platform: PreviewPlatform) => { const u = new URL(url); u.searchParams.set('wincode_platform', platform); return u.href; };
+const TEXT_SIZES: [number, string][] = [[0.82, 'Extra Small'], [0.88, 'Small'], [1, 'Default'], [1.12, 'Large'], [1.24, 'Extra Large'], [1.53, 'Accessibility Large'], [2, 'Accessibility Extra Large']];
 
 export function FrameworkCanvas() {
   const session = useStore((s) => s.session);
-  const framework = useStore((s) => s.project!.framework!.framework);
+  const info = useStore((s) => s.project!.framework!);
+  const framework = info.framework;
   const trusted = useStore((s) => s.project!.trusted);
-  const destination = useStore((s) => s.destination);
   const platform = useStore((s) => s.previewPlatform);
+  const viewports = useStore((s) => s.viewports);
   const width = useStore((s) => s.sizes.canvas);
   const [zoom, setZoom] = useState<number | null>(null);
   const [fit, setFit] = useState(0.6);
   const stage = useRef<HTMLDivElement>(null);
 
-  const iphone = FRAMES.find((f) => destination.kind === 'simulator' && f.id === destination.id) ?? FRAMES[0];
-  const shown: [PreviewPlatform, DeviceFrame][] = platform === 'both' ? [['ios', iphone], ['android', ANDROID]] : [[platform, platform === 'ios' ? iphone : ANDROID]];
-  const tallest = Math.max(...shown.map(([, f]) => f.height + 32 + (f.id === 'iphonese' ? 176 : 0)));
-  const widest = shown.reduce((w, [, f]) => w + f.width + 52, 0) + (shown.length - 1) * GAP;
+  const shown: PreviewPlatform[] = platform === 'both' ? ['ios', 'android'] : [platform];
+  const outer = (p: PreviewPlatform) => {
+    const c = viewports[p];
+    const spec = deviceSpec(c.device, p);
+    const size = screenSize(spec, c.orientation);
+    const chin = spec.homeButton ? 176 : 0;
+    const landscape = c.orientation === 'landscape';
+    return { width: size.width + spec.bezel * 2 + (landscape ? chin : 0) + 12, height: size.height + spec.bezel * 2 + (landscape ? 0 : chin) + (platform === 'both' ? 30 : 0) };
+  };
+  const tallest = Math.max(...shown.map((p) => outer(p).height));
+  const widest = shown.reduce((w, p) => w + outer(p).width, 0) + (shown.length - 1) * GAP;
 
   useLayoutEffect(() => {
     const el = stage.current;
     if (!el) return;
-    const measure = () => setFit(Math.max(0.15, Math.min(1, (el.clientHeight - 40) / tallest, (el.clientWidth - 48) / widest)));
+    const measure = () => setFit(Math.max(0.15, Math.min(1, (el.clientHeight - 32) / tallest, (el.clientWidth - 40) / widest)));
     measure();
     const o = new ResizeObserver(measure);
     o.observe(el);
@@ -53,6 +59,24 @@ export function FrameworkCanvas() {
     if (p === 'both' && live && session.mode === 'preview' && session.urls && !(session.urls.ios && session.urls.android)) void runApp();
   };
   const label = frameworkLabel(framework);
+  const each = (patch: Partial<typeof viewports.ios>) => { for (const p of shown) updateViewport(p, patch); };
+  const first = viewports[shown[0]];
+  const devices = (p: PreviewPlatform): MenuItem[] => devicesFor(p).map((d) => ({ label: d.name, checked: viewports[p].device === d.id, run: () => updateViewport(p, { device: d.id }) }));
+
+  /** The Simulator's settings for the phones shown: device, appearance, text size, keyboard and touches. */
+  const deviceMenu = (): MenuItem[] => [
+    ...(shown.length > 1 ? shown.map((p) => ({ label: p === 'ios' ? 'iOS Device' : 'Android Device', items: devices(p) })) : devices(shown[0])),
+    {},
+    { label: 'Appearance', items: [{ label: 'Light', checked: first.colorScheme === 'light', run: () => each({ colorScheme: 'light' }) }, { label: 'Dark', checked: first.colorScheme === 'dark', run: () => each({ colorScheme: 'dark' }) }] },
+    { label: 'Text Size', items: TEXT_SIZES.map(([v, name]) => ({ label: name, checked: Math.abs(first.textScale - v) < 0.01, run: () => each({ textScale: v }) })) },
+    {},
+    { label: 'Software Keyboard', key: 'Ctrl+K', checked: first.softwareKeyboard, run: () => each({ softwareKeyboard: !first.softwareKeyboard }) },
+    { label: 'Show Touches', checked: first.showTouches, run: () => each({ showTouches: !first.showTouches }) },
+    {},
+    { label: 'Home', key: 'Ctrl+Shift+H', run: () => pressAll('home') },
+    { label: 'Lock', key: 'Ctrl+L', run: () => pressAll('power') },
+    ...(shown.includes('android') ? [{ label: 'Back', key: 'Esc', run: () => pressAll('back', 'android') }] : []),
+  ];
 
   let body: React.ReactNode;
   if (!trusted) body = <Empty title="Preview Off">Trust this project to preview it.</Empty>;
@@ -60,7 +84,7 @@ export function FrameworkCanvas() {
   else if (url) {
     // A Flutter page must wait for its own platform's server: on another's, it would take that server's hot reloads from the page there.
     const source = (p: PreviewPlatform) => (session!.urls ? (session!.urls[p] ?? (session!.platforms.length > 1 ? undefined : url)) : url);
-    body = <div className="flex items-start" style={{ gap: GAP * scale }}>{shown.filter(([p]) => source(p)).map(([p, f]) => <Phone key={`${p}${f.id}${session!.generation ?? 0}`} frame={f} scale={scale} variant={{ ...PLAIN, label: platform === 'both' ? (p === 'ios' ? 'iOS' : 'Android') : '' }} url={withPlatform(source(p)!, p)} />)}</div>;
+    body = <div className="flex items-start" style={{ gap: GAP * scale }}>{shown.filter((p) => source(p)).map((p) => <DeviceShell key={`${p}${session!.id}`} platform={p} url={source(p)!} appName={info.name} config={viewports[p]} scale={scale} stage={stage} label={platform === 'both' ? (p === 'ios' ? 'iOS' : 'Android') : undefined} />)}</div>;
   }
   else if (live) body = <Empty title={`Starting ${label}…`}>{session.message ?? 'The first build takes longest.'}</Empty>;
   else body = <Empty title="No Preview"><span>Run the app to preview it as iOS and Android.</span><button type="button" className="button mt-2" onClick={() => void runApp()}>Run</button></Empty>;
@@ -76,8 +100,11 @@ export function FrameworkCanvas() {
       <div ref={stage} className="canvas-stage" onWheel={(e) => { if (e.ctrlKey) step(e.deltaY < 0 ? 0.05 : -0.05); }}>{body}</div>
       <div className="canvas-bar">
         <Segmented value={platform} onChange={choose} options={[['ios', 'iOS', 'Preview as iOS'], ['android', 'Android', 'Preview as Android'], ['both', 'Both', 'Preview as iOS and Android side by side']]} />
-        {platform !== 'android' && <MenuButton className="tool label-tool device" label="Preview iPhone" items={() => FRAMES.map((f) => ({ label: f.name, checked: f.id === iphone.id, run: () => set({ destination: simulator(f.id) }) }))}><span>{iphone.name}</span><ChevronDown size={10} /></MenuButton>}
+        <MenuButton className="tool label-tool device" label="Device" items={deviceMenu}><Smartphone size={13} strokeWidth={1.5} aria-hidden /><span>{shown.length > 1 ? 'Devices' : deviceSpec(first.device, shown[0]).name}</span><ChevronDown size={10} /></MenuButton>
         <span className="flex-1" />
+        <Tool icon={RotateCw} size={13} label="Rotate" disabled={!url} onClick={() => each({ orientation: first.orientation === 'portrait' ? 'landscape' : 'portrait' })} />
+        <Tool icon={Camera} size={13} label="Save Screen to Desktop" disabled={!url} onClick={() => pressAll('screenshot')} />
+        <i className="bar-sep" />
         <Tool icon={Flame} label="Hot Reload" shortcut="Ctrl+Shift+R" disabled={!reloadable} onClick={() => void hotReload(false)} />
         <Tool icon={RotateCcw} size={13} label="Hot Restart" shortcut="Ctrl+Alt+Shift+R" disabled={!reloadable} onClick={() => void hotReload(true)} />
         <i className="bar-sep" />

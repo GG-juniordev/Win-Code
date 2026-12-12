@@ -46,6 +46,8 @@ describe.skipIf(!findFlutter())('Flutter preview', () => {
   const main = () => join(root, 'lib', 'main.dart');
   const edit = async (from: string, to: string) => writeFile(main(), (await readFile(main(), 'utf8')).replace(from, to));
   const pages: Partial<Record<'ios' | 'android', Page>> = {};
+  /** The fixture's report of its safe areas and keyboard inset, from the page title. */
+  const head = async (p: Page) => (await p.title()).split(' life=')[0];
 
   it('runs the app as iOS and Android, each with its own server, and passes the safe areas', async () => {
     expect(host.hasJob).toBe(true);
@@ -59,12 +61,12 @@ describe.skipIf(!findFlutter())('Flutter preview', () => {
       await pages[platform]!.goto(previewUrl(session.info.urls![platform]!, platform, insets));
     }
     await until(() => session.info.state === 'running', 120_000, 'Flutter to start the app');
-    await expect.poll(() => pages.ios!.title(), { timeout: 60_000 }).toBe('v1 iOS top=62 bottom=34');
-    await expect.poll(() => pages.android!.title(), { timeout: 60_000 }).toBe('v1 android top=62 bottom=34');
+    await expect.poll(() => head(pages.ios!), { timeout: 60_000 }).toBe('v1 iOS top=62 bottom=34 | kb=0');
+    await expect.poll(() => head(pages.android!), { timeout: 60_000 }).toBe('v1 android top=62 bottom=34 | kb=0');
 
-    // The keyboard covers the bottom safe area, as on a phone.
+    // The keyboard reaches the app as MediaQuery.viewInsets, as on a phone.
     await pages.ios!.evaluate(() => window.postMessage({ wincode: 'device', keyboard: 300 }, '*'));
-    await expect.poll(() => pages.ios!.title(), { timeout: 10_000 }).toBe('v1 iOS top=62 bottom=0');
+    await expect.poll(() => head(pages.ios!), { timeout: 10_000 }).toBe('v1 iOS top=62 bottom=34 | kb=300');
   }, 600_000);
 
   it('hot reloads both viewports at once, keeping their state', async () => {
@@ -74,8 +76,8 @@ describe.skipIf(!findFlutter())('Flutter preview', () => {
       expect(session.info.reloadMs).toBeGreaterThan(0);
       const v = to.slice(1).trim();
       // Promptly: a page that lost its server's attention would only catch up when it reconnects and restarts.
-      await expect.poll(() => pages.ios!.title(), { timeout: 5_000 }).toBe(`${v} iOS top=62 bottom=0`);
-      await expect.poll(() => pages.android!.title(), { timeout: 5_000 }).toBe(`${v} android top=62 bottom=34`);
+      await expect.poll(() => head(pages.ios!), { timeout: 5_000 }).toBe(`${v} iOS top=62 bottom=34 | kb=300`);
+      await expect.poll(() => head(pages.android!), { timeout: 5_000 }).toBe(`${v} android top=62 bottom=34 | kb=0`);
     }
   }, 120_000);
 

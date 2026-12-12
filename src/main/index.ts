@@ -18,6 +18,8 @@ import { Git } from './services/git';
 import { XcodeProject } from './services/pbxproj';
 import { PreviewServer } from './services/previewServer';
 import { ProcessHost } from './services/process/processHost';
+import { appIcon } from './services/simulator/appIcon';
+import { ViewportHost } from './services/simulator/viewportHost';
 import { locate, Organizer } from './services/organizer';
 import { killTree, Toolchain } from './services/toolchain';
 import { Tools } from './services/tools';
@@ -50,6 +52,12 @@ const preview = new PreviewServer({ assets: join(__dirname, '../renderer'), port
 /** Flutter, Metro and Gradle run here, in a job object that ends them if WinCode does. */
 const processes = new ProcessHost((text) => emit('run:output', { text, stream: 'debugger' }));
 const frameworks = new FrameworkEngine(processes, workspace, emit);
+/** Simulated phone screens on the canvas, for Flutter and React Native previews. */
+const viewports = new ViewportHost(() => window, (e) => emit('viewport:event', e), join(__dirname, '../preload/viewport.cjs'), async (platform) => {
+  const p = workspace.project;
+  return p?.framework ? appIcon(p.root, p.framework, platform) : undefined;
+});
+ipcMain.on('wincode-viewport', viewports.receive);
 const devices = new DeviceManager(preview, join(app.getPath('userData'), 'tools'), (d) => emit('devices:changed', d), (text) => emit('devices:log', { text }));
 
 const tools = new Tools(join(app.getPath('userData'), 'tools'), toolchain);
@@ -82,6 +90,7 @@ const terminals = new Map<number, pty.IPty>();
 let nextTerminal = 1;
 
 function closeProject() {
+  viewports.closeAll();
   void frameworks.stopAll();
   builder.stop();
   stopLsp();
@@ -270,6 +279,13 @@ const handlers: Handlers = {
   'session:stop': (id) => frameworks.stop(id),
   'session:reload': (id, full) => frameworks.reload(id, full),
   'session:list': () => frameworks.list(),
+  'viewport:open': (o) => viewports.open(o),
+  'viewport:place': (id, rect, scale) => viewports.place(id, rect, scale),
+  'viewport:configure': (id, patch) => viewports.configure(id, patch),
+  'viewport:reload': (id) => viewports.reload(id),
+  'viewport:hardware': (id, action) => viewports.hardware(id, action),
+  'viewport:freeze': (id, frozen) => viewports.freeze(id, frozen),
+  'viewport:close': (id) => viewports.close(id),
 };
 
 for (const [channel, handler] of Object.entries(handlers)) {
@@ -294,7 +310,7 @@ function createWindow() {
   for (const e of ['maximize', 'unmaximize', 'focus', 'blur']) window.on(e as 'focus', state);
   window.once('ready-to-show', () => window!.show());
   window.on('close', () => { if (!window!.isMaximized()) { saved.bounds = window!.getBounds(); save(); } });
-  window.on('closed', () => { window = null; });
+  window.on('closed', () => { viewports.closeAll(); window = null; });
   window.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
   window.webContents.on('will-navigate', (e) => e.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_, permission, done) => done(permission === 'clipboard-sanitized-write'));

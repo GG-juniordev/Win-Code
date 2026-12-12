@@ -12,7 +12,12 @@ export default defineConfig({
   main: { resolve: { alias }, build: { rollupOptions: { input: resolve(import.meta.dirname, 'src/main/index.ts') } } },
   preload: {
     resolve: { alias },
-    build: { rollupOptions: { input: resolve(import.meta.dirname, 'src/preload/index.ts'), output: { format: 'cjs', entryFileNames: 'index.cjs' } } },
+    build: {
+      rollupOptions: {
+        input: { index: resolve(import.meta.dirname, 'src/preload/index.ts'), viewport: resolve(import.meta.dirname, 'src/preload/viewport/index.ts') },
+        output: { format: 'cjs', entryFileNames: '[name].cjs' },
+      },
+    },
   },
   renderer: {
     root: resolve(import.meta.dirname, 'src/renderer'),

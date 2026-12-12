@@ -1,9 +1,11 @@
 // Opens a Flutter project in the built app and runs it on the canvas. Skipped when Flutter is not installed.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { deviceSpec } from '../../src/shared/deviceSpecs';
+import { keyboardLayout } from '../../src/shared/keyboardLayout';
 
 const flutter = spawnSync('where', ['flutter']).status === 0 || [join(process.env.LOCALAPPDATA ?? '', 'flutter'), join(homedir(), 'develop', 'flutter'), join(homedir(), 'flutter'), 'C:\\src\\flutter', 'C:\\flutter'].some((d) => existsSync(join(d, 'bin', 'flutter.bat')));
 
@@ -13,8 +15,52 @@ let dir = '';
 let root = '';
 const problems: string[] = [];
 const open = (path: string) => app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, path).then(() => page.keyboard.press('Control+O'));
-/** The page title the fixture app reports, for the preview imitating one platform. */
-const report = (platform: 'ios' | 'android') => page.frames().find((f) => f.url().includes(`wincode_platform=${platform}`))?.title().catch(() => null) ?? null;
+type Platform = 'ios' | 'android';
+/** The page title the fixture app reports, on the simulated phone of one platform. */
+const title = (platform: Platform) => app.evaluate(({ webContents }, p) => webContents.getAllWebContents().find((w) => w.getURL().includes(`wincode_platform=${p}`))?.getTitle() ?? null, platform).catch(() => null);
+/** Its safe areas and keyboard inset. */
+const report = async (platform: Platform) => (await title(platform))?.split(' life=')[0] ?? null;
+/** One value the fixture reports, such as `scroll` or `life`. */
+const seen = async (platform: Platform, name: string) => new RegExp(`\\b${name}=(\\S*)`).exec((await title(platform)) ?? '')?.[1] ?? null;
+const num = async (platform: Platform, name: string) => Number(await seen(platform, name));
+
+type Step = { x: number; y: number; wait?: number };
+/**
+ * Moves the mouse over a phone screen as a person would, in the app's own points: the screen turns it into touch.
+ * Each step waits `wait` ms first. With `alt`, the drag is Xcode's Option-drag pinch.
+ */
+const gesture = (platform: Platform, steps: Step[], o: { alt?: boolean } = {}) => app.evaluate(async ({ BrowserWindow, webContents }, { platform, steps, alt }) => {
+  const wc = webContents.getAllWebContents().find((w) => w.getURL().includes(`wincode_platform=${platform}`))!;
+  const view = BrowserWindow.getAllWindows()[0].contentView.children.find((v) => (v as Electron.WebContentsView).webContents === wc)!;
+  const scale = view.getBounds().width / (await wc.executeJavaScript('innerWidth'));
+  const at = (s: { x: number; y: number }) => ({ x: Math.round(s.x * scale), y: Math.round(s.y * scale) });
+  const mods = (alt ? ['alt'] : []) as Electron.MouseInputEvent['modifiers'];
+  const pause = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+  // A click on the screen gives it the keyboard focus, which input sent this way does not.
+  wc.focus();
+  wc.sendInputEvent({ type: 'mouseMove', ...at(steps[0]), modifiers: mods });
+  await pause(16);
+  wc.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...at(steps[0]), modifiers: mods });
+  for (const s of steps.slice(1)) {
+    await pause(s.wait ?? 16);
+    wc.sendInputEvent({ type: 'mouseMove', ...at(s), modifiers: [...(mods ?? []), 'leftbuttondown'] });
+  }
+  await pause(steps.at(-1)!.wait ?? 16);
+  wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...at(steps.at(-1)!), modifiers: mods });
+}, { platform, steps, alt: o.alt ?? false });
+const tap = (platform: Platform, x: number, y: number) => gesture(platform, [{ x, y }, { x, y, wait: 60 }]);
+/** Presses a hardware button on the phone, as the buttons on its side do. */
+const press = async (platform: Platform, action: string) => {
+  const id = await page.locator(`.device.${platform} .device-screen`).getAttribute('data-viewport');
+  return page.evaluate(([id, action]) => (window as any).wincode.invoke('viewport:hardware', id, action), [id, action]);
+};
+/** Taps a key of the on-screen keyboard, where the keyboard draws it. */
+const key = async (platform: Platform, id: string, shift: 'off' | 'on' = 'off') => {
+  const spec = deviceSpec(undefined, platform);
+  const layout = keyboardLayout(spec, 'portrait', { mode: 'letters', shift, enter: '', email: false });
+  const k = layout.keys.find((k) => k.id === id)!;
+  await tap(platform, k.x + k.width / 2, spec.height - layout.height + k.y + k.height / 2);
+};
 const main = () => join(root, 'lib', 'main.dart');
 
 test.describe.configure({ mode: 'serial' });
@@ -31,7 +77,7 @@ test.beforeAll(async () => {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1440, height: 900 }));
   await expect(page.getByRole('heading', { name: 'WinCode' })).toBeVisible();
 });
-test.afterAll(async () => { await page?.keyboard.press('Control+Alt+S').catch(() => {}); await app?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
+test.afterAll(async () => { await page?.keyboard.press('Control+Alt+S').catch(() => {}); await app?.close(); if (process.env.WINCODE_KEEP_SHOTS) cpSync(join(dir, 'desktop'), process.env.WINCODE_KEEP_SHOTS, { recursive: true }); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
 
 test('runs a Flutter app on the canvas as iOS and Android', async () => {
   test.setTimeout(420_000);
@@ -41,23 +87,131 @@ test('runs a Flutter app on the canvas as iOS and Android', async () => {
   await expect(canvas.getByText('No Preview')).toBeVisible();
   await expect(page.getByRole('tab', { name: 'main.dart' })).toBeVisible();
   await page.keyboard.press('Control+R');
-  await expect.poll(() => report('ios'), { timeout: 360_000 }).toBe('v1 iOS top=62 bottom=34');
+  await expect.poll(() => report('ios'), { timeout: 360_000 }).toBe('v1 iOS top=62 bottom=34 | kb=0');
   await expect(canvas.getByText('Running', { exact: true })).toBeVisible();
   await expect(page.getByRole('status', { name: 'Activity' })).toContainText('Running flutter_preview on Preview');
 
   // Showing both platforms gives Android a Flutter server of its own.
   await canvas.getByRole('button', { name: 'Preview as iOS and Android side by side' }).click();
-  await expect.poll(() => report('android'), { timeout: 240_000 }).toBe('v1 android top=52 bottom=24');
-  await expect.poll(() => report('ios'), { timeout: 60_000 }).toBe('v1 iOS top=62 bottom=34');
+  await expect.poll(() => report('android'), { timeout: 240_000 }).toBe('v1 android top=52 bottom=24 | kb=0');
+  await expect.poll(() => report('ios'), { timeout: 60_000 }).toBe('v1 iOS top=62 bottom=34 | kb=0');
   await expect(canvas.getByText('Running', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'out/shots/flutter-canvas.png' });
 });
 
 test('hot reloads saved changes into both previews', async () => {
   writeFileSync(main(), readFileSync(main(), 'utf8').replace("'v1 ", "'v2 "));
-  await expect.poll(() => report('ios'), { timeout: 15_000 }).toBe('v2 iOS top=62 bottom=34');
-  await expect.poll(() => report('android'), { timeout: 5_000 }).toBe('v2 android top=52 bottom=24');
+  await expect.poll(() => report('ios'), { timeout: 15_000 }).toBe('v2 iOS top=62 bottom=34 | kb=0');
+  await expect.poll(() => report('android'), { timeout: 5_000 }).toBe('v2 android top=52 bottom=24 | kb=0');
   await expect(page.getByRole('status', { name: 'Activity' })).toContainText(/reloaded in \d+ ms/);
+});
+
+test('scrolls with momentum when flung', async () => {
+  const before = await num('ios', 'scroll');
+  // A quick upward flick over the list, released while still moving.
+  await gesture('ios', [{ x: 200, y: 760 }, ...[700, 640, 580, 520].map((y) => ({ x: 200, y, wait: 12 }))]);
+  const released = await num('ios', 'scroll');
+  await expect.poll(() => num('ios', 'scroll'), { timeout: 3_000 }).toBeGreaterThan(released + 150);
+  expect(released).toBeGreaterThan(before);
+  // Back to the top for the tests that follow.
+  for (let i = 0; i < 10 && (await num('ios', 'scroll')) > 0; i++) {
+    await gesture('ios', [{ x: 200, y: 450 }, ...[520, 600, 680, 760].map((y) => ({ x: 200, y, wait: 12 }))]);
+    await page.waitForTimeout(1_200);
+  }
+  await expect.poll(() => num('ios', 'scroll'), { timeout: 5_000 }).toBe(0);
+});
+
+test('pinches with an Alt-drag, as with Option in Xcode', async () => {
+  // The grey box, 200 points tall, sits under the text field.
+  await gesture('ios', [{ x: 160, y: 278 }, ...[180, 200, 220, 240].map((x) => ({ x, y: 278, wait: 30 }))], { alt: true });
+  await expect.poll(() => num('ios', 'scale'), { timeout: 5_000 }).toBeGreaterThan(2.5);
+  // The pinch moved no list rows, and left no finger on the screen.
+  expect(await num('ios', 'scroll')).toBe(0);
+});
+
+test('types with the on-screen keyboard, which the app makes room for', async () => {
+  await tap('ios', 201, 142);
+  // The keyboard slides up, and the app sees it as MediaQuery.viewInsets.bottom.
+  await expect.poll(() => report('ios'), { timeout: 5_000 }).toBe('v2 iOS top=62 bottom=34 | kb=336');
+  // CupertinoTextField does not capitalise by default, and the keyboard follows the field, as on an iPhone.
+  await key('ios', 'char:h');
+  await key('ios', 'char:i');
+  await expect.poll(() => seen('ios', 'text'), { timeout: 5_000 }).toBe('hi');
+  await key('ios', 'backspace');
+  await expect.poll(() => seen('ios', 'text'), { timeout: 5_000 }).toBe('h');
+  // Ctrl+K, as in Simulator: the keyboard goes away, and the app gets its space back.
+  await press('ios', 'keyboard');
+  await expect.poll(() => report('ios'), { timeout: 5_000 }).toBe('v2 iOS top=62 bottom=34 | kb=0');
+  await press('ios', 'keyboard');
+});
+
+test('swipes back from the left edge on iOS', async () => {
+  await tap('ios', 375, 84);
+  await expect.poll(() => seen('ios', 'depth'), { timeout: 5_000 }).toBe('2');
+  // As on iOS, the back swipe waits for the page to finish sliding in.
+  await page.waitForTimeout(800);
+  await gesture('ios', [{ x: 4, y: 450 }, ...Array.from({ length: 12 }, (_, i) => ({ x: 20 + i * 25, y: 450, wait: 20 }))]);
+  await expect.poll(() => seen('ios', 'depth'), { timeout: 5_000 }).toBe('1');
+});
+
+test('Android has its own system bars, keyboard and back gesture', async () => {
+  const shot = await page.locator('.device.android').screenshot();
+  expect(shot.length).toBeGreaterThan(0);
+  await tap('android', 206, 142);
+  await expect.poll(() => report('android'), { timeout: 5_000 }).toBe('v2 android top=52 bottom=24 | kb=320');
+  // Back closes the keyboard first.
+  await gesture('android', [{ x: 2, y: 400 }, ...Array.from({ length: 8 }, (_, i) => ({ x: 15 + i * 15, y: 400, wait: 20 }))]);
+  await expect.poll(() => report('android'), { timeout: 5_000 }).toBe('v2 android top=52 bottom=24 | kb=0');
+  await tap('android', 380, 78);
+  await expect.poll(() => seen('android', 'depth'), { timeout: 5_000 }).toBe('2');
+  await page.waitForTimeout(800);
+  // Then it goes back in the app.
+  await gesture('android', [{ x: 410, y: 400 }, ...Array.from({ length: 8 }, (_, i) => ({ x: 395 - i * 15, y: 400, wait: 20 }))]);
+  await expect.poll(() => seen('android', 'depth'), { timeout: 5_000 }).toBe('1');
+});
+
+test('sleeps, goes home and comes back, as the app sees it', async () => {
+  await press('ios', 'power');
+  await expect.poll(() => seen('ios', 'life'), { timeout: 5_000 }).not.toBe('resumed');
+  await press('ios', 'power');
+  await expect.poll(() => seen('ios', 'life'), { timeout: 5_000 }).toBe('resumed');
+  await press('ios', 'home');
+  await expect.poll(() => seen('ios', 'life'), { timeout: 5_000 }).not.toBe('resumed');
+  // The app's icon is the first on the home screen.
+  await tap('ios', 59, 111);
+  await expect.poll(() => seen('ios', 'life'), { timeout: 5_000 }).toBe('resumed');
+});
+
+test('saves screenshots at the phone\'s full resolution', async () => {
+  const desktop = join(dir, 'desktop');
+  await app.evaluate(({ app }, d) => { process.getBuiltinModule('node:fs').mkdirSync(d, { recursive: true }); app.setPath('desktop', d); }, desktop);
+  const file = await press('ios', 'screenshot') as string;
+  expect(readdirSync(desktop)).toHaveLength(1);
+  console.log(`screenshots in ${desktop}`);
+  const png = readFileSync(file);
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1206, 2622]);
+  await expect(page.getByText(/Saved “Simulator Screenshot - iPhone 16 Pro/)).toBeVisible();
+});
+
+test('turns sideways, with landscape safe areas and a landscape screenshot', async () => {
+  await press('ios', 'rotateRight');
+  await expect.poll(() => report('ios'), { timeout: 10_000 }).toBe('v2 iOS top=0 bottom=21 | kb=0');
+  await expect(page.locator('.device.ios')).toHaveAttribute('style', /width: (\d+)/);
+  const box = await page.locator('.device.ios').boundingBox();
+  expect(box!.width).toBeGreaterThan(box!.height);
+  const png = readFileSync(await press('ios', 'screenshot') as string);
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([2622, 1206]);
+  await press('ios', 'rotateLeft');
+  await expect.poll(() => report('ios'), { timeout: 10_000 }).toBe('v2 iOS top=62 bottom=34 | kb=0');
+});
+
+test('shows a picture of the phone while an IDE menu covers it', async () => {
+  const canvas = page.getByRole('complementary', { name: 'Canvas' });
+  await canvas.getByRole('button', { name: 'Device', exact: true }).click();
+  await expect(page.locator('.device.ios .device-screen img')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.device.ios .device-screen img')).toHaveCount(0);
+  await page.screenshot({ path: 'out/shots/flutter-devices.png' });
 });
 
 test('lists compile errors in the Issue navigator and keeps the app running', async () => {
@@ -68,8 +222,8 @@ test('lists compile errors in the Issue navigator and keeps the app running', as
   // It also shows in the editor, at the line.
   await expect(page.getByRole('button', { name: "error: Expected ';' after this." })).toBeVisible();
   writeFileSync(main(), readFileSync(main(), 'utf8').replace('runApp(const PreviewApp())', 'runApp(const PreviewApp());').replace("'v2 ", "'v3 "));
-  await expect.poll(() => report('ios'), { timeout: 15_000 }).toBe('v3 iOS top=62 bottom=34');
-  await expect.poll(() => report('android'), { timeout: 5_000 }).toBe('v3 android top=52 bottom=24');
+  await expect.poll(() => report('ios'), { timeout: 15_000 }).toBe('v3 iOS top=62 bottom=34 | kb=0');
+  await expect.poll(() => report('android'), { timeout: 5_000 }).toBe('v3 android top=52 bottom=24 | kb=0');
   await expect(issue).toBeHidden();
 });
 

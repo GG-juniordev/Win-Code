@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { setupEvents } from './actions';
 import { Canvas } from './Canvas';
+import { setupViewportEvents } from './simulator/viewports';
 import { setupKeys } from './commands';
 import { DebugArea } from './DebugArea';
 import { Dialogs, Welcome } from './Dialogs';
@@ -78,6 +79,7 @@ setupSymbols();
 setupPreview();
 setupEvents();
 setupKeys();
+setupViewportEvents();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySettings);
 void api.invoke('settings:get').then((settings) => {
   set({ settings });

@@ -4,6 +4,7 @@ import type {
 } from './types';
 import type { ServerToIde, IdeToServer } from './previewProtocol';
 import type { FrameworkInfo, SdkInfo, SessionInfo, SessionStart } from './frameworks';
+import type { HardwareAction, Rect, ViewportConfig, ViewportEvent, ViewportOpen } from './viewport';
 
 /** Request/response calls from the renderer to the main process. */
 export interface Api {
@@ -138,6 +139,18 @@ export interface Api {
   /** Hot reload, or hot restart when `full` is true. */
   'session:reload': (id: string, full: boolean) => void;
   'session:list': () => SessionInfo[];
+
+  /** Opens a simulated phone screen showing a preview. Returns its id. */
+  'viewport:open': (o: ViewportOpen) => string;
+  /** Where the screen sits in the window, and how much the canvas scales it. */
+  'viewport:place': (id: string, rect: Rect, scale: number) => void;
+  'viewport:configure': (id: string, patch: Partial<ViewportConfig> & { url?: string; appName?: string }) => void;
+  'viewport:reload': (id: string) => void;
+  /** Presses a hardware button or runs a Simulator command. A screenshot returns where it was saved. */
+  'viewport:hardware': (id: string, action: HardwareAction) => string | void;
+  /** Hides the screen behind a picture of itself while an IDE menu or dialog covers it. Returns the picture. */
+  'viewport:freeze': (id: string, frozen: boolean) => string | null;
+  'viewport:close': (id: string) => void;
 }
 
 /** Events pushed from the main process to the renderer. */
@@ -168,6 +181,7 @@ export interface Events {
   'session:state': SessionInfo;
   'session:output': { id: string; stream: 'stdout' | 'stderr'; lines: string[] };
   'session:issues': { id: string; issues: Issue[] };
+  'viewport:event': ViewportEvent;
 }
 
 export type Channel = keyof Api;

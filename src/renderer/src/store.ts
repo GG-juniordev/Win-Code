@@ -4,6 +4,7 @@ import type { Bridge } from '@shared/ipc';
 import type { A11yInfo } from '@preview/a11y';
 import type { PreviewConfig } from '@shared/previewProtocol';
 import type { PreviewPlatform, SessionInfo } from '@shared/frameworks';
+import type { ViewportConfig } from '@shared/viewport';
 import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileCoverage, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type ProfileResult, type Project, type Settings, type TestCase, type InstalledExtension, type UpdateState } from '@shared/types';
 
 declare global { interface Window { wincode: Bridge } }
@@ -99,6 +100,8 @@ export interface State {
   sessionIssues: Issue[];
   /** Which platform the canvas imitates for Flutter and React Native projects. */
   previewPlatform: PreviewPlatform | 'both';
+  /** How each simulated phone is set up: device, orientation, appearance and text size. */
+  viewports: Record<PreviewPlatform, ViewportConfig>;
 
   git: GitStatus | null;
   lspReady: boolean;
@@ -106,6 +109,16 @@ export interface State {
   question: (Question & { answer: (a: Answer) => void }) | null;
 }
 
+const VIEWPORT_DEFAULTS: Record<PreviewPlatform, ViewportConfig> = {
+  ios: { device: 'iphone16pro', platform: 'ios', orientation: 'portrait', colorScheme: 'light', textScale: 1, softwareKeyboard: true, showTouches: true },
+  android: { device: 'pixel9', platform: 'android', orientation: 'portrait', colorScheme: 'light', textScale: 1, softwareKeyboard: true, showTouches: true },
+};
+function storedViewports(): Record<PreviewPlatform, ViewportConfig> {
+  try {
+    const s = JSON.parse(localStorage.getItem('viewports') ?? '{}');
+    return { ios: { ...VIEWPORT_DEFAULTS.ios, ...s.ios, platform: 'ios' }, android: { ...VIEWPORT_DEFAULTS.android, ...s.android, platform: 'android' } };
+  } catch { return VIEWPORT_DEFAULTS; }
+}
 const stored = <T,>(key: string, fallback: T): T => { try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return fallback; } };
 
 export const useStore = create<State>(() => ({
@@ -117,7 +130,7 @@ export const useStore = create<State>(() => ({
   tests: null, coverage: [], testError: '', breakpoints: [], breakpointsOn: true, bookmarks: [],
   running: null, paused: null, stats: [], frames: [], recording: false, update: { status: 'idle', current: '' }, crashes: 0, spoken: null, profile: null, console: [],
   destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '', accessibility: false }, languages: [], previews: [], previewError: '', unsupported: [], latency: null,
-  session: null, sessionIssues: [], previewPlatform: (localStorage.getItem('previewPlatform') as PreviewPlatform | 'both' | null) ?? 'ios',
+  session: null, sessionIssues: [], previewPlatform: (localStorage.getItem('previewPlatform') as PreviewPlatform | 'both' | null) ?? 'ios', viewports: storedViewports(),
   git: null, lspReady: false, toast: null, question: null,
 }));
 
