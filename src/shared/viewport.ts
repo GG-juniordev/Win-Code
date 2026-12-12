@@ -4,6 +4,41 @@ import type { PreviewPlatform } from './frameworks';
 
 export type ColorScheme = 'light' | 'dark';
 
+/** Network conditions a phone can be put under, as with Xcode's Network Link Conditioner or the emulator's cellular settings. */
+export type NetworkProfile = 'wifi' | 'lte' | '3g' | 'edge' | 'offline';
+export interface NetworkCondition {
+  id: NetworkProfile;
+  name: string;
+  /** Round trip added to each request, in milliseconds. */
+  latency: number;
+  /** Bytes per second, -1 for no limit. */
+  download: number;
+  upload: number;
+  offline: boolean;
+  /** What the status bar shows instead of Wi-Fi bars. */
+  badge: string;
+}
+export const NETWORKS: NetworkCondition[] = [
+  { id: 'wifi', name: 'Wi-Fi', latency: 0, download: -1, upload: -1, offline: false, badge: '' },
+  { id: 'lte', name: 'LTE', latency: 50, download: (12 * 1024 * 1024) / 8, upload: (6 * 1024 * 1024) / 8, offline: false, badge: 'LTE' },
+  { id: '3g', name: '3G', latency: 300, download: (1.6 * 1024 * 1024) / 8, upload: (768 * 1024) / 8, offline: false, badge: '3G' },
+  { id: 'edge', name: 'Edge', latency: 800, download: (240 * 1024) / 8, upload: (200 * 1024) / 8, offline: false, badge: 'E' },
+  { id: 'offline', name: 'Offline', latency: 0, download: 0, upload: 0, offline: true, badge: '' },
+];
+export const network = (id: NetworkProfile | undefined) => NETWORKS.find((n) => n.id === id) ?? NETWORKS[0];
+
+/** Languages a phone can be set to. The first is the default. */
+export const LOCALES: [string, string][] = [
+  ['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['fr-FR', 'French'], ['de-DE', 'German'], ['es-ES', 'Spanish'], ['it-IT', 'Italian'],
+  ['pt-BR', 'Portuguese (Brazil)'], ['nl-NL', 'Dutch'], ['ja-JP', 'Japanese'], ['zh-Hans-CN', 'Chinese (Simplified)'], ['ko-KR', 'Korean'],
+  ['ar-SA', 'Arabic'], ['he-IL', 'Hebrew'], ['hi-IN', 'Hindi'], ['ru-RU', 'Russian'], ['tr-TR', 'Turkish'],
+];
+
+/** Settings that both phones can share. Shared, a change to one phone's setting changes the other's. */
+export const LINKABLE = ['orientation', 'colorScheme', 'textScale', 'locale', 'network'] as const;
+export type Linkable = (typeof LINKABLE)[number];
+export const LINKABLE_NAMES: Record<Linkable, string> = { orientation: 'Orientation', colorScheme: 'Appearance', textScale: 'Text Size', locale: 'Language', network: 'Network' };
+
 /** How one simulated phone is set up. The IDE keeps it; the user changes it from the canvas or with Simulator shortcuts. */
 export interface ViewportConfig {
   device: string;
@@ -12,6 +47,9 @@ export interface ViewportConfig {
   colorScheme: ColorScheme;
   /** Text size, as the Dynamic Type or Font size setting: 1 is the default. */
   textScale: number;
+  /** Language and region, such as fr-FR. Apps restart when it changes, as on a phone. */
+  locale: string;
+  network: NetworkProfile;
   /** Off means a hardware keyboard is connected, as in Simulator: no keyboard slides up when typing. */
   softwareKeyboard: boolean;
   /** Circles where touches land. */

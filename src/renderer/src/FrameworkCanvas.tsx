@@ -1,38 +1,75 @@
-// The canvas for Flutter and React Native projects: the running app on simulated phones, as iOS, Android or both.
+// The canvas for Flutter and React Native projects: the running app on simulated phones, as iOS, Android or both. The
+// Android phone can instead be an Android Emulator virtual device: exact mode. Settings the phones share stay in step.
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Camera, ChevronDown, Flame, RotateCcw, RotateCw, Smartphone } from 'lucide-react';
+import { Camera, ChevronDown, Flame, LinkInterlocked, LinkOff, RotateCcw, RotateCw, Smartphone } from 'lucide-react';
 import { XcodeTooltip } from './Tooltip';
-import { deviceSpec, devicesFor, screenSize } from '@shared/deviceSpecs';
+import { deviceSpec, screenSize } from '@shared/deviceSpecs';
 import { frameworkLabel, type PreviewPlatform } from '@shared/frameworks';
-import { hotReload, runApp } from './actions';
+import { LINKABLE, LINKABLE_NAMES, LOCALES, NETWORKS, type Linkable, type ViewportConfig } from '@shared/viewport';
+import { canReload, hotReload, runApp } from './actions';
 import { DeviceShell } from './simulator/DeviceShell';
-import { pressAll, updateViewport } from './simulator/viewports';
-import { set, useStore } from './store';
+import { EmulatorSetup } from './simulator/EmulatorSetup';
+import { EmulatorShell, emulatorSize } from './simulator/EmulatorShell';
+import { avdLabel, chooseEmulator } from './simulator/emulators';
+import { previewItems, previewName, showPlatforms } from './simulator/picker';
+import { linkSetting, pressAll, updateViewport } from './simulator/viewports';
+import { api, get, toast, useStore } from './store';
 import { Empty, IssueIcon, MenuButton, Segmented, Tool, type MenuItem } from './ui';
 
 const GAP = 16;
 const TEXT_SIZES: [number, string][] = [[0.82, 'Extra Small'], [0.88, 'Small'], [1, 'Default'], [1.12, 'Large'], [1.24, 'Extra Large'], [1.53, 'Accessibility Large'], [2, 'Accessibility Extra Large']];
+const NAME: Record<PreviewPlatform, string> = { ios: 'iOS', android: 'Android' };
+
+/** The choices for one setting, each setting the value on `apply`'s phones. */
+function choices(key: Linkable, value: ViewportConfig, apply: (patch: Partial<ViewportConfig>) => void): MenuItem[] {
+  switch (key) {
+    case 'orientation': return [['portrait', 'Portrait'], ['landscape', 'Landscape']].map(([v, label]) => ({ label, checked: value.orientation === v, run: () => apply({ orientation: v as ViewportConfig['orientation'] }) }));
+    case 'colorScheme': return [['light', 'Light'], ['dark', 'Dark']].map(([v, label]) => ({ label, checked: value.colorScheme === v, run: () => apply({ colorScheme: v as ViewportConfig['colorScheme'] }) }));
+    case 'textScale': return TEXT_SIZES.map(([v, label]) => ({ label, checked: Math.abs(value.textScale - v) < 0.01, run: () => apply({ textScale: v }) }));
+    case 'locale': return LOCALES.map(([v, label]) => ({ label, checked: (value.locale || 'en-US') === v, run: () => apply({ locale: v }) }));
+    case 'network': return NETWORKS.map((n) => ({ label: n.name, checked: (value.network ?? 'wifi') === n.id, run: () => apply({ network: n.id }) }));
+  }
+}
 
 export function FrameworkCanvas() {
   const session = useStore((s) => s.session);
+  const exactSession = useStore((s) => s.exactSession);
   const info = useStore((s) => s.project!.framework!);
   const framework = info.framework;
   const trusted = useStore((s) => s.project!.trusted);
   const platform = useStore((s) => s.previewPlatform);
   const viewports = useStore((s) => s.viewports);
+  const linked = useStore((s) => s.linked);
+  const emulator = useStore((s) => s.emulator);
+  const sdk = useStore((s) => s.androidSdk);
+  const avds = useStore((s) => s.avds);
+  const emulators = useStore((s) => s.emulators);
   const width = useStore((s) => s.sizes.canvas);
+  // Followed so the device button's name changes with the virtual devices found.
+  useStore((s) => s.avds.length);
   const [zoom, setZoom] = useState<number | null>(null);
   const [fit, setFit] = useState(0.6);
   const stage = useRef<HTMLDivElement>(null);
 
   const shown: PreviewPlatform[] = platform === 'both' ? ['ios', 'android'] : [platform];
+  const both = shown.length > 1;
+  // Exact mode: the Android phone is the emulator. Until the SDK and a virtual device are there, the canvas says how to get them.
+  const exact = emulator && shown.includes('android') ? emulator : null;
+  const exactAvd = exact ? avds.find((a) => a.name === exact) : undefined;
+  const setupNeeded = Boolean(exact && sdk && (sdk.problem === 'no-sdk' || sdk.problem === 'no-emulator' || !exactAvd));
   const outer = (p: PreviewPlatform) => {
     const c = viewports[p];
+    const landscape = c.orientation === 'landscape';
+    const label = both ? 30 : 0;
+    if (p === 'android' && exact) {
+      if (setupNeeded) return { width: 300, height: 600 + label };
+      const { body } = emulatorSize(exactAvd ?? emulators[exact], landscape);
+      return { width: body.width + 12, height: body.height + label };
+    }
     const spec = deviceSpec(c.device, p);
     const size = screenSize(spec, c.orientation);
     const chin = spec.homeButton ? 176 : 0;
-    const landscape = c.orientation === 'landscape';
-    return { width: size.width + spec.bezel * 2 + (landscape ? chin : 0) + 12, height: size.height + spec.bezel * 2 + (landscape ? 0 : chin) + (platform === 'both' ? 30 : 0) };
+    return { width: size.width + spec.bezel * 2 + (landscape ? chin : 0) + 12, height: size.height + spec.bezel * 2 + (landscape ? 0 : chin) + label };
   };
   const tallest = Math.max(...shown.map((p) => outer(p).height));
   const widest = shown.reduce((w, p) => w + outer(p).width, 0) + (shown.length - 1) * GAP;
@@ -49,61 +86,111 @@ export function FrameworkCanvas() {
 
   const scale = zoom ?? fit;
   const step = (d: number) => setZoom(Math.max(0.15, Math.min(1.5, Math.round((scale + d) * 20) / 20)));
-  const live = session && session.state !== 'stopped' && session.state !== 'failed';
-  const url = live && session.mode === 'preview' ? session.url : undefined;
-  const reloadable = session?.state === 'running' && session.supportsReload;
-  const choose = (p: PreviewPlatform | 'both') => {
-    localStorage.setItem('previewPlatform', p);
-    set({ previewPlatform: p });
-    // A Flutter preview hot reloads only one page per server, so showing both platforms starts a server for each.
-    if (p === 'both' && live && session.mode === 'preview' && session.urls && !(session.urls.ios && session.urls.android)) void runApp();
-  };
+  const isLive = (s: typeof session) => Boolean(s && s.state !== 'stopped' && s.state !== 'failed');
+  const live = isLive(session) ? session : null;
+  const exactLive = isLive(exactSession) ? exactSession : null;
+  const url = live && live.mode === 'preview' ? live.url : undefined;
+  const reloadable = canReload();
   const label = frameworkLabel(framework);
-  const each = (patch: Partial<typeof viewports.ios>) => { for (const p of shown) updateViewport(p, patch); };
-  const first = viewports[shown[0]];
-  const devices = (p: PreviewPlatform): MenuItem[] => devicesFor(p).map((d) => ({ label: d.name, checked: viewports[p].device === d.id, run: () => updateViewport(p, { device: d.id }) }));
+  const simulated = shown.filter((p) => !(p === 'android' && exact));
 
-  /** The Simulator's settings for the phones shown: device, appearance, text size, keyboard and touches. */
-  const deviceMenu = (): MenuItem[] => [
-    ...(shown.length > 1 ? shown.map((p) => ({ label: p === 'ios' ? 'iOS Device' : 'Android Device', items: devices(p) })) : devices(shown[0])),
+  /** One phone's device and settings. A shared setting changes on both phones; the menu says which are shared. */
+  const phoneMenu = (p: PreviewPlatform): MenuItem[] => {
+    const c = viewports[p];
+    const sim = !(p === 'android' && exact);
+    return [
+      ...previewItems({ only: p }),
+      {},
+      ...LINKABLE.map((k) => ({ label: LINKABLE_NAMES[k], note: both && linked[k] ? <em className="not-italic text-tertiary" style={{ flex: 'none' }}>Linked</em> : undefined, items: choices(k, c, (patch) => updateViewport(p, patch)) })),
+      {},
+      ...(sim
+        ? [
+            { label: 'Software Keyboard', key: both ? undefined : 'Ctrl+K', checked: c.softwareKeyboard, run: () => updateViewport(p, { softwareKeyboard: !c.softwareKeyboard }) },
+            { label: 'Show Touches', checked: c.showTouches, run: () => updateViewport(p, { showTouches: !c.showTouches }) },
+            {},
+            { label: 'Home', run: () => pressAll('home', p) },
+            { label: 'Lock', run: () => pressAll('power', p) },
+            ...(p === 'android' ? [{ label: 'Back', run: () => pressAll('back', 'android') }] : []),
+          ]
+        : [
+            { label: 'Home', run: () => void api.invoke('emulator:key', exact!, 'GoHome').catch(() => {}) },
+            { label: 'Back', run: () => void api.invoke('emulator:key', exact!, 'GoBack').catch(() => {}) },
+            { label: 'Recent Apps', run: () => void api.invoke('emulator:key', exact!, 'AppSwitch').catch(() => {}) },
+            {},
+            { label: `Stop ${avdLabel(exact!)}`, disabled: !emulators[exact!] || ['stopped', 'failed', 'stopping'].includes(emulators[exact!].phase), run: () => void api.invoke('emulator:stop', exact!).catch((e) => toast(String(e), true)) },
+          ]),
+    ];
+  };
+
+  /** Both phones: each one's device, settings shared or each phone's own, and which settings are shared. */
+  const bothMenu = (): MenuItem[] => [
+    { label: 'iOS Device', items: previewItems({ only: 'ios' }) },
+    { label: 'Android Device', items: previewItems({ only: 'android' }) },
     {},
-    { label: 'Appearance', items: [{ label: 'Light', checked: first.colorScheme === 'light', run: () => each({ colorScheme: 'light' }) }, { label: 'Dark', checked: first.colorScheme === 'dark', run: () => each({ colorScheme: 'dark' }) }] },
-    { label: 'Text Size', items: TEXT_SIZES.map(([v, name]) => ({ label: name, checked: Math.abs(first.textScale - v) < 0.01, run: () => each({ textScale: v }) })) },
+    ...LINKABLE.map((k): MenuItem => (linked[k]
+      ? { label: LINKABLE_NAMES[k], items: choices(k, viewports.ios, (patch) => updateViewport('ios', patch)) }
+      : { label: LINKABLE_NAMES[k], items: shown.map((p) => ({ label: NAME[p], items: choices(k, viewports[p], (patch) => updateViewport(p, patch)) })) })),
     {},
-    { label: 'Software Keyboard', key: 'Ctrl+K', checked: first.softwareKeyboard, run: () => each({ softwareKeyboard: !first.softwareKeyboard }) },
-    { label: 'Show Touches', checked: first.showTouches, run: () => each({ showTouches: !first.showTouches }) },
+    {
+      label: 'Link Settings', items: [
+        ...LINKABLE.map((k) => ({ label: LINKABLE_NAMES[k], checked: linked[k], run: () => linkSetting([k], !linked[k]) })),
+        {},
+        { label: 'Link All', disabled: LINKABLE.every((k) => linked[k]), run: () => linkSetting([...LINKABLE], true) },
+        { label: 'Unlink All', disabled: LINKABLE.every((k) => !linked[k]), run: () => linkSetting([...LINKABLE], false) },
+      ],
+    },
     {},
-    { label: 'Home', key: 'Ctrl+Shift+H', run: () => pressAll('home') },
+    { label: 'Home', key: 'Ctrl+Shift+H', run: () => { pressAll('home'); if (exact) void api.invoke('emulator:key', exact, 'GoHome').catch(() => {}); } },
     { label: 'Lock', key: 'Ctrl+L', run: () => pressAll('power') },
-    ...(shown.includes('android') ? [{ label: 'Back', key: 'Esc', run: () => pressAll('back', 'android') }] : []),
   ];
+  const allLinked = LINKABLE.every((k) => linked[k]);
+
+  const rotate = () => { for (const p of shown) updateViewport(p, { orientation: viewports[p].orientation === 'portrait' ? 'landscape' : 'portrait' }); };
+  const screenshot = () => {
+    if (simulated.length) pressAll('screenshot');
+    if (exact) void api.invoke('emulator:screenshot', exact).then((path) => toast(`Saved “${path.split(/[\\/]/).at(-1)}” to the desktop`)).catch((e) => toast(e instanceof Error ? e.message : String(e), true));
+  };
 
   let body: React.ReactNode;
+  // A Flutter page must wait for its own platform's server: on another's, it would take that server's hot reloads from the page there.
+  const source = (p: PreviewPlatform) => (!url ? undefined : live!.urls ? (live!.urls[p] ?? (live!.platforms.length > 1 ? undefined : url)) : url);
+  const phone = (p: PreviewPlatform) => {
+    const name = both ? (p === 'ios' ? 'iOS' : exact ? `Android · ${avdLabel(exact)}` : 'Android') : undefined;
+    if (p === 'android' && exact) {
+      if (setupNeeded) return <div key="setup" className="emulator-setup-card" style={{ width: 300 * scale, minHeight: 600 * scale }}><EmulatorSetup compact onSimulated={() => chooseEmulator(null)} /></div>;
+      return <EmulatorShell key={`emulator-${exact}`} avd={exact} scale={scale} label={name} />;
+    }
+    const src = source(p);
+    return src ? <DeviceShell key={`${p}${live!.id}`} platform={p} url={src} appName={info.name} config={viewports[p]} scale={scale} stage={stage} label={name} /> : null;
+  };
+  const phones = trusted ? shown.map(phone).filter(Boolean) : [];
   if (!trusted) body = <Empty title="Preview Off">Trust this project to preview it.</Empty>;
-  else if (live && session.mode === 'device') body = <Empty title={`Running on ${session.deviceName ?? 'your phone'}`}>Saved changes reach the phone with hot reload.</Empty>;
-  else if (url) {
-    // A Flutter page must wait for its own platform's server: on another's, it would take that server's hot reloads from the page there.
-    const source = (p: PreviewPlatform) => (session!.urls ? (session!.urls[p] ?? (session!.platforms.length > 1 ? undefined : url)) : url);
-    body = <div className="flex items-start" style={{ gap: GAP * scale }}>{shown.filter((p) => source(p)).map((p) => <DeviceShell key={`${p}${session!.id}`} platform={p} url={source(p)!} appName={info.name} config={viewports[p]} scale={scale} stage={stage} label={platform === 'both' ? (p === 'ios' ? 'iOS' : 'Android') : undefined} />)}</div>;
-  }
-  else if (live) body = <Empty title={`Starting ${label}…`}>{session.message ?? 'The first build takes longest.'}</Empty>;
+  else if (live && live.mode === 'device') body = <Empty title={`Running on ${live.deviceName ?? 'your phone'}`}>Saved changes reach the phone with hot reload.</Empty>;
+  else if (phones.length) body = <div className="flex items-start" style={{ gap: GAP * scale }}>{phones}</div>;
+  else if (live) body = <Empty title={`Starting ${label}…`}>{live.message ?? 'The first build takes longest.'}</Empty>;
   else body = <Empty title="No Preview"><span>Run the app to preview it as iOS and Android.</span><button type="button" className="button mt-2" onClick={() => void runApp()}>Run</button></Empty>;
+
+  const chip = live ?? exactLive;
+  const failed = session?.state === 'failed' ? session : exactSession?.state === 'failed' && !exactLive ? exactSession : null;
+  const reloadMs = live?.reloadMs ?? exactLive?.reloadMs;
 
   return (
     <aside className="canvas" style={{ width }} aria-label="Canvas">
       <div className="canvas-chips">
-        {live && <span className="chip" style={{ background: session.state === 'running' ? 'var(--success)' : 'var(--capsule)', color: session.state === 'running' ? '#fff' : undefined }}>{session.state === 'running' ? 'Running' : session.state === 'reloading' ? 'Reloading' : 'Starting'}</span>}
+        {chip && <span className="chip" style={{ background: chip.state === 'running' ? 'var(--success)' : 'var(--capsule)', color: chip.state === 'running' ? '#fff' : undefined }}>{chip.state === 'running' ? 'Running' : chip.state === 'reloading' ? 'Reloading' : 'Starting'}</span>}
         <span className="text-[11px] text-tertiary">{label}</span>
-        {session?.reloadMs !== undefined && live && <XcodeTooltip label="Time the last hot reload took"><span className="ml-auto px-1 text-[10px] whitespace-nowrap text-tertiary tabular-nums">{session.reloadMs} ms</span></XcodeTooltip>}
+        {exact && <span className="chip" title="The Android phone runs on the Android Emulator">Exact</span>}
+        {reloadMs !== undefined && chip && <XcodeTooltip label="Time the last hot reload took"><span className="ml-auto px-1 text-[10px] whitespace-nowrap text-tertiary tabular-nums">{reloadMs} ms</span></XcodeTooltip>}
       </div>
-      {session?.state === 'failed' && <div className="canvas-notice" role="alert"><IssueIcon severity="error" /><span className="flex-1">{session.message ?? 'The app stopped.'}</span><button type="button" className="button" onClick={() => void runApp()}>Run Again</button></div>}
+      {failed && <div className="canvas-notice" role="alert"><IssueIcon severity="error" /><span className="flex-1">{failed.message ?? 'The app stopped.'}</span><button type="button" className="button" onClick={() => void runApp()}>Run Again</button></div>}
       <div ref={stage} className="canvas-stage" onWheel={(e) => { if (e.ctrlKey) step(e.deltaY < 0 ? 0.05 : -0.05); }}>{body}</div>
       <div className="canvas-bar">
-        <Segmented value={platform} onChange={choose} options={[['ios', 'iOS', 'Preview as iOS'], ['android', 'Android', 'Preview as Android'], ['both', 'Both', 'Preview as iOS and Android side by side']]} />
-        <MenuButton className="tool label-tool device" label="Device" items={deviceMenu}><Smartphone size={13} strokeWidth={1.5} aria-hidden /><span>{shown.length > 1 ? 'Devices' : deviceSpec(first.device, shown[0]).name}</span><ChevronDown size={10} /></MenuButton>
+        <Segmented value={platform} onChange={showPlatforms} options={[['ios', 'iOS', 'Preview as iOS'], ['android', 'Android', 'Preview as Android'], ['both', 'Both', 'Preview as iOS and Android side by side']]} />
+        <MenuButton className="tool label-tool device" label="Device" items={() => (both ? bothMenu() : phoneMenu(shown[0]))}><Smartphone size={13} strokeWidth={1.5} aria-hidden /><span className="truncate">{previewName(get())}</span><ChevronDown size={10} /></MenuButton>
+        {both && <Tool icon={allLinked ? LinkInterlocked : LinkOff} size={13} label={allLinked ? 'Unlink Settings' : 'Link Settings'} on={allLinked} onClick={() => linkSetting([...LINKABLE], !allLinked)} />}
         <span className="flex-1" />
-        <Tool icon={RotateCw} size={13} label="Rotate" disabled={!url} onClick={() => each({ orientation: first.orientation === 'portrait' ? 'landscape' : 'portrait' })} />
-        <Tool icon={Camera} size={13} label="Save Screen to Desktop" disabled={!url} onClick={() => pressAll('screenshot')} />
+        <Tool icon={RotateCw} size={13} label="Rotate" disabled={!phones.length} onClick={rotate} />
+        <Tool icon={Camera} size={13} label="Save Screen to Desktop" disabled={!phones.length} onClick={screenshot} />
         <i className="bar-sep" />
         <Tool icon={Flame} label="Hot Reload" shortcut="Ctrl+Shift+R" disabled={!reloadable} onClick={() => void hotReload(false)} />
         <Tool icon={RotateCcw} size={13} label="Hot Restart" shortcut="Ctrl+Alt+Shift+R" disabled={!reloadable} onClick={() => void hotReload(true)} />

@@ -20,6 +20,7 @@ import { PreviewServer } from './services/previewServer';
 import { ProcessHost } from './services/process/processHost';
 import { appIcon } from './services/simulator/appIcon';
 import { ViewportHost } from './services/simulator/viewportHost';
+import { EmulatorManager } from './services/simulator/emulator';
 import { locate, Organizer } from './services/organizer';
 import { killTree, Toolchain } from './services/toolchain';
 import { Tools } from './services/tools';
@@ -103,6 +104,8 @@ class ProjectWindow {
   readonly frameworks: FrameworkEngine;
   /** Simulated phone screens on the canvas, for Flutter and React Native previews. */
   readonly viewports: ViewportHost;
+  /** Android Emulator virtual devices for exact mode, started in the window's job object. */
+  readonly emulators: EmulatorManager;
   lsp: Framed | null = null;
   readonly terminals = new Map<number, pty.IPty>();
   /** What the next launch reopens. Tabs come from the window's page as they change. */
@@ -130,6 +133,8 @@ class ProjectWindow {
       const p = this.workspace.project;
       return p?.framework ? appIcon(p.root, p.framework, platform) : undefined;
     });
+
+    this.emulators = new EmulatorManager(this.processes, (s) => this.emit('emulator:state', s), (f) => this.emit('emulator:frame', f), (text) => this.emit('run:output', { text, stream: 'debugger' }));
 
     const w = this.window;
     const state = () => this.emit('window:state', { maximized: w.isMaximized(), focused: w.isFocused() });
@@ -184,7 +189,7 @@ class ProjectWindow {
 
   closeProject() {
     this.viewports.closeAll();
-    void this.frameworks.stopAll();
+    void this.frameworks.stopAll().then(() => this.emulators.stopAll());
     this.builder.stop();
     this.stopLsp();
     for (const t of this.terminals.values()) t.kill();
@@ -205,9 +210,11 @@ class ProjectWindow {
     for (const t of this.terminals.values()) t.kill();
     this.terminals.clear();
     this.workspace.close();
+    this.emulators.dispose();
     const end = () => this.processes.dispose();
     if (quitting) end();
-    else void Promise.race([this.frameworks.stopAll(), new Promise((r) => setTimeout(r, 4000))]).finally(end);
+    // The emulator saves its state for a quick boot next time if it has a moment to.
+    else void Promise.race([this.frameworks.stopAll().then(() => this.emulators.stopAll()), new Promise((r) => setTimeout(r, 12_000))]).finally(end);
   }
 }
 
@@ -450,6 +457,17 @@ const handlers: Handlers = {
   'viewport:hardware': (w, id, action) => w.viewports.hardware(id, action),
   'viewport:freeze': (w, id, frozen) => w.viewports.freeze(id, frozen),
   'viewport:close': (w, id) => w.viewports.close(id),
+  'emulator:status': (w) => w.emulators.status(),
+  'emulator:avds': (w) => w.emulators.avds(),
+  'emulator:list': (w) => w.emulators.list(),
+  'emulator:boot': (w, avd) => w.emulators.boot(avd),
+  'emulator:stop': (w, avd) => w.emulators.stop(avd),
+  'emulator:mirror': (w, avd, width) => w.emulators.mirror(avd, width),
+  'emulator:touch': (w, avd, t) => w.emulators.touch(avd, t),
+  'emulator:key': (w, avd, key) => w.emulators.key(avd, key),
+  'emulator:type': (w, avd, text) => w.emulators.type(avd, text),
+  'emulator:screenshot': (w, avd) => w.emulators.screenshot(avd, app.getPath('desktop')),
+  'emulator:settings': (w, avd, s) => w.emulators.settings(avd, { ...s, appId: w.frameworks.info()?.applicationId }),
 };
 
 for (const [channel, handler] of Object.entries(handlers)) {

@@ -42,7 +42,8 @@ class _Device {
           _number(m['right']) ?? padding.right,
           _number(m['bottom']) ?? padding.bottom,
         ),
-        keyboard: _number(m['keyboard']) ?? keyboard,
+        // Insets are never negative on a phone, and Flutter's layouts assert that they are not.
+        keyboard: math.max(0, _number(m['keyboard']) ?? keyboard),
         textScale: _number(m['textScale']) ?? textScale,
       );
 }

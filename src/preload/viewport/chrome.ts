@@ -1,17 +1,29 @@
 // The system around the app on a simulated phone: status bar, Dynamic Island or camera hole, home indicator or gesture
 // bar, and the home screen. Each is drawn from the device's measurements in points.
 import { safeArea, screenSize } from '@shared/deviceSpecs';
-import type { ChromeState } from '@shared/viewport';
+import { network, type ChromeState, type NetworkCondition } from '@shared/viewport';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 export const clock = () => { const d = new Date(); return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const clock24 = () => { const d = new Date(); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
-const IOS_ICONS = `<svg width="78" height="13" viewBox="0 0 78 14" aria-hidden="true">${[4, 6.5, 9, 12].map((h, i) => `<rect x="${i * 5}" y="${13 - h}" width="3.2" height="${h}" rx="1"/>`).join('')}
-<path d="M33.5 3c2.8 0 5.3 1.1 7.2 2.9l1.3-1.4A12.3 12.3 0 0 0 33.5 1 12.3 12.3 0 0 0 25 4.5l1.3 1.4A10.3 10.3 0 0 1 33.5 3zm0 3.6c1.8 0 3.4.7 4.6 1.8l1.3-1.4a8.6 8.6 0 0 0-11.8 0l1.3 1.4a6.7 6.7 0 0 1 4.6-1.8zm0 3.5c-1 0-1.8.4-2.5 1l2.5 2.4 2.5-2.4c-.7-.6-1.5-1-2.5-1z"/>
+const PLANE = (x: number, y: number, size: number) => `<path transform="translate(${x} ${y}) scale(${size / 16})" d="M7 1.2c.6 0 1 .6 1 1.3v3.7l5.5 3.3v1.6L8 9.4v3.2l1.6 1.2v1.1L7 14.2l-2.6.7v-1.1L6 12.6V9.4l-5.5 1.7V9.5L6 6.2V2.5c0-.7.4-1.3 1-1.3z"/>`;
+const badge = (x: number, y: number, text: string, size: number) => `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" font-weight="600" font-family="-apple-system, 'SF Pro Text', 'Segoe UI', sans-serif" fill="currentColor">${text}</text>`;
+
+/** Signal, Wi-Fi or the cellular network in use, and battery, as an iPhone shows them; a plane when offline. */
+function iosIcons(n: NetworkCondition) {
+  const signal = n.offline ? PLANE(4, -1, 15) : [4, 6.5, 9, 12].map((h, i) => `<rect x="${i * 5}" y="${13 - h}" width="3.2" height="${h}" rx="1"/>`).join('');
+  const link = n.offline ? '' : n.badge ? badge(34, 12, n.badge, n.badge.length > 1 ? 11.5 : 13) : `<path d="M33.5 3c2.8 0 5.3 1.1 7.2 2.9l1.3-1.4A12.3 12.3 0 0 0 33.5 1 12.3 12.3 0 0 0 25 4.5l1.3 1.4A10.3 10.3 0 0 1 33.5 3zm0 3.6c1.8 0 3.4.7 4.6 1.8l1.3-1.4a8.6 8.6 0 0 0-11.8 0l1.3 1.4a6.7 6.7 0 0 1 4.6-1.8zm0 3.5c-1 0-1.8.4-2.5 1l2.5 2.4 2.5-2.4c-.7-.6-1.5-1-2.5-1z"/>`;
+  return `<svg width="78" height="13" viewBox="0 0 78 14" aria-hidden="true" data-network="${n.id}">${signal}${link}
 <rect x="49.5" y="1" width="24" height="12" rx="3.8" fill="none" stroke="currentColor" stroke-opacity=".4"/><rect x="51" y="2.5" width="21" height="9" rx="2.5"/><path d="M75 5v4c.8-.3 1.3-1.1 1.3-2S75.8 5.3 75 5z" opacity=".45"/></svg>`;
-const ANDROID_ICONS = `<svg width="62" height="16" viewBox="0 0 62 16" aria-hidden="true"><path d="M8 3.5c2.6 0 5 .9 6.9 2.5L8 14.5 1.1 6A10.7 10.7 0 0 1 8 3.5z"/><path d="M19 14.5 31 2.5v12z"/>
+}
+/** The same for Android: Wi-Fi or the network type beside the cell signal, and battery. */
+function androidIcons(n: NetworkCondition) {
+  const link = n.offline ? PLANE(0, 0, 16) : n.badge ? badge(8, 12.5, n.badge, n.badge.length > 1 ? 10 : 12) : '<path d="M8 3.5c2.6 0 5 .9 6.9 2.5L8 14.5 1.1 6A10.7 10.7 0 0 1 8 3.5z"/>';
+  const cell = n.offline ? '' : '<path d="M19 14.5 31 2.5v12z"/>';
+  return `<svg width="62" height="16" viewBox="0 0 62 16" aria-hidden="true" data-network="${n.id}">${link}${cell}
 <rect x="42" y="3" width="15" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="44" y="5" width="9" height="6" rx="1"/><rect x="57.5" y="6" width="1.8" height="4" rx=".8"/></svg>`;
+}
 const BELL = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 22a2.5 2.5 0 0 0 2.4-2h-4.8a2.5 2.5 0 0 0 2.4 2zm7-6V11a7 7 0 0 0-5.5-6.8V3.5a1.5 1.5 0 0 0-3 0v.7A7 7 0 0 0 5 11v5l-2 2v1h18v-1z"/></svg>`;
 
 /** Status bar, cut-out, home indicator and gesture zones, for the device's orientation. */
@@ -20,6 +32,9 @@ export function drawChrome(s: ChromeState): string {
   const { width, height } = screenSize(spec, config.orientation);
   const portrait = config.orientation === 'portrait';
   const safe = safeArea(spec, config.orientation);
+  const net = network(config.network);
+  const IOS_ICONS = iosIcons(net);
+  const ANDROID_ICONS = androidIcons(net);
   const parts: string[] = [];
   if (spec.platform === 'ios') {
     if (spec.island) {

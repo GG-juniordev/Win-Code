@@ -78,7 +78,7 @@ export const commands: Record<string, Command> = {
   build: { title: 'Build', key: 'Ctrl+B', run: () => void build(), enabled: () => open() && !get().busy },
   clean: { title: 'Clean Build Folder', key: 'Ctrl+Shift+K', run: () => void clean(), enabled: () => open() && !get().busy },
   profile: { title: 'Profile', key: 'Ctrl+I', run: () => void toggleProfile(), enabled: () => open() && !get().busy, checked: () => get().recording },
-  stop: { title: 'Stop', key: 'Ctrl+.', run: () => { if (get().busy) void api.invoke('build:stop'); else void stopApp(); }, enabled: () => Boolean(get().running || get().busy || (get().session && !['stopped', 'failed'].includes(get().session!.state))) },
+  stop: { title: 'Stop', key: 'Ctrl+.', run: () => { if (get().busy) void api.invoke('build:stop'); else void stopApp(); }, enabled: () => Boolean(get().running || get().busy || [get().session, get().exactSession].some((s) => s && !['stopped', 'failed'].includes(s.state))) },
   scheme: { title: 'Edit Scheme…', key: 'Ctrl+Shift+,', run: () => set({ dialog: 'scheme' }), enabled: open },
   cloud: { title: 'iOS Cloud Builds…', run: () => set({ dialog: 'cloud' }), enabled: open },
   buildSettings: { title: 'Project Settings', run: () => openTab('settings:'), enabled: () => Boolean(get().project?.projectFile) },

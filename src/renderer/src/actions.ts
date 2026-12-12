@@ -1,11 +1,12 @@
 // Project, build, run and debug actions, and the events that drive them.
-import { frameworkLabel, type SessionInfo } from '@shared/frameworks';
+import { frameworkLabel, type PreviewPlatform, type SessionInfo } from '@shared/frameworks';
 import type { BuildReport, Device, Project, TestCase } from '@shared/types';
 import { applySettings, closeDoc, ensureDoc, openDocs, reloadDoc, saveAll, settle, unsavedFiles } from './editor';
 import { startLanguageServer } from './lsp';
 import { custom, openFile, openTab } from './navigate';
 import { configure, resetPreview, savedIOS, showProfile } from './preview';
-import { allIssues, api, attempt, baseName, FRAMES, get, isFile, log, set, THIS_PC, toast, useStore, type Destination, type Frame } from './store';
+import { refreshEmulators } from './simulator/emulators';
+import { allIssues, api, attempt, baseName, FRAMES, get, isFile, log, PREVIEW, set, THIS_PC, toast, useStore, type Destination, type Frame } from './store';
 
 // MARK: Projects
 
@@ -22,11 +23,12 @@ export async function openProject(path: string, restore?: { tabs?: string[]; act
   try { session = JSON.parse(localStorage.getItem(sessionKey(project.root)) ?? '{}'); } catch { /* Start fresh. */ }
   set({
     project, tree: await api.invoke('fs:tree'), dialog: project.trusted ? null : 'trust', groups: [{ tabs: [], active: null }], activeGroup: 0, buildIssues: [], lspIssues: {}, previewIssues: [], lintIssues: {}, reports: [], tests: null, coverage: [], testError: '', console: [],
-    running: null, recording: false, profile: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: previews(project), destination: previews(project) ? simulator(FRAMES[0].id) : THIS_PC,
-    session: null, sessionIssues: project.framework?.warnings ?? [],
+    running: null, recording: false, profile: null, paused: null, selection: null, navigator: 'project', breakpoints: session.breakpoints ?? [], bookmarks: session.bookmarks ?? [], activity: 'Ready', canvasOpen: previews(project), destination: defaultDestination(project),
+    session: null, exactSession: null, sessionIssues: project.framework?.warnings ?? [],
     preview: { ...get().preview, selected: 0, selectable: false, accessibility: false, language: '', ios: savedIOS(project.root) },
   });
   void refreshGit();
+  if (project.framework) void refreshEmulators();
   if (project.trusted) await ready(project);
   void api.invoke('debug:setBreakpoints', get().breakpoints);
   const tabs = restore?.tabs ?? session.groups?.[0]?.tabs ?? [];
@@ -65,6 +67,8 @@ export async function trustProject() {
 /** SwiftUI, Flutter and React Native projects show their app on the canvas. */
 export const previews = (project: Project | null | undefined) => Boolean(project?.usesSwiftUI || project?.framework);
 export const simulator = (id: string): Destination => ({ kind: 'simulator', id, name: FRAMES.find((f) => f.id === id)!.name });
+/** Where a project runs when no phone is chosen: Flutter and React Native apps on the canvas's phones, SwiftUI apps on a frame. */
+export const defaultDestination = (project: Project | null | undefined): Destination => (project?.framework ? PREVIEW : previews(project) ? simulator(FRAMES[0].id) : THIS_PC);
 
 function defaultFile(): string | null {
   const files: string[] = [];
@@ -80,7 +84,7 @@ export async function closeProject() {
   if (!(await settle(unsavedFiles()))) return;
   for (const d of openDocs()) closeDoc(d.path);
   void api.invoke('project:close');
-  set({ project: null, tree: null, groups: [{ tabs: [], active: null }], activeGroup: 0, running: null, paused: null, git: null, dialog: null, session: null, sessionIssues: [] });
+  set({ project: null, tree: null, groups: [{ tabs: [], active: null }], activeGroup: 0, running: null, paused: null, git: null, dialog: null, session: null, exactSession: null, emulators: {}, sessionIssues: [] });
 }
 export async function refreshTree() {
   const root = get().project?.root;
@@ -153,6 +157,13 @@ export function phoneProblem(project: Project, device: Device): string | null {
   if (device.state !== 'ready') return `${device.name} isn’t ready. Unlock it and allow USB debugging.`;
   return null;
 }
+/** The emulator the Android phone runs on, when the canvas shows Android in exact mode. */
+function exactAvd(): string | null {
+  const { previewPlatform, emulator, destination } = get();
+  return destination.kind === 'simulator' && emulator && previewPlatform !== 'ios' ? emulator : null;
+}
+const shownPlatforms = (): PreviewPlatform[] => { const p = get().previewPlatform; return p === 'both' ? ['ios', 'android'] : [p]; };
+
 async function runFramework(project: Project) {
   const { destination } = get();
   const device = destination.kind === 'device' ? get().devices.find((d) => d.id === destination.id) : undefined;
@@ -162,22 +173,85 @@ async function runFramework(project: Project) {
   }
   await attempt(saveAll());
   set({ console: [], debugOpen: true, debugTab: 'console', ...(device ? {} : { canvasOpen: true }) });
-  const shown = get().previewPlatform;
-  const start = device ? { mode: 'device' as const, platforms: ['android' as const], deviceId: device.id, deviceName: device.name } : { mode: 'preview' as const, platforms: shown === 'both' ? ['ios' as const, 'android' as const] : [shown] };
-  const session = await attempt(api.invoke('session:start', start));
+  if (device) {
+    const session = await attempt(api.invoke('session:start', { mode: 'device', platforms: ['android'], deviceId: device.id, deviceName: device.name }));
+    if (session) showSession(session);
+    return;
+  }
+  const avd = exactAvd();
+  // In exact mode the Android phone is the emulator, so only the iPhone, if shown, needs a preview server.
+  const platforms = shownPlatforms().filter((p) => !(avd && p === 'android'));
+  const current = get().session;
+  if (platforms.length) {
+    const session = await attempt(api.invoke('session:start', { mode: 'preview', platforms }));
+    if (session) showSession(session);
+  } else if (live(current)) await attempt(api.invoke('session:stop', current.id));
+  if (avd) await runOnEmulator(avd);
+  else await stopExact();
+}
+
+/** Starts the virtual device, and leaves it running for the next run, as Android Studio does. */
+export async function bootEmulator(avd: string) {
+  return attempt(api.invoke('emulator:boot', avd));
+}
+
+/** Runs the app on the emulator, starting it first if it isn't running. */
+async function runOnEmulator(avd: string) {
+  const project = get().project;
+  const info = project?.framework;
+  if (!info) return;
+  const state = await bootEmulator(avd);
+  if (!state?.serial || get().emulator !== avd) return;
+  if (info.framework !== 'flutter') {
+    toast(`WinCode can’t install ${frameworkLabel(info.framework)} apps on the Android Emulator yet. It shows Android, and the iPhone preview keeps running.`);
+    return;
+  }
+  if (!info.platforms.includes('android')) {
+    toast('This project has no Android app to install on the emulator. Add one with: flutter create --platforms=android .', true);
+    return;
+  }
+  const current = get().exactSession;
+  if (live(current) && current.deviceId === state.serial) return;
+  const session = await attempt(api.invoke('session:start', { mode: 'device', platforms: ['android'], deviceId: state.serial, deviceName: state.displayName }));
   if (session) showSession(session);
 }
+
+async function stopExact() {
+  const s = get().exactSession;
+  if (live(s)) await attempt(api.invoke('session:stop', s.id));
+}
+
+/**
+ * After the canvas changes what it shows while the app runs, starts what is missing: a preview server for a platform
+ * added, or the app on the emulator. A Flutter preview hot reloads one page per server, so each platform gets one.
+ */
+export function followCanvas() {
+  const { session, exactSession, project } = get();
+  if (!project?.framework || !(live(session) || live(exactSession))) return;
+  const avd = exactAvd();
+  const platforms = shownPlatforms().filter((p) => !(avd && p === 'android'));
+  const previewing = live(session) && session.mode === 'preview' ? session : null;
+  const missing = platforms.some((p) => !previewing || (previewing.urls ? !previewing.urls[p] : !previewing.platforms.includes(p)));
+  if (missing) { void runApp(); return; }
+  if (avd && !(live(exactSession) && get().emulators[avd]?.serial === exactSession.deviceId)) void runOnEmulator(avd);
+  if (!avd) void stopExact();
+}
+
 /** Applies saved changes to the running app. A full restart also resets its state. */
 export async function hotReload(full: boolean) {
-  const s = get().session;
-  if (!live(s)) { await runApp(); return; }
-  if (s.state !== 'running') return;
+  const sessions = [get().session, get().exactSession].filter(live);
+  if (!sessions.length) { await runApp(); return; }
+  const running = sessions.filter((s) => s.state === 'running');
+  if (!running.length) return;
   await attempt(saveAll());
-  await attempt(api.invoke('session:reload', s.id, full));
+  await Promise.all(running.map((s) => attempt(api.invoke('session:reload', s.id, full))));
 }
-export const canReload = () => { const s = get().session; return Boolean(s && s.state === 'running' && s.supportsReload); };
+export const canReload = () => [get().session, get().exactSession].some((s) => Boolean(s && s.state === 'running' && s.supportsReload));
+/** An app run on the Android Emulator for exact mode, rather than on a phone that is plugged in. */
+const onEmulator = (s: SessionInfo) => s.mode === 'device' && Boolean(s.deviceId?.startsWith('emulator-')) && !get().devices.some((d) => d.id === s.deviceId && get().destination.id === d.id);
 
 function showSession(s: SessionInfo) {
+  if (onEmulator(s)) { showExact(s); return; }
   const current = get().session;
   // Events from a session that was replaced arrive after the new one has started.
   if (current && current.id !== s.id && live(current) && s.startedAt < current.startedAt) return;
@@ -189,11 +263,28 @@ function showSession(s: SessionInfo) {
     stopped: `Finished running ${name()}`,
     failed: `${name()} stopped: ${s.message ?? 'see the console'}`,
   }[s.state];
-  set({ session: s, activity, running: live(s) ? { name: name(), debug: false, preview: false, pid: 0 } : null });
+  set({ session: s, activity, running: live(s) || live(get().exactSession) ? { name: name(), debug: false, preview: false, pid: 0 } : null });
   if (s.state === 'failed' && current?.state !== 'failed') {
     toast(s.message ?? `${name()} stopped`, true);
     if (get().sessionIssues.some((i) => i.severity === 'error')) set({ navigator: 'issues', navigatorOpen: true });
   }
+}
+
+/** The app on the emulator, beside the iPhone preview: the Activity viewer speaks for whichever changed last. */
+function showExact(s: SessionInfo) {
+  const current = get().exactSession;
+  if (current && current.id !== s.id && live(current) && s.startedAt < current.startedAt) return;
+  const where = s.deviceName ?? 'Android Emulator';
+  const activity = {
+    starting: s.message ?? `Installing ${name()} on ${where}…`,
+    reloading: s.message ?? `Reloading ${name()}…`,
+    running: s.reloadMs !== undefined ? `Running ${name()} on ${where} · reloaded in ${s.reloadMs} ms` : `Running ${name()} on ${where}`,
+    stopped: `Finished running ${name()} on ${where}`,
+    failed: `${name()} stopped: ${s.message ?? 'see the console'}`,
+  }[s.state];
+  const preview = get().session;
+  set({ exactSession: s, activity, running: live(s) || live(preview) ? { name: name(), debug: false, preview: false, pid: 0 } : null });
+  if (s.state === 'failed' && current?.state !== 'failed') toast(s.message ?? `${name()} stopped on ${where}`, true);
 }
 
 /** Keeps a release build in the Organizer. */
@@ -240,7 +331,12 @@ export async function previewOnDevice(id: string) {
 
 export async function stopApp() {
   const session = get().session;
-  if (live(session)) { await attempt(api.invoke('session:stop', session.id)); return; }
+  const exact = get().exactSession;
+  if (live(session) || live(exact)) {
+    // The emulator keeps running, as in Android Studio, so the next run needn't boot it again.
+    await Promise.all([session, exact].filter(live).map((s) => attempt(api.invoke('session:stop', s.id))));
+    return;
+  }
   if (get().running?.preview) {
     if (get().recording) void api.invoke('preview:send', { type: 'profile', on: false });
     set({ running: null, activity: `Finished running ${name()}` });
@@ -351,10 +447,10 @@ export function setupEvents() {
   api.on('crash:saved', (c) => { set((s) => ({ crashes: s.crashes + 1 })); log(`${c.app} crashed: ${c.reason}. The report is in Window › Organizer.\n`, 'error'); });
   api.on('test:coverage', (files) => set((s) => ({ coverage: files.length ? files : s.coverage })));
   api.on('test:update', (t) => set((s) => ({ tests: s.tests?.map((x) => (x.id === t.id ? t : x)) ?? null })));
-  api.on('devices:changed', (devices) => set((s) => ({ devices, ...(s.destination.kind === 'device' && !devices.some((d) => d.id === s.destination.id) ? { destination: previews(s.project) ? simulator(FRAMES[0].id) : THIS_PC } : {}) })));
+  api.on('devices:changed', (devices) => set((s) => ({ devices, ...(s.destination.kind === 'device' && !devices.some((d) => d.id === s.destination.id) ? { destination: defaultDestination(s.project) } : {}) })));
   api.on('session:state', showSession);
   // Output can arrive before the session's first state, so only a different live session's events are ignored.
-  const mine = (id: string) => { const c = get().session; return !c || c.id === id || !live(c); };
+  const mine = (id: string) => { const c = get().session; return !c || c.id === id || !live(c) || get().exactSession?.id === id; };
   api.on('session:output', ({ id, stream, lines }) => { if (mine(id)) log(`${lines.join('\n')}\n`, stream, get().project?.framework?.framework === 'flutter' ? 'flutter' : 'metro'); });
   api.on('session:issues', ({ id, issues }) => { if (mine(id)) set({ sessionIssues: [...(get().project?.framework?.warnings ?? []), ...issues] }); });
   void api.invoke('devices:list').then((devices) => set({ devices }));

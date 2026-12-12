@@ -99,6 +99,18 @@ export class ProcessHost {
   }
 
   contains(pid: number) { return Boolean(this.job?.contains(pid)); }
+
+  /**
+   * Makes sure a process a tool started is in the job, and adds it if it is not: for tools whose real work runs in a
+   * process of their own, such as the Android Emulator's QEMU. Returns whether it is in the job now.
+   */
+  adopt(pid: number, label: string): boolean {
+    if (!this.job) return false;
+    if (this.job.contains(pid) || this.job.assign(pid)) return true;
+    this.onLog(`WinCode could not add ${label} to its job object, so it may outlive WinCode if WinCode crashes.
+`);
+    return false;
+  }
   list() { return [...this.processes.values()]; }
 
   async stopAll(): Promise<void> { await Promise.all(this.list().map((p) => p.stop())); }

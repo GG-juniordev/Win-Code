@@ -62,6 +62,33 @@ const key = async (platform: Platform, id: string, shift: 'off' | 'on' = 'off') 
   await tap(platform, k.x + k.width / 2, spec.height - layout.height + k.y + k.height / 2);
 };
 const main = () => join(root, 'lib', 'main.dart');
+/** Runs script in a phone's page, as the app would. */
+const inPage = <T,>(platform: Platform, script: string) => app.evaluate(({ webContents }, [p, js]) => webContents.getAllWebContents().find((w) => w.getURL().includes(`wincode_platform=${p}`))?.executeJavaScript(js) ?? null, [platform, script] as const).catch(() => null) as Promise<T | null>;
+const dark = (platform: Platform) => inPage<boolean>(platform, "matchMedia('(prefers-color-scheme: dark)').matches");
+/** Chooses an item in the canvas's Device menu, through its submenus. */
+const deviceMenu = async (...path: string[]) => {
+  await page.getByRole('complementary', { name: 'Canvas' }).getByRole('button', { name: 'Device', exact: true }).click();
+  for (const name of path.slice(0, -1)) await page.getByRole('menuitem', { name, exact: true }).last().hover();
+  await page.getByRole('menuitem', { name: path.at(-1), exact: true }).last().click();
+};
+/** Errors Flutter reported on the phones' consoles, such as a layout that failed. */
+const flutterErrors = () => app.evaluate(() => ((globalThis as any).flutterErrors as string[]).slice());
+/** How dark the darkest pixel of the status bar is, 0 to 255, as the canvas draws it: its text and icons. */
+const statusInk = (platform: Platform) => app.evaluate(async ({ BrowserWindow, webContents }, p) => {
+  const wc = webContents.getAllWebContents().find((w) => w.getURL().includes(`wincode_platform=${p}`))!;
+  const view = BrowserWindow.getAllWindows()[0].contentView.children.find((v) => (v as Electron.WebContentsView).webContents === wc)!;
+  const { width, height } = view.getBounds();
+  const shot = await wc.capturePage({ x: 0, y: 0, width, height: Math.round(height * 0.05) });
+  const { width: w, height: h } = shot.getSize();
+  const px = shot.toBitmap();
+  let darkest = 255;
+  // Away from the corners, where the screen is rounded, and from the Dynamic Island or camera in the middle.
+  for (let y = 0; y < h; y++) for (const x0 of [0.08, 0.62]) for (let x = Math.round(w * x0); x < Math.round(w * (x0 + 0.3)); x++) {
+    const i = (y * w + x) * 4;
+    darkest = Math.min(darkest, Math.round(0.299 * px[i + 2] + 0.587 * px[i + 1] + 0.114 * px[i]));
+  }
+  return darkest;
+}, platform);
 
 test.describe.configure({ mode: 'serial' });
 test.skip(!flutter, 'Flutter is not installed');
@@ -73,6 +100,10 @@ test.beforeAll(async () => {
   app = await _electron.launch({ ...(process.env.WINCODE_EXE ? { executablePath: process.env.WINCODE_EXE, args: [] } : { args: ['.'] }), env: { ...process.env, WINCODE_USER_DATA: join(dir, 'data') } as Record<string, string> });
   page = await app.firstWindow();
   page.on('pageerror', (e) => problems.push(e.message));
+  await app.evaluate(({ app: electron }) => {
+    const errors: string[] = ((globalThis as any).flutterErrors = []);
+    electron.on('web-contents-created', (_, wc) => wc.on('console-message', (e) => { if (/EXCEPTION CAUGHT|Another exception was thrown/.test(e.message)) errors.push(e.message.slice(0, 400)); }));
+  });
   page.on('dialog', (d) => void d.dismiss().catch(() => {}));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1440, height: 900 }));
   await expect(page.getByRole('heading', { name: 'WinCode' })).toBeVisible();
@@ -96,6 +127,9 @@ test('runs a Flutter app on the canvas as iOS and Android', async () => {
   await expect.poll(() => report('android'), { timeout: 240_000 }).toBe('v1 android top=52 bottom=24 | kb=0');
   await expect.poll(() => report('ios'), { timeout: 60_000 }).toBe('v1 iOS top=62 bottom=34 | kb=0');
   await expect(canvas.getByText('Running', { exact: true })).toBeVisible();
+  // The apps are light at the top, so both status bars are drawn in black.
+  await expect.poll(() => statusInk('ios'), { timeout: 5_000 }).toBeLessThan(80);
+  await expect.poll(() => statusInk('android'), { timeout: 5_000 }).toBeLessThan(80);
   await page.screenshot({ path: 'out/shots/flutter-canvas.png' });
 });
 
@@ -143,6 +177,8 @@ test('types with the on-screen keyboard, which the app makes room for', async ()
   await press('ios', 'keyboard');
   await expect.poll(() => report('ios'), { timeout: 5_000 }).toBe('v2 iOS top=62 bottom=34 | kb=0');
   await press('ios', 'keyboard');
+  // The keyboard's slide never gave the app a negative inset, which broke its layout and left old rows on screen.
+  expect(await flutterErrors()).toEqual([]);
 });
 
 test('swipes back from the left edge on iOS', async () => {
@@ -225,6 +261,62 @@ test('lists compile errors in the Issue navigator and keeps the app running', as
   await expect.poll(() => report('ios'), { timeout: 15_000 }).toBe('v3 iOS top=62 bottom=34 | kb=0');
   await expect.poll(() => report('android'), { timeout: 5_000 }).toBe('v3 android top=52 bottom=24 | kb=0');
   await expect(issue).toBeHidden();
+});
+
+test('shares settings between the phones, or lets each have its own', async () => {
+  // Shared, the appearance changes on both phones.
+  await deviceMenu('Appearance', 'Dark');
+  await expect.poll(() => dark('ios'), { timeout: 5_000 }).toBe(true);
+  await expect.poll(() => dark('android'), { timeout: 5_000 }).toBe(true);
+  // Unlinked, each phone has its own.
+  const canvas = page.getByRole('complementary', { name: 'Canvas' });
+  await canvas.getByRole('button', { name: 'Unlink Settings' }).click();
+  await deviceMenu('Appearance', 'iOS', 'Light');
+  await expect.poll(() => dark('ios'), { timeout: 5_000 }).toBe(false);
+  await page.waitForTimeout(500);
+  expect(await dark('android')).toBe(true);
+  // Linked again, the Android phone takes the iPhone's.
+  await canvas.getByRole('button', { name: 'Link Settings' }).click();
+  await expect.poll(() => dark('android'), { timeout: 5_000 }).toBe(false);
+
+  // The network, as the Network Link Conditioner sets it.
+  await deviceMenu('Network', 'Offline');
+  await expect.poll(() => inPage('ios', 'navigator.onLine'), { timeout: 5_000 }).toBe(false);
+  await expect.poll(() => inPage('android', 'navigator.onLine'), { timeout: 5_000 }).toBe(false);
+  await deviceMenu('Network', 'Wi-Fi');
+  await expect.poll(() => inPage('ios', 'navigator.onLine'), { timeout: 5_000 }).toBe(true);
+
+  // A new language restarts the app, as on a phone, which then reads it.
+  await deviceMenu('Language', 'French');
+  await expect.poll(() => inPage('ios', 'navigator.language'), { timeout: 15_000 }).toBe('fr-FR');
+  await expect.poll(() => inPage('android', 'navigator.language'), { timeout: 15_000 }).toBe('fr-FR');
+  await expect.poll(() => inPage('ios', 'new Intl.NumberFormat().format(1234.5)'), { timeout: 5_000 }).toMatch(/^1\s234,5$/);
+  await expect.poll(() => report('ios'), { timeout: 60_000 }).toBe('v3 iOS top=62 bottom=34 | kb=0');
+  // It started again: what was typed earlier is gone.
+  expect(await seen('ios', 'text')).toBe('');
+  await deviceMenu('Language', 'English (US)');
+  await expect.poll(() => inPage('ios', 'navigator.language'), { timeout: 15_000 }).toBe('en-US');
+  await expect.poll(() => report('ios'), { timeout: 60_000 }).toBe('v3 iOS top=62 bottom=34 | kb=0');
+  await expect.poll(() => report('android'), { timeout: 60_000 }).toBe('v3 android top=52 bottom=24 | kb=0');
+});
+
+test('chooses phones from one list in the toolbar and on the canvas', async () => {
+  const destination = page.getByRole('button', { name: 'Destination' });
+  await expect(destination).toContainText('iPhone 16 Pro + Pixel 9');
+  await destination.click();
+  await expect(page.getByText('iOS Simulators')).toBeVisible();
+  await expect(page.getByText('Android Emulators')).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Galaxy S25' }).click();
+  await expect(page.locator('.device.android')).toHaveAttribute('data-device', 'galaxys25');
+  await expect(destination).toContainText('iPhone 16 Pro + Galaxy S25');
+  // The canvas's menu shows the same choice, and a choice there shows in the toolbar.
+  await page.getByRole('complementary', { name: 'Canvas' }).getByRole('button', { name: 'Device', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Android Device', exact: true }).hover();
+  await expect(page.getByRole('menuitem', { name: 'Galaxy S25' })).toContainText('✓');
+  await page.getByRole('menuitem', { name: 'Pixel 9' }).click();
+  await expect(page.locator('.device.android')).toHaveAttribute('data-device', 'pixel9');
+  await expect(destination).toContainText('iPhone 16 Pro + Pixel 9');
+  await expect.poll(() => report('android'), { timeout: 10_000 }).toBe('v3 android top=52 bottom=24 | kb=0');
 });
 
 test('stops the app', async () => {

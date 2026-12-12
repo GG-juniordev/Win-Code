@@ -7,6 +7,7 @@ import { issueCounts, phoneProblem, previews, qr, refreshGit, simulator } from '
 import { commands, mainMenu } from './commands';
 import { Library } from './Library';
 import { api, attempt, FRAMES, get, set, THIS_PC, useStore, type Destination } from './store';
+import { previewItems, previewName } from './simulator/picker';
 import { ErrorIcon, Icon, MenuButton, Popover, Tool, WarningIcon, type MenuItem } from './ui';
 
 const run = (id: string) => () => { const c = commands[id]; if (!c.enabled || c.enabled()) c.run(); };
@@ -15,17 +16,20 @@ function destinations(): MenuItem[] {
   const s = get();
   const pick = (d: Destination): MenuItem => ({ label: d.name, checked: s.destination.kind === d.kind && s.destination.id === d.id, run: () => set({ destination: d }) });
   const ui = previews(s.project);
+  const framework = Boolean(s.project?.framework);
   // SwiftUI apps preview on any phone; Flutter apps run on Android phones.
   const usable = (d: (typeof s.devices)[number]) => (s.project?.framework ? !phoneProblem(s.project, d) : Boolean(s.project?.usesSwiftUI));
+  // Emulators are listed with the canvas's phones, where they run in exact mode.
+  const phones = s.devices.filter((d) => !d.id.startsWith('emulator-'));
   return [
     { title: 'Physical Devices' },
-    ...(s.devices.length
-      ? s.devices.map((d) => ({
+    ...(phones.length
+      ? phones.map((d) => ({
           ...pick({ kind: 'device', id: d.id, name: d.name }), icon: <Icon as={Smartphone} />, disabled: !usable(d),
           note: <span className="flex items-center gap-1.5" style={{ flex: 'none' }}>{d.state !== 'ready' && <em className="not-italic text-tertiary">{d.state === 'untrusted' ? 'Not trusted' : d.state === 'limited' ? 'Network preview' : d.state}</em>}<i className={`dot ${d.state === 'ready' ? 'ok' : 'warn'}`} /><b className="usb">{d.connection === 'usb' ? 'USB' : 'Wi-Fi'}</b></span>,
         }))
       : [{ label: 'No devices connected', disabled: true }]),
-    ...(ui ? [{}, { title: 'Preview Simulators' }, ...FRAMES.map((f) => ({ ...pick(simulator(f.id)), icon: <Icon as={f.id.startsWith('ipad') ? TabletSmartphone : Smartphone} /> }))] : [{}, { title: 'This Computer' }, { ...pick(THIS_PC), icon: <Icon as={Laptop} /> }]),
+    ...(framework ? [{}, ...previewItems({ titles: true, checks: s.destination.kind === 'simulator' })] : ui ? [{}, { title: 'Preview Simulators' }, ...FRAMES.map((f) => ({ ...pick(simulator(f.id)), icon: <Icon as={f.id.startsWith('ipad') ? TabletSmartphone : Smartphone} /> }))] : [{}, { title: 'This Computer' }, { ...pick(THIS_PC), icon: <Icon as={Laptop} /> }]),
     ...(s.project?.projectFile ? [{}, { title: 'Remote' }, { ...pick({ kind: 'cloud', id: 'github', name: 'GitHub Actions (macOS)' }), icon: <Icon as={Cloud} /> }] : []),
     {}, { label: 'Manage Devices…', key: 'Ctrl+Shift+2', run: () => set({ dialog: 'devices' }) },
   ];
@@ -151,6 +155,8 @@ export function Toolbar() {
   const project = useStore((s) => s.project);
   const branch = useStore((s) => (s.git?.isRepo ? s.git.branch : ''));
   const destination = useStore((s) => s.destination);
+  // The canvas's phones, which the destination names for Flutter and React Native projects.
+  const previewing = useStore((s) => (s.project?.framework && s.destination.kind === 'simulator' ? previewName(s) : null));
   const running = useStore((s) => s.running);
   const busy = useStore((s) => s.busy);
   const maximized = useStore((s) => s.window.maximized);
@@ -174,7 +180,7 @@ export function Toolbar() {
           <div className="capsule scheme">
             <XcodeTooltip label="Edit Scheme" shortcut="Ctrl+Shift+,"><button type="button" onClick={run('scheme')}><b className="font-medium">{project.name}</b></button></XcodeTooltip>
             <span className="text-tertiary">›</span>
-            <MenuButton className="" label="Destination" items={destinations}>{destination.kind === 'device' && <i className="dot ok" />}<Icon as={destination.kind === 'mac' ? Laptop : destination.kind === 'cloud' ? Cloud : Smartphone} size={12} />{destination.name}<ChevronDown size={10} /></MenuButton>
+            <MenuButton className="" label="Destination" items={destinations}>{destination.kind === 'device' && <i className="dot ok" />}<Icon as={destination.kind === 'mac' ? Laptop : destination.kind === 'cloud' ? Cloud : Smartphone} size={12} />{previewing ?? destination.name}<ChevronDown size={10} /></MenuButton>
           </div>
           <Activity />
         </>

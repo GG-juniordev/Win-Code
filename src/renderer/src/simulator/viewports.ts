@@ -1,6 +1,6 @@
 // The IDE's side of the simulated phones: their settings, the events they send, and when IDE menus cover them.
 import type { PreviewPlatform } from '@shared/frameworks';
-import type { HardwareAction, Rect, ViewportConfig } from '@shared/viewport';
+import { LINKABLE, type HardwareAction, type Linkable, type Rect, type ViewportConfig } from '@shared/viewport';
 import { api, baseName, get, set, toast } from '../store';
 
 const owners = new Map<string, { platform: PreviewPlatform; nudge: () => void }>();
@@ -8,9 +8,32 @@ const owners = new Map<string, { platform: PreviewPlatform; nudge: () => void }>
 export function registerViewport(id: string, platform: PreviewPlatform, nudge: () => void) { owners.set(id, { platform, nudge }); }
 export function unregisterViewport(id: string) { owners.delete(id); }
 
+/**
+ * Changes one phone's settings. Settings the phones share change on the other phone too, so the two stay in step;
+ * the device, keyboard and touches always belong to one phone.
+ */
 export function updateViewport(platform: PreviewPlatform, patch: Partial<ViewportConfig>) {
-  set((s) => ({ viewports: { ...s.viewports, [platform]: { ...s.viewports[platform], ...patch, platform } } }));
+  const other: PreviewPlatform = platform === 'ios' ? 'android' : 'ios';
+  const { linked } = get();
+  const shared = Object.fromEntries(Object.entries(patch).filter(([k]) => (LINKABLE as readonly string[]).includes(k) && linked[k as Linkable]));
+  set((s) => ({
+    viewports: {
+      ...s.viewports,
+      [platform]: { ...s.viewports[platform], ...patch, platform },
+      [other]: { ...s.viewports[other], ...shared, platform: other },
+    },
+  }));
   localStorage.setItem('viewports', JSON.stringify(get().viewports));
+}
+
+/** Shares a setting between the phones, or lets each have its own. Sharing it gives the other phone this one's value. */
+export function linkSetting(keys: Linkable[], on: boolean, from: PreviewPlatform = 'ios') {
+  set((s) => ({ linked: { ...s.linked, ...Object.fromEntries(keys.map((k) => [k, on])) } }));
+  localStorage.setItem('linked', JSON.stringify(get().linked));
+  if (on) {
+    const source = get().viewports[from];
+    updateViewport(from, Object.fromEntries(keys.map((k) => [k, source[k]])));
+  }
 }
 
 /** Runs a hardware button or Simulator command on every phone shown for the platform, or on all of them. */

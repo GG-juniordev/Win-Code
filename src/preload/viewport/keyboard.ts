@@ -89,7 +89,9 @@ export class Keyboard {
     this.send({ type: 'keyboard', shown: to > 0 });
     const start = performance.now();
     const step = (now: number) => {
-      const p = Math.min(1, (now - start) / duration);
+      // A frame's time is when the frame began, which can be a moment before the slide did: below 0, the easing would
+      // give the app a negative inset, which Flutter's scaffolds cannot lay out.
+      const p = Math.min(1, Math.max(0, (now - start) / duration));
       this.offset = from + (to - from) * ease(p);
       this.place();
       this.inset(Math.round(this.offset * 100) / 100);

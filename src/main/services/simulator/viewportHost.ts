@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { deviceSpec, safeArea, screenSize, type DeviceSpec } from '@shared/deviceSpecs';
 import { previewUrl } from '@shared/frameworks';
-import type { ChromeState, HardwareAction, Rect, ViewportConfig, ViewportEvent, ViewportMessage, ViewportOpen } from '@shared/viewport';
+import { LOCALES, network, type ChromeState, type HardwareAction, type Rect, type ViewportConfig, type ViewportEvent, type ViewportMessage, type ViewportOpen } from '@shared/viewport';
 
 const PARTITION = 'persist:wincode-preview';
 /** Shortcuts that edit text, which belong to the app when the phone has focus. */
@@ -34,6 +34,10 @@ interface Viewport {
   pressed?: ChromeState['pressed'];
   dark: { top: boolean; bottom: boolean };
   sampler?: NodeJS.Timeout;
+  /** The network is slowed or cut, so it must be restored when set back to Wi-Fi. */
+  throttled?: boolean;
+  /** The app's page has begun: until then the view stays hidden, and the canvas shows the launch screen behind it. */
+  ready: boolean;
   /** The emulation being sent, so that the next one waits for it. */
   emulation?: Promise<void>;
   /** Another emulation is queued behind it, which will send the latest settings. */
@@ -41,6 +45,9 @@ interface Viewport {
 }
 
 let next = 1;
+
+/** What shows while the app starts, as a phone's launch screen: white, or black in dark mode. */
+const launchColor = (c: ViewportConfig) => (c.colorScheme === 'dark' ? '#000000' : '#ffffff');
 
 export class ViewportHost {
   private viewports = new Map<string, Viewport>();
@@ -76,14 +83,14 @@ export class ViewportHost {
     const view = new WebContentsView({
       webPreferences: { partition: PARTITION, preload: this.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
     });
-    view.setBackgroundColor('#000000');
+    view.setBackgroundColor(launchColor(o.config));
     view.setVisible(false);
     win.contentView.addChildView(view);
     const id = `v${next++}`;
     const spec = deviceSpec(o.config.device, o.config.platform);
     const v: Viewport = {
       id, view, wc: view.webContents, config: { ...o.config, device: spec.id }, spec, url: o.url, appName: o.appName, rect: { x: 0, y: 0, width: 0, height: 0 }, scale: 1,
-      frozen: false, asleep: false, home: false, keyboard: false, silent: false, volume: 8, dark: { top: o.config.colorScheme === 'dark', bottom: o.config.colorScheme === 'dark' },
+      ready: false, frozen: false, asleep: false, home: false, keyboard: false, silent: false, volume: 8, dark: { top: o.config.colorScheme === 'dark', bottom: o.config.colorScheme === 'dark' },
     };
     this.viewports.set(id, v);
     this.bySender.set(v.wc.id, v);
@@ -93,6 +100,11 @@ export class ViewportHost {
     await v.wc.loadURL('about:blank').catch(() => {});
     await this.emulateSoon(v);
     v.wc.on('did-finish-load', () => this.sendChrome(v));
+    v.wc.on('dom-ready', () => {
+      if (!/^https?:/.test(v.wc.getURL())) return;
+      v.ready = true;
+      if (!v.frozen && v.rect.width > 1) v.view.setVisible(true);
+    });
     void this.load(v);
     void this.icon(v.config.platform).then((icon) => { v.icon = icon; this.sendChrome(v); });
     v.sampler = setInterval(() => void this.sample(v), 1000);
@@ -136,6 +148,20 @@ export class ViewportHost {
     // CSS env(safe-area-inset-*) then holds the phone's safe areas, which react-native-safe-area-context reads.
     await this.cdp(v, 'Emulation.setSafeAreaInsetsOverride', { insets: safeArea(v.spec, v.config.orientation) }).catch(() => {});
     await this.cdp(v, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: v.config.colorScheme }, { name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    // The phone's language: navigator.language, which Flutter and React Native read for the app's locale, and Intl.
+    const locale = v.config.locale || LOCALES[0][0];
+    await this.cdp(v, 'Emulation.setUserAgentOverride', { userAgent: v.wc.getUserAgent(), acceptLanguage: `${locale},${locale.split('-')[0]};q=0.9` }).catch(() => {});
+    await this.cdp(v, 'Emulation.setLocaleOverride', { locale: locale.replace(/-/g, '_') }).catch(() => {});
+    await this.throttle(v);
+  }
+
+  /** Slows or cuts the phone's network, as Xcode's Network Link Conditioner does. Wi-Fi is the PC's own speed. */
+  private async throttle(v: Viewport) {
+    const n = network(v.config.network);
+    if (n.id === 'wifi' && !v.throttled) return;
+    if (!v.throttled) await this.cdp(v, 'Network.enable', {});
+    v.throttled = n.id !== 'wifi';
+    await this.cdp(v, 'Network.emulateNetworkConditions', { offline: n.offline, latency: n.latency, downloadThroughput: n.download, uploadThroughput: n.upload });
   }
 
   private load(v: Viewport) {
@@ -150,7 +176,7 @@ export class ViewportHost {
     v.view.setBounds(r);
     v.view.setBorderRadius(Math.round(v.spec.radius * scale));
     if (Math.abs(scale - v.scale) > 0.001) { v.scale = scale; void this.emulateSoon(v); }
-    if (!v.frozen && !v.view.getVisible()) v.view.setVisible(true);
+    if (!v.frozen && v.ready && !v.view.getVisible()) v.view.setVisible(true);
   }
 
   async configure(id: string, patch: Partial<ViewportConfig> & { url?: string; appName?: string }) {
@@ -161,9 +187,13 @@ export class ViewportHost {
     v.spec = deviceSpec(v.config.device, v.config.platform);
     v.config.device = v.spec.id;
     if (appName) v.appName = appName;
-    if (before.device !== v.config.device || before.orientation !== v.config.orientation || before.colorScheme !== v.config.colorScheme) await this.emulateSoon(v);
+    if (before.colorScheme !== v.config.colorScheme) v.view.setBackgroundColor(launchColor(v.config));
+    if (before.device !== v.config.device || before.orientation !== v.config.orientation || before.colorScheme !== v.config.colorScheme || before.locale !== v.config.locale) await this.emulateSoon(v);
+    if (before.network !== v.config.network) await this.throttle(v).catch(() => {});
     if (before.platform !== v.config.platform) void this.icon(v.config.platform).then((icon) => { v.icon = icon; this.sendChrome(v); });
     if (url !== undefined && url !== v.url) { v.url = url; await this.load(v); }
+    // A phone restarts its apps when its language changes, and the app reads its locale as it starts.
+    else if (before.locale !== v.config.locale) await this.load(v);
     if (!v.config.softwareKeyboard && v.keyboard) v.keyboard = false;
     this.sendChrome(v);
     this.emit({ id, type: 'config', config: v.config });
@@ -204,6 +234,14 @@ export class ViewportHost {
     }
   }
 
+  /**
+   * The screen as the canvas shows it. A capture covers the phone's whole screen size in points, with the zoomed
+   * drawing in its top-left corner and black around it, so only the view's own size is taken.
+   */
+  private drawn(v: Viewport) {
+    return v.wc.capturePage({ x: 0, y: 0, width: v.rect.width, height: v.rect.height }).catch(() => null);
+  }
+
   /** Saves the screen as Simulator does: full resolution, with the status bar, on the desktop. */
   private async screenshot(v: Viewport): Promise<string> {
     const { width, height } = this.size(v);
@@ -227,9 +265,8 @@ export class ViewportHost {
     const v = this.get(id);
     if (v.frozen === frozen) return null;
     v.frozen = frozen;
-    if (!frozen) { v.view.setVisible(true); return null; }
-    // The view as drawn, at the size the canvas shows it.
-    const shot = await v.wc.capturePage().catch(() => null);
+    if (!frozen) { if (v.ready) v.view.setVisible(true); return null; }
+    const shot = await this.drawn(v);
     // The IDE may have closed its menu while the picture was taken.
     if (v.frozen) v.view.setVisible(false);
     return shot && !shot.isEmpty() ? `data:image/jpeg;base64,${shot.toJPEG(85).toString('base64')}` : null;
@@ -306,7 +343,7 @@ export class ViewportHost {
   private async sample(v: Viewport) {
     if (v.frozen || v.asleep || v.home || !v.view.getVisible() || v.wc.isLoading()) return;
     const { height } = this.size(v);
-    const shot = await v.wc.capturePage().catch(() => null);
+    const shot = await this.drawn(v);
     if (!shot || shot.isEmpty()) return;
     const image = shot.resize({ width: 48 });
     const { width: w, height: h } = image.getSize();

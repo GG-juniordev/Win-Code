@@ -5,6 +5,7 @@ import type {
 import type { ServerToIde, IdeToServer } from './previewProtocol';
 import type { FrameworkInfo, SdkInfo, SessionInfo, SessionStart } from './frameworks';
 import type { HardwareAction, Rect, ViewportConfig, ViewportEvent, ViewportOpen } from './viewport';
+import type { AndroidSdkStatus, Avd, EmulatorFrame, EmulatorKey, EmulatorState, EmulatorTouch } from './emulator';
 
 /** Request/response calls from the renderer to the main process. */
 export interface Api {
@@ -164,6 +165,23 @@ export interface Api {
   /** Hides the screen behind a picture of itself while an IDE menu or dialog covers it. Returns the picture. */
   'viewport:freeze': (id: string, frozen: boolean) => string | null;
   'viewport:close': (id: string) => void;
+
+  /** What WinCode found of the Android SDK, emulator and virtual devices, and what to set up. */
+  'emulator:status': () => AndroidSdkStatus;
+  'emulator:avds': () => Avd[];
+  /** Emulators this window started or uses. */
+  'emulator:list': () => EmulatorState[];
+  /** Starts a virtual device, or uses it if it runs already. Resolves once Android has booted. */
+  'emulator:boot': (avd: string) => EmulatorState;
+  'emulator:stop': (avd: string) => void;
+  /** Sends the screen at `width` pixels across, as `emulator:frame` events, or stops with 0. */
+  'emulator:mirror': (avd: string, width: number) => void;
+  'emulator:touch': (avd: string, touch: EmulatorTouch) => void;
+  'emulator:key': (avd: string, key: EmulatorKey) => void;
+  'emulator:type': (avd: string, text: string) => void;
+  /** Saves the screen at full resolution to the desktop. Returns the file. */
+  'emulator:screenshot': (avd: string) => string;
+  'emulator:settings': (avd: string, settings: Pick<ViewportConfig, 'orientation' | 'colorScheme' | 'textScale' | 'locale' | 'network'>) => void;
 }
 
 /** Events pushed from the main process to the renderer. */
@@ -195,6 +213,8 @@ export interface Events {
   'session:output': { id: string; stream: 'stdout' | 'stderr'; lines: string[] };
   'session:issues': { id: string; issues: Issue[] };
   'viewport:event': ViewportEvent;
+  'emulator:state': EmulatorState;
+  'emulator:frame': EmulatorFrame;
   'scaffold:output': { line: string };
 }
 

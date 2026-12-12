@@ -4,7 +4,8 @@ import type { Bridge } from '@shared/ipc';
 import type { A11yInfo } from '@preview/a11y';
 import type { PreviewConfig } from '@shared/previewProtocol';
 import type { PreviewPlatform, SessionInfo } from '@shared/frameworks';
-import type { ViewportConfig } from '@shared/viewport';
+import type { Linkable, ViewportConfig } from '@shared/viewport';
+import type { AndroidSdkStatus, Avd, EmulatorState } from '@shared/emulator';
 import { DEFAULT_SETTINGS, type Breakpoint, type BuildReport, type Device, type FileCoverage, type FileNode, type GitStatus, type Issue, type PreviewServerInfo, type ProcessStats, type ProfileResult, type Project, type Settings, type TestCase, type InstalledExtension, type UpdateState } from '@shared/types';
 
 declare global { interface Window { wincode: Bridge } }
@@ -13,7 +14,7 @@ export const api = window.wincode;
 export const NAVIGATORS = ['project', 'source', 'bookmarks', 'find', 'issues', 'tests', 'debug', 'breakpoints', 'reports'] as const;
 export type Navigator = (typeof NAVIGATORS)[number];
 export type InspectorTab = 'file' | 'history' | 'help' | 'attributes';
-export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'organizer' | 'update' | 'extensions' | 'scheme';
+export type Dialog = null | 'new-project' | 'new-file' | 'settings' | 'devices' | 'quick-open' | 'trust' | 'shortcuts' | 'cloud' | 'organizer' | 'update' | 'extensions' | 'scheme' | 'emulator-setup';
 
 export interface Group { tabs: string[]; active: string | null }
 export interface ConsoleLine { text: string; kind: 'stdout' | 'stderr' | 'debugger' | 'event' | 'error' | 'input'; origin?: string }
@@ -31,6 +32,8 @@ export const FRAMES: DeviceFrame[] = [
   { id: 'ipadpro11', name: 'iPad Pro 11-inch', width: 834, height: 1210, radius: 30, top: 24, bottom: 20, island: false },
 ];
 export const THIS_PC: Destination = { kind: 'mac', id: 'pc', name: 'My PC' };
+/** Flutter and React Native apps' canvas: the phones it shows are chosen in the store's previewPlatform, viewports and emulator. */
+export const PREVIEW: Destination = { kind: 'simulator', id: 'preview', name: 'Preview' };
 
 export interface State {
   project: Project | null;
@@ -102,6 +105,17 @@ export interface State {
   previewPlatform: PreviewPlatform | 'both';
   /** How each simulated phone is set up: device, orientation, appearance and text size. */
   viewports: Record<PreviewPlatform, ViewportConfig>;
+  /** Settings the two phones share: changing one phone's changes the other's. The rest are set for each phone. */
+  linked: Record<Linkable, boolean>;
+  /** The Android Emulator virtual device the Android phone runs on instead of the simulated one: exact mode. */
+  emulator: string | null;
+  /** The Android SDK as last checked, for offering the emulator or explaining how to set it up. */
+  androidSdk: AndroidSdkStatus | null;
+  avds: Avd[];
+  /** Emulators this window started or uses, by virtual device name. */
+  emulators: Record<string, EmulatorState>;
+  /** The app running on the emulator in exact mode, beside any preview in `session`. */
+  exactSession: SessionInfo | null;
 
   git: GitStatus | null;
   lspReady: boolean;
@@ -110,8 +124,8 @@ export interface State {
 }
 
 const VIEWPORT_DEFAULTS: Record<PreviewPlatform, ViewportConfig> = {
-  ios: { device: 'iphone16pro', platform: 'ios', orientation: 'portrait', colorScheme: 'light', textScale: 1, softwareKeyboard: true, showTouches: true },
-  android: { device: 'pixel9', platform: 'android', orientation: 'portrait', colorScheme: 'light', textScale: 1, softwareKeyboard: true, showTouches: true },
+  ios: { device: 'iphone16pro', platform: 'ios', orientation: 'portrait', colorScheme: 'light', textScale: 1, locale: 'en-US', network: 'wifi', softwareKeyboard: true, showTouches: true },
+  android: { device: 'pixel9', platform: 'android', orientation: 'portrait', colorScheme: 'light', textScale: 1, locale: 'en-US', network: 'wifi', softwareKeyboard: true, showTouches: true },
 };
 function storedViewports(): Record<PreviewPlatform, ViewportConfig> {
   try {
@@ -119,6 +133,7 @@ function storedViewports(): Record<PreviewPlatform, ViewportConfig> {
     return { ios: { ...VIEWPORT_DEFAULTS.ios, ...s.ios, platform: 'ios' }, android: { ...VIEWPORT_DEFAULTS.android, ...s.android, platform: 'android' } };
   } catch { return VIEWPORT_DEFAULTS; }
 }
+const LINKED: Record<Linkable, boolean> = { orientation: true, colorScheme: true, textScale: true, locale: true, network: true };
 const stored = <T,>(key: string, fallback: T): T => { try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') }; } catch { return fallback; } };
 
 export const useStore = create<State>(() => ({
@@ -131,6 +146,7 @@ export const useStore = create<State>(() => ({
   running: null, paused: null, stats: [], frames: [], recording: false, update: { status: 'idle', current: '' }, crashes: 0, spoken: null, profile: null, console: [],
   destination: THIS_PC, devices: [], server: null, preview: { ios: 26, selected: 0, colorScheme: 'light', dynamicType: 1, selectable: false, syncState: false, language: '', accessibility: false }, languages: [], previews: [], previewError: '', unsupported: [], latency: null,
   session: null, sessionIssues: [], previewPlatform: (localStorage.getItem('previewPlatform') as PreviewPlatform | 'both' | null) ?? 'ios', viewports: storedViewports(),
+  linked: stored('linked', LINKED), emulator: localStorage.getItem('emulator'), androidSdk: null, avds: [], emulators: {}, exactSession: null,
   git: null, lspReady: false, toast: null, question: null,
 }));
 

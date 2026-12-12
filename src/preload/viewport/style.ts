@@ -47,6 +47,12 @@ export const STYLE = `
 .keyboard .callout { position: absolute; display: flex; align-items: flex-start; justify-content: center; padding-top: 6px; background: var(--key); color: var(--key-ink); border-radius: 10px; font-size: 32px; box-shadow: 0 2px 6px rgba(0,0,0,.3); pointer-events: none; z-index: 2; }
 .android .keyboard .callout { border-radius: 8px; font-size: 26px; align-items: center; padding-top: 0; }
 
+/* Launch screen, until the app draws */
+.launch { position: fixed; inset: 0; z-index: 0; background: var(--launch-bg, #fff); display: flex; align-items: center; justify-content: center; transition: opacity .3s; pointer-events: auto; }
+.launch.done { opacity: 0; pointer-events: none; }
+.launch .spinner { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid color-mix(in srgb, var(--launch-ink, #000) 18%, transparent); border-top-color: color-mix(in srgb, var(--launch-ink, #000) 60%, transparent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
 /* Home screen */
 .homescreen { position: fixed; inset: 0; z-index: 30; pointer-events: auto; opacity: 0; transform: scale(1.08); transition: opacity .3s, transform .35s cubic-bezier(.2,.9,.3,1); visibility: hidden; }
 .homescreen.on { opacity: 1; transform: none; visibility: visible; }

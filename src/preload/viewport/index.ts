@@ -29,7 +29,9 @@ const hud = document.createElement('div');
 const home = document.createElement('div');
 const sleep = document.createElement('div');
 const flash = document.createElement('div');
+const launch = document.createElement('div');
 chrome.className = 'layer';
+launch.className = 'launch';
 touches.className = 'layer';
 hud.className = 'hud';
 home.className = 'homescreen';
@@ -53,7 +55,7 @@ const keyboard = new Keyboard(
     post({ wincode: 'keyboard', phase: shown ? 'show' : 'hide', height, duration, screenWidth: width, screenHeight, platform: state.spec.platform });
   },
 );
-frame.append(chrome, keyboard.el, touches, hud, home, sleep, flash);
+frame.append(launch, chrome, keyboard.el, touches, hud, home, sleep, flash);
 root.append(style, frame);
 
 function mount() {
@@ -67,6 +69,28 @@ document.addEventListener('DOMContentLoaded', () => {
   new MutationObserver(mount).observe(document.documentElement, { childList: true });
 });
 
+// MARK: Launch screen
+
+// Until the app draws, the screen shows a launch screen rather than a blank page: Flutter compiles and loads for a few
+// seconds first. Flutter's engine announces its first frame; a React Native page shows its first content in its root.
+let launched = false;
+function launchDone() {
+  if (launched) return;
+  launched = true;
+  launch.classList.add('done');
+  setTimeout(() => launch.remove(), 400);
+}
+addEventListener('flutter-first-frame', launchDone);
+const flutterPage = () => !!document.querySelector('flutter-view, flt-glass-pane, script[src*="flutter"]');
+const launchCheck = setInterval(() => {
+  if (launched) { clearInterval(launchCheck); return; }
+  if (flutterPage()) return;
+  const root = document.querySelector('#root, #main, #app, [data-reactroot]');
+  if (root && root.childElementCount > 0 && document.readyState !== 'loading') launchDone();
+}, 150);
+// A page that never says it has drawn still shows after a while, rather than a spinner forever.
+setTimeout(launchDone, 120_000);
+
 // MARK: Drawing
 
 function render() {
@@ -77,6 +101,11 @@ function render() {
   frame.style.setProperty('--ink-bottom', s.dark.bottom ? '#fff' : '#000');
   if (s.spec.platform === 'android' && s.home) frame.style.setProperty('--ink-top', '#1b1b1f');
   chrome.innerHTML = drawChrome(s);
+  if (!launched) {
+    frame.style.setProperty('--launch-bg', s.config.colorScheme === 'dark' ? '#000' : '#fff');
+    frame.style.setProperty('--launch-ink', s.config.colorScheme === 'dark' ? '#fff' : '#000');
+    launch.innerHTML = '<div class="spinner"></div>';
+  }
   home.innerHTML = drawHome(s);
   home.classList.toggle('on', s.home && !s.asleep);
   sleep.classList.toggle('on', s.asleep);

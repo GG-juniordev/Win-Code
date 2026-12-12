@@ -113,7 +113,9 @@ export function DeviceShell({ platform, url, appName, config, scale, label, stag
       >
         <div className="device-inner" style={{ inset: s(3), borderRadius: s(spec.radius + bezel - 3) }} />
         {spec.buttons.map(button)}
-        <div ref={screen} className="device-screen" data-viewport={id ?? ''} style={{ ...screenStyle, borderRadius: s(spec.homeButton ? 0 : spec.radius) }}>
+        <div ref={screen} className={`device-screen ${config.colorScheme}`} data-viewport={id ?? ''} style={{ ...screenStyle, borderRadius: s(spec.homeButton ? 0 : spec.radius) }}>
+          {/* The launch screen, until the app's page starts and its native view covers this. */}
+          <div className="device-launch" role="status" aria-label={`Starting ${appName}`}><span className="spinner" style={{ width: s(26), height: s(26) }} /></div>
           {snapshot && <img src={snapshot} alt="" draggable={false} />}
         </div>
         {spec.homeButton && <button type="button" className="device-home" style={homeStyle} aria-label="Home" title="Home (Ctrl+Shift+H)" onClick={() => press('home')} />}
