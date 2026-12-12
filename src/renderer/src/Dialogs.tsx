@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { XcodeTooltip } from './Tooltip';
-import { Cloud, FolderOpen, Package, Plus, Search, Smartphone, Sparkles, SquareTerminal, Download, ExternalLink } from 'lucide-react';
-import type { CloudRun, CloudStatus, DriverHealth, FileNode, RecentProject, TemplateId, ToolchainInfo } from '@shared/types';
-import { closeProject, debugEnabled, openProject, previewOnDevice, refreshTree, runArgs, trustProject, updateSettings } from './actions';
+import { Cloud, Search, Smartphone, Download, ExternalLink } from 'lucide-react';
+import type { CloudRun, CloudStatus, DriverHealth, FileNode, ToolchainInfo } from '@shared/types';
+import { closeProject, debugEnabled, previewOnDevice, refreshTree, runArgs, trustProject, updateSettings } from './actions';
 import { IOSPicker } from './Canvas';
 import { commands } from './commands';
 import { workspaceSymbols } from './lsp';
@@ -13,8 +13,9 @@ import { palette, THEMES } from './themes';
 import { ExtensionsWindow } from './Extensions';
 import { OrganizerWindow } from './Organizer';
 import { UpdateWindow } from './Updates';
+import { NewProject } from './Welcome';
 import { newStore } from './StoreKitEditor';
-import { Check, Empty, FileIcon, Icon, Logo, Modal, ProjectIcon, Row, Section, Segmented } from './ui';
+import { Check, Empty, FileIcon, Icon, Modal, Row, Section, Segmented } from './ui';
 
 const close = () => set({ dialog: null });
 
@@ -37,63 +38,7 @@ export function Dialogs() {
   }
 }
 
-export function Welcome() {
-  const [recent, setRecent] = useState<RecentProject[]>([]);
-  const [tools, setTools] = useState<ToolchainInfo | null>(null);
-  useEffect(() => { void api.invoke('project:recent').then(setRecent); void api.invoke('toolchain:info').then(setTools); }, []);
-  const action = (icon: typeof Plus, title: string, key: string | undefined, run: () => void) => <button type="button" onClick={run}><Icon as={icon} size={17} /><span>{title}</span><kbd>{key}</kbd></button>;
-  const home = (path: string) => path.replace(/^[A-Z]:\\Users\\[^\\]+/i, '~');
-  return (
-    <main className="welcome">
-      <div className="welcome-card">
-        <section>
-          <Logo size={92} />
-          <h1>WinCode</h1>
-          <p>{tools ? (tools.found ? `Swift ${tools.version}` : 'Swift is not installed') : '\u00a0'}</p>
-          <nav>
-            {action(Plus, 'Create New Project…', commands.newProject.key, commands.newProject.run)}
-            {action(FolderOpen, 'Open Existing Project…', commands.openProject.key, commands.openProject.run)}
-            {action(Smartphone, 'Devices and Simulators', commands.devices.key, commands.devices.run)}
-          </nav>
-          {tools && !tools.found && <p className="text-warning">Install the Swift toolchain with “winget install Swift.Toolchain”, then restart WinCode.</p>}
-          {tools?.found && !tools.stubsAvailable && <p className="text-warning">SwiftUI support files are missing. Run “pnpm stubs” in the WinCode folder.</p>}
-        </section>
-        <div className="scroll list" aria-label="Recent projects">
-          {recent.length ? recent.map((r) => <XcodeTooltip key={r.path} label={r.path}><button type="button" className="row" onClick={() => void openProject(r.path)}>{r.path.endsWith('.xcodeproj') ? <ProjectIcon size={26} /> : <FileIcon name="Package.swift" size={26} />}<span className="label"><b>{r.name}</b><br /><span className="meta">{home(r.path.replace(/\\[^\\]+\.xcodeproj$/, ''))}</span></span></button></XcodeTooltip>) : <Empty title="No Recent Projects">Projects you open appear here.</Empty>}
-        </div>
-      </div>
-    </main>
-  );
-}
-
 // MARK: Creating
-
-function NewProject() {
-  const [template, setTemplate] = useState<TemplateId>('ios-app');
-  const [name, setName] = useState('');
-  const [prefix, setPrefix] = useState(localStorage.getItem('prefix') ?? 'com.example');
-  const [parent, setParent] = useState(localStorage.getItem('parent') ?? '');
-  const options: [TemplateId, typeof Plus, string, string][] = [['ios-app', Smartphone, 'iOS App', 'SwiftUI app with live previews'], ['showcase', Sparkles, 'Showcase App', 'A finished app to explore'], ['package', Package, 'Swift Package', 'Library with tests'], ['cli', SquareTerminal, 'Command Line Tool', 'Runs on this PC']];
-  const create = async () => {
-    const path = await attempt(api.invoke('project:create', template, name, parent, prefix));
-    if (!path) return;
-    localStorage.setItem('prefix', prefix);
-    localStorage.setItem('parent', parent);
-    close();
-    await openProject(path);
-  };
-  return (
-    <Modal title="New Project" width={640} footer={<><button type="button" className="button" onClick={close}>Cancel</button><button type="button" className="button primary" disabled={!name || !parent} onClick={() => void create()}>Create</button></>}>
-      <div className="grid grid-cols-4 gap-3 p-4">{options.map(([id, I, title, text]) => <button key={id} type="button" aria-pressed={template === id} className="grid content-start justify-items-center gap-1.5 rounded-lg border p-4 text-center" style={{ borderColor: template === id ? 'var(--accent)' : 'var(--divider-inner)', background: template === id ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : undefined }} onClick={() => setTemplate(id)}><Icon as={I} size={30} className="text-accent" /><b>{title}</b><span className="text-[11px] text-secondary">{text}</span></button>)}</div>
-      <form className="wide-rows grid gap-2 px-4 pb-4" onSubmit={(e) => { e.preventDefault(); if (name && parent) void create(); }}>
-        <Row name="Name"><input autoFocus className="field w-full" aria-label="Product name" value={name} placeholder="MyApp" onChange={(e) => setName(e.target.value)} /></Row>
-        {(template === 'ios-app' || template === 'showcase') && <><Row name="Organization"><input className="field w-full" aria-label="Organization identifier" value={prefix} onChange={(e) => setPrefix(e.target.value)} /></Row><Row name="Bundle ID"><span className="text-secondary">{prefix}.{name || 'MyApp'}</span></Row></>}
-        <Row name="Location"><span className="flex gap-2"><input className="field flex-1" aria-label="Location" value={parent} placeholder="Choose a folder" onChange={(e) => setParent(e.target.value)} /><button type="button" className="button" onClick={() => void api.invoke('project:pickFolder').then((p) => p && setParent(p))}>Choose…</button></span></Row>
-        <button type="submit" hidden />
-      </form>
-    </Modal>
-  );
-}
 
 const FILES: [string, string, (n: string) => string][] = [
   ['SwiftUI View', 'swift', (n) => `import SwiftUI\n\nstruct ${n}: View {\n    var body: some View {\n        Text("Hello, World!")\n    }\n}\n\n#Preview {\n    ${n}()\n}\n`],

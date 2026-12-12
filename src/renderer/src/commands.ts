@@ -17,7 +17,8 @@ const pull = async (kind: 'git:pull' | 'git:push', done: string) => { if ((await
 const NAV_TITLES: Record<string, string> = { project: 'Project', source: 'Source Control', bookmarks: 'Bookmarks', find: 'Find', issues: 'Issues', tests: 'Tests', debug: 'Debug', breakpoints: 'Breakpoints', reports: 'Reports' };
 
 export const commands: Record<string, Command> = {
-  newProject: { title: 'New Project…', key: 'Ctrl+Shift+N', run: () => set({ dialog: 'new-project' }) },
+  newProject: { title: 'New Project…', key: 'Ctrl+Alt+N', run: () => set({ dialog: 'new-project' }) },
+  newWindow: { title: 'New Window', key: 'Ctrl+Shift+N', run: () => void api.invoke('window:new') },
   newFile: { title: 'New File…', key: 'Ctrl+N', run: () => set({ dialog: 'new-file' }), enabled: open },
   openProject: { title: 'Open…', key: 'Ctrl+O', run: () => void api.invoke('project:pick').then(async (p) => { if (p) (await import('./actions')).openProject(p); }) },
   quickOpen: { title: 'Open Quickly…', key: 'Ctrl+Shift+O', run: () => set({ dialog: 'quick-open' }), enabled: open },
@@ -27,7 +28,8 @@ export const commands: Record<string, Command> = {
   closeTab: { title: 'Close Tab', key: 'Ctrl+W', run: () => { const t = activeTab(get()); if (t) closeTab(t); }, enabled: () => Boolean(activeTab(get())) },
   closeProject: { title: 'Close Project', run: () => void closeProject(), enabled: open },
   settings: { title: 'Settings…', key: 'Ctrl+,', run: () => set({ dialog: 'settings' }) },
-  quit: { title: 'Quit WinCode', run: () => void api.invoke('window:close') },
+  closeWindow: { title: 'Close Window', key: 'Ctrl+Shift+W', run: () => void api.invoke('window:close') },
+  quit: { title: 'Quit WinCode', key: 'Ctrl+Q', run: () => void api.invoke('app:quit') },
 
   undo: { title: 'Undo', run: () => trigger('undo'), enabled: editing },
   redo: { title: 'Redo', run: () => trigger('redo'), enabled: editing },
@@ -98,7 +100,7 @@ export const commands: Record<string, Command> = {
 };
 
 export const MENUS: [string, (string | null | [string, string[]])[]][] = [
-  ['File', ['newProject', 'newFile', 'openProject', 'quickOpen', null, 'save', 'saveAll', 'closeTab', 'closeProject', null, 'settings', 'quit']],
+  ['File', ['newWindow', 'newProject', 'newFile', 'openProject', 'quickOpen', null, 'save', 'saveAll', 'closeTab', 'closeProject', 'closeWindow', null, 'settings', 'quit']],
   ['Edit', ['undo', 'redo', null, 'format', 'formatOnSave', 'comment', 'moveUp', 'moveDown', null, 'rename', 'actions']],
   ['View', ['library', null, ['Navigators', ['navigator', null, ...NAVIGATORS.map((n) => `nav-${n}`)]] as [string, string[]], 'inspector', 'debugArea', 'canvas', 'terminal', null, 'minimap', 'wrap', 'authors', 'split', null, ['Appearance', ['light', 'dark', 'system']]]],
   ['Find', ['findProject', 'find', 'replace']],

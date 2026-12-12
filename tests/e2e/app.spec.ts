@@ -36,9 +36,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await page?.keyboard.press('Control+Alt+S').catch(() => {}); await page?.waitForTimeout(300).catch(() => {}); await app?.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
 
 async function create(template: string, name: string) {
-  await page.keyboard.press('Control+Shift+N');
+  await page.keyboard.press('Control+Alt+N');
   const dialog = page.getByRole('dialog', { name: 'New Project' });
-  await dialog.getByRole('button', { name: template }).click();
+  await dialog.getByRole('button', { name: 'Swift', exact: true }).click();
+  await dialog.getByRole('radio', { name: new RegExp(`^${template}`) }).click();
   await dialog.getByLabel('Product name').fill(name);
   await dialog.getByLabel('Location').fill(dir);
   await dialog.getByRole('button', { name: 'Create' }).click();

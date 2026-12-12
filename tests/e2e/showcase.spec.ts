@@ -31,7 +31,8 @@ test.afterAll(async () => { await page?.keyboard.press('Control+Alt+S').catch(()
 test('creates, previews and compiles the showcase app', async () => {
   await page.getByText('Create New Project').click();
   const dialog = page.getByRole('dialog', { name: 'New Project' });
-  await dialog.getByRole('button', { name: 'Showcase App' }).click();
+  await dialog.getByRole('button', { name: 'Swift', exact: true }).click();
+  await dialog.getByRole('radio', { name: /^Showcase App/ }).click();
   await dialog.getByLabel('Product name').fill('Pulse');
   await dialog.getByLabel('Location').fill(dir);
   await dialog.getByRole('button', { name: 'Create' }).click();

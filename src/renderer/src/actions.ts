@@ -1,18 +1,19 @@
 // Project, build, run and debug actions, and the events that drive them.
 import { frameworkLabel, type SessionInfo } from '@shared/frameworks';
 import type { BuildReport, Device, Project, TestCase } from '@shared/types';
-import { applySettings, closeDoc, openDocs, reloadDoc, saveAll, settle, unsavedFiles } from './editor';
+import { applySettings, closeDoc, ensureDoc, openDocs, reloadDoc, saveAll, settle, unsavedFiles } from './editor';
 import { startLanguageServer } from './lsp';
-import { openFile } from './navigate';
+import { custom, openFile, openTab } from './navigate';
 import { configure, resetPreview, savedIOS, showProfile } from './preview';
-import { allIssues, api, attempt, baseName, FRAMES, get, log, set, THIS_PC, toast, useStore, type Destination, type Frame } from './store';
+import { allIssues, api, attempt, baseName, FRAMES, get, isFile, log, set, THIS_PC, toast, useStore, type Destination, type Frame } from './store';
 
 // MARK: Projects
 
 interface Session { groups: ReturnType<typeof get>['groups']; breakpoints: ReturnType<typeof get>['breakpoints']; bookmarks: ReturnType<typeof get>['bookmarks'] }
 const sessionKey = (root: string) => `session:${root.toLowerCase()}`;
 
-export async function openProject(path: string) {
+/** Opens a project in this window, with the tabs it had: those given, when WinCode reopens a window, or those it had last time. */
+export async function openProject(path: string, restore?: { tabs?: string[]; active?: string }) {
   if (!(await settle(unsavedFiles()))) return;
   const project = await attempt(api.invoke('project:open', path));
   if (!project) return;
@@ -28,8 +29,29 @@ export async function openProject(path: string) {
   void refreshGit();
   if (project.trusted) await ready(project);
   void api.invoke('debug:setBreakpoints', get().breakpoints);
-  const tab = session.groups?.[0]?.active ?? defaultFile();
-  if (tab) void openFile(tab);
+  const tabs = restore?.tabs ?? session.groups?.[0]?.tabs ?? [];
+  const active = restore?.active ?? session.groups?.[0]?.active ?? null;
+  await reopen(tabs);
+  const tab = active && get().groups[0].tabs.includes(active) ? active : tabs.length ? get().groups[0].tabs.at(-1) : defaultFile();
+  if (tab) { if (isFile(tab)) void openFile(tab); else openTab(tab); }
+}
+
+/** Opens tabs again quietly, leaving out files deleted or moved since. */
+async function reopen(tabs: string[]) {
+  for (const t of tabs) {
+    if (t === 'settings:') { if (get().project?.projectFile) openTab(t); continue; }
+    if (!isFile(t)) continue;
+    try {
+      if (custom.test(t)) { await api.invoke('fs:stat', t); openTab(t); }
+      else openTab((await ensureDoc(t)).path);
+    } catch { /* Gone since. */ }
+  }
+}
+
+/** Reopens the project this window had when WinCode last closed. */
+export async function restoreWindow() {
+  const r = await api.invoke('window:restore').catch(() => null);
+  if (r) await openProject(r.project, r);
 }
 async function ready(_project: Project) {
   await Promise.all([startLanguageServer(), resetPreview()]);
@@ -361,6 +383,19 @@ export function setupEvents() {
     if (!s.project) return;
     const session = JSON.stringify({ groups: s.groups, breakpoints: s.breakpoints, bookmarks: s.bookmarks });
     if (session !== last) { last = session; localStorage.setItem(sessionKey(s.project.root), session); }
+  });
+  // The window's tabs, for the next launch to reopen.
+  let remembered = '';
+  let timer = 0;
+  useStore.subscribe((s) => {
+    if (!s.project) return;
+    const g = s.groups[s.activeGroup] ?? s.groups[0];
+    const tabs = [...new Set(s.groups.flatMap((x) => x.tabs))].filter((t) => isFile(t) || t === 'settings:');
+    const key = JSON.stringify([tabs, g.active]);
+    if (key === remembered) return;
+    remembered = key;
+    clearTimeout(timer);
+    timer = window.setTimeout(() => void api.invoke('window:remember', tabs, g.active ?? undefined).catch(() => {}), 300);
   });
 }
 

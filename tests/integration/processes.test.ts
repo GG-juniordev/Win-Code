@@ -27,6 +27,21 @@ describe.runIf(process.platform === 'win32')('process host', () => {
     await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false);
   }, 30_000);
 
+  it('ends only the processes of the window that closes', async () => {
+    // Each window has a host and job object of its own, as two windows running Flutter would.
+    const closing = new ProcessHost();
+    const staying = new ProcessHost();
+    const a = closing.spawn({ label: 'ping', file: 'ping', args: ['-n', '60', '127.0.0.1'], cwd: tmpdir() });
+    const b = staying.spawn({ label: 'ping', file: 'ping', args: ['-n', '60', '127.0.0.1'], cwd: tmpdir() });
+    expect(closing.contains(a.pid!)).toBe(true);
+    expect(closing.contains(b.pid!)).toBe(false);
+    closing.dispose();
+    await expect.poll(() => alive(a.pid!), { timeout: 10_000 }).toBe(false);
+    expect(alive(b.pid!)).toBe(true);
+    staying.dispose();
+    await expect.poll(() => alive(b.pid!), { timeout: 10_000 }).toBe(false);
+  });
+
   it('streams lines and stops a process tree', async () => {
     const host = new ProcessHost();
     const p = host.spawn({ label: 'ping', file: 'ping', args: ['-n', '60', '127.0.0.1'], cwd: tmpdir() });

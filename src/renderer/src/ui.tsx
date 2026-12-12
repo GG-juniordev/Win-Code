@@ -3,6 +3,7 @@ import { XcodeTooltip } from './Tooltip';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Braces, ChevronDown, ChevronRight, ChevronUp, File, FileText, Folder, Image as ImageIcon, Package, Search, Settings2, X, type LucideIcon } from 'lucide-react';
+import { languageIcon } from './fileIcons';
 import { set, useStore } from './store';
 
 /** Projects get a small blue tile, like Xcode's. */
@@ -49,6 +50,8 @@ const PackageFile = ({ size }: { size: number }) => (
 export function FileIcon({ name, dir, size = 14 }: { name: string; dir?: boolean; size?: number }) {
   if (dir) return <Folder size={size} strokeWidth={1.5} color="#4A9EFF" fill="#4A9EFF" fillOpacity={0.35} aria-hidden />;
   if (name === 'Package.swift') return <PackageFile size={size} />;
+  const own = languageIcon(name, size);
+  if (own) return own;
   const ext = name.split('.').at(-1)!.toLowerCase();
   if (ext === 'swift') return <SwiftFile size={size} />;
   if (ext === 'xcassets') return <AssetFile size={size} />;

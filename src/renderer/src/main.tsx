@@ -1,10 +1,11 @@
 import { createRoot } from 'react-dom/client';
-import { setupEvents } from './actions';
+import { restoreWindow, setupEvents } from './actions';
 import { Canvas } from './Canvas';
 import { setupViewportEvents } from './simulator/viewports';
 import { setupKeys } from './commands';
 import { DebugArea } from './DebugArea';
-import { Dialogs, Welcome } from './Dialogs';
+import { Dialogs } from './Dialogs';
+import { Welcome } from './Welcome';
 import { applySettings, settle, setupEditor, unsavedFiles } from './editor';
 import { EditorGroup } from './EditorArea';
 import { Inspectors } from './Inspectors';
@@ -86,4 +87,5 @@ void api.invoke('settings:get').then((settings) => {
   applySettings();
   setupExtensions();
   createRoot(document.getElementById('root')!).render(<App />);
+  void restoreWindow();
 });

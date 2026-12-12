@@ -1,4 +1,4 @@
-// Monaco setup: Swift grammar, themes and the set of open documents.
+// Monaco setup: Swift and Dart grammars, themes and the set of open documents.
 import * as monaco from 'monaco-editor';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import CssWorker from 'monaco-editor/language/css/css.worker?worker';
@@ -8,7 +8,9 @@ import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import { createOnigScanner, createOnigString, loadWASM } from 'vscode-oniguruma';
 import onigUrl from 'vscode-oniguruma/release/onig.wasm?url';
 import { INITIAL, Registry, type IGrammar, type StateStack } from 'vscode-textmate';
+import dartGrammar from 'tm-grammars/grammars/dart.json';
 import swiftGrammar from 'tm-grammars/grammars/swift.json';
+import { keepConfiguration, setupDart } from './dart';
 import { api, ask, attempt, get, set, toast } from './store';
 import { monacoTheme, palette, THEMES } from './themes';
 
@@ -21,7 +23,10 @@ export { monaco };
 
 const SCOPES: [RegExp, string][] = [
   [/^(comment|punctuation\.definition\.comment)/, 'comment'],
-  [/^(punctuation\.section\.embedded|meta\.embedded|source\.swift$)/, ''],
+  [/^(punctuation\.section\.embedded|meta\.embedded|source\.(swift|dart)$)/, ''],
+  // Dart marks every class name as support.class, and annotations such as @override as a storage type.
+  [/^support\.class\.dart/, 'type'],
+  [/^storage\.type\.annotation/, 'attribute'],
   [/^string\.regexp/, 'regexp'],
   [/^(string|punctuation\.definition\.string|constant\.character\.escape)/, 'string'],
   [/^constant\.numeric/, 'number'],
@@ -46,7 +51,7 @@ class LineState implements monaco.languages.IState {
   equals(o: monaco.languages.IState) { return o instanceof LineState && o.stack.equals(this.stack); }
 }
 
-const grammars = new Map<string, any>([['source.swift', swiftGrammar]]);
+const grammars = new Map<string, any>([['source.swift', swiftGrammar], ['source.dart', dartGrammar]]);
 let registry: Promise<Registry> | null = null;
 async function loadGrammar(scope: string): Promise<IGrammar | null> {
   registry ??= fetch(onigUrl).then((r) => r.arrayBuffer()).then(loadWASM).then(() => new Registry({ onigLib: Promise.resolve({ createOnigScanner, createOnigString }), loadGrammar: async (s) => grammars.get(s) ?? null }));
@@ -59,9 +64,9 @@ const tokens = (grammar: IGrammar): monaco.languages.TokensProvider => ({
     return { tokens: r.tokens.map((t) => ({ startIndex: t.startIndex, scopes: tokenName(t.scopes) })), endState: new LineState(r.ruleStack) };
   },
 });
-/** Colours a language with a TextMate grammar from an extension. Swift keeps its own. */
+/** Colours a language with a TextMate grammar from an extension. Swift and Dart keep their own. */
 export async function addGrammar(language: string, scope: string, grammar: any, extensions: string[]) {
-  if (language === 'swift' || grammars.has(scope)) return;
+  if (language === 'swift' || language === 'dart' || grammars.has(scope)) return;
   grammars.set(scope, grammar);
   if (!monaco.languages.getLanguages().some((l) => l.id === language)) monaco.languages.register({ id: language, extensions });
   for (const e of extensions) LANGUAGES[e.replace(/^\./, '').toLowerCase()] ??= language;
@@ -87,7 +92,7 @@ function keepFontsMeasured() {
 export function setupEditor() {
   keepFontsMeasured();
   monaco.languages.register({ id: 'swift', extensions: ['.swift'] });
-  monaco.languages.setLanguageConfiguration('swift', {
+  keepConfiguration('swift', () => import('monaco-editor/languages/definitions/swift/swift'), {
     comments: { lineComment: '//', blockComment: ['/*', '*/'] },
     brackets: [['{', '}'], ['[', ']'], ['(', ')']],
     autoClosingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '(', close: ')' }, { open: '"', close: '"', notIn: ['string'] }, { open: '/*', close: '*/' }],
@@ -96,6 +101,8 @@ export function setupEditor() {
     wordPattern: /[@#]?[\p{L}_$][\p{L}\p{N}_$]*/u,
   });
   void loadGrammar('source.swift').then((g) => { if (g) monaco.languages.setTokensProvider('swift', tokens(g)); });
+  setupDart();
+  void loadGrammar('source.dart').then((g) => { if (g) monaco.languages.setTokensProvider('dart', tokens(g)); });
   for (const t of THEMES) {
     monaco.editor.defineTheme(`${t.id}-dark`, monacoTheme(t.dark, true));
     monaco.editor.defineTheme(`${t.id}-light`, monacoTheme(t.light, false));
@@ -104,6 +111,9 @@ export function setupEditor() {
 
 export const isDark = () => { const a = get().settings.appearance; return a === 'dark' || (a === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); };
 
+/** Dart is always indented by two spaces, as `dart format` writes it; other languages follow the setting. */
+export const tabSizeFor = (language: string) => (language === 'dart' ? 2 : get().settings.tabWidth);
+
 export function applySettings() {
   const s = get().settings;
   const dark = isDark();
@@ -111,7 +121,7 @@ export function applySettings() {
   // An extension's theme may have been removed.
   const theme = THEMES.some((t) => t.id === s.theme) ? s.theme : 'default';
   monaco.editor.setTheme(`${theme}-${dark ? 'dark' : 'light'}`);
-  for (const m of monaco.editor.getModels()) m.updateOptions({ tabSize: s.tabWidth, insertSpaces: true });
+  for (const m of monaco.editor.getModels()) m.updateOptions({ tabSize: tabSizeFor(m.getLanguageId()), insertSpaces: true });
 }
 
 export function editorOptions(): monaco.editor.IStandaloneEditorConstructionOptions {
@@ -140,7 +150,7 @@ export const listeners = {
   saved: new Set<(path: string) => void>(),
 };
 
-const LANGUAGES: Record<string, string> = { swift: 'swift', json: 'json', md: 'markdown', yml: 'yaml', yaml: 'yaml', xml: 'xml', plist: 'xml', storyboard: 'xml', xib: 'xml', entitlements: 'xml', html: 'html', css: 'css', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', scss: 'scss', less: 'less', htm: 'html', markdown: 'markdown', jsonc: 'json', storekit: 'json', xcstrings: 'json', c: 'c', h: 'cpp', cpp: 'cpp', m: 'objective-c', sh: 'shell', ps1: 'powershell' };
+const LANGUAGES: Record<string, string> = { swift: 'swift', dart: 'dart', arb: 'json', json: 'json', md: 'markdown', yml: 'yaml', yaml: 'yaml', xml: 'xml', plist: 'xml', storyboard: 'xml', xib: 'xml', entitlements: 'xml', html: 'html', css: 'css', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', scss: 'scss', less: 'less', htm: 'html', markdown: 'markdown', jsonc: 'json', storekit: 'json', xcstrings: 'json', c: 'c', h: 'cpp', cpp: 'cpp', m: 'objective-c', sh: 'shell', ps1: 'powershell' };
 export const languageFor = (path: string) => LANGUAGES[path.split('.').at(-1)!.toLowerCase()] ?? 'plaintext';
 
 export const pathOf = (model: monaco.editor.ITextModel): string | null => [...docs.values()].find((d) => d.model === model)?.path ?? null;
@@ -155,7 +165,7 @@ export function ensureDoc(path: string): Promise<Doc> {
   if (!p) {
     p = api.invoke('fs:read', path).then((text) => {
       const model = monaco.editor.createModel(text, languageFor(path), monaco.Uri.file(path));
-      model.updateOptions({ tabSize: get().settings.tabWidth, insertSpaces: true, bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } });
+      model.updateOptions({ tabSize: tabSizeFor(model.getLanguageId()), insertSpaces: true, bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } });
       // Monaco defaults to CRLF on Windows; Swift projects use LF unless the file already differs.
       if (!text.includes('\r\n')) model.setEOL(monaco.editor.EndOfLineSequence.LF);
       const doc: Doc = { path, model, savedVersion: model.getAlternativeVersionId() };

@@ -21,6 +21,7 @@ test.beforeAll(async () => {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1440, height: 900 }));
   await page.getByText('Create New Project').click();
   const dialog = page.getByRole('dialog', { name: 'New Project' });
+  await dialog.getByRole('button', { name: 'Swift', exact: true }).click();
   await dialog.getByLabel('Product name').fill('Demo');
   await dialog.getByLabel('Location').fill(dir);
   await dialog.getByRole('button', { name: 'Create' }).click();

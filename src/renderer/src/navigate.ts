@@ -14,7 +14,8 @@ export function openTab(tab: string, group = get().activeGroup) {
   set((s) => ({ activeGroup: group, groups: s.groups.map((g, i) => (i === group ? { tabs: g.tabs.includes(tab) ? g.tabs : [...g.tabs, tab], active: tab } : g)) }));
 }
 
-const custom = /\.(xcassets|png|jpe?g|gif|webp|svg)$/i;
+/** Files shown by WinCode's own viewers rather than the code editor. */
+export const custom = /\.(xcassets|png|jpe?g|gif|webp|svg)$/i;
 
 export async function openFile(path: string, line?: number, column = 1, end?: monaco.IPosition) {
   remember();

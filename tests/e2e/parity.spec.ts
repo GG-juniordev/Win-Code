@@ -34,6 +34,7 @@ test.beforeAll(async () => {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1440, height: 900 }));
   await page.getByText('Create New Project').click();
   const dialog = page.getByRole('dialog', { name: 'New Project' });
+  await dialog.getByRole('button', { name: 'Swift', exact: true }).click();
   await dialog.getByLabel('Product name').fill('Demo');
   await dialog.getByLabel('Location').fill(dir);
   await dialog.getByRole('button', { name: 'Create' }).click();
@@ -174,8 +175,9 @@ test('reviews changes hunk by hunk', async () => {
 
 test('runs tests from gutter diamonds with inline failures and coverage', async () => {
   test.setTimeout(180_000);
-  await page.keyboard.press('Control+Shift+N');
+  await page.keyboard.press('Control+Alt+N');
   const dialog = page.getByRole('dialog', { name: 'New Project' });
+  await dialog.getByRole('button', { name: 'Swift', exact: true }).click();
   await dialog.getByText('Swift Package').click();
   await dialog.getByLabel('Product name').fill('Kit');
   await dialog.getByLabel('Location').fill(dir);
@@ -202,8 +204,9 @@ test('runs tests from gutter diamonds with inline failures and coverage', async 
 
 test('organizes archives and crash reports', async () => {
   test.setTimeout(180_000);
-  await page.keyboard.press('Control+Shift+N');
+  await page.keyboard.press('Control+Alt+N');
   const create = page.getByRole('dialog', { name: 'New Project' });
+  await create.getByRole('button', { name: 'Swift', exact: true }).click();
   await create.getByText('Command Line Tool').click();
   await create.getByLabel('Product name').fill('Crashy');
   await create.getByLabel('Location').fill(dir);

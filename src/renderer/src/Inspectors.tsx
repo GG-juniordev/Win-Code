@@ -12,6 +12,8 @@ import { ago, Check, Commit, Empty, FileIcon, Icon, MenuButton, NumberField, Pat
 
 const TABS: [InspectorTab, typeof Clock, string][] = [['file', FileText, 'File'], ['history', Clock, 'History'], ['help', HelpCircle, 'Quick Help'], ['attributes', SlidersHorizontal, 'Attributes']];
 
+
+const FILE_TYPES: Record<string, string> = { swift: 'Swift Source', dart: 'Dart Source', typescript: 'TypeScript Source', javascript: 'JavaScript Source', json: 'JSON', yaml: 'YAML', markdown: 'Markdown Text', xml: 'XML', plaintext: 'Plain Text', html: 'HTML', css: 'CSS', kotlin: 'Kotlin Source', java: 'Java Source' };
 export function Inspectors() {
   const tab = useStore((s) => s.inspector);
   const file = useStore(activeTab);
@@ -37,7 +39,7 @@ function FileInspector({ file }: { file: string }) {
     <>
       <Section title="Identity and Type">
         <Row name="Name"><span className="flex items-center gap-1.5"><FileIcon name={baseName(file)} />{baseName(file)}</span></Row>
-        <Row name="Type">{doc?.getLanguageId() === 'swift' ? 'Swift Source' : doc?.getLanguageId() ?? 'File'}</Row>
+        <Row name="Type">{doc ? (FILE_TYPES[doc.getLanguageId()] ?? doc.getLanguageId()) : 'File'}</Row>
         <Row name="Location"><Path path={file.slice(project.root.length + 1)} /></Row>
         <Row name="Full Path"><Path path={file} /><br /><button type="button" className="text-accent" onClick={() => void api.invoke('app:reveal', file)}>Show in Explorer</button></Row>
       </Section>

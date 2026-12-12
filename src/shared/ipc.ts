@@ -1,6 +1,6 @@
 import type {
   Archive, BlameLine, Breakpoint, BuildReport, CloudRun, CloudStatus, CrashReport, Device, DriverHealth, ExtensionDetail, ExtensionSummary, FileCoverage, FileNode, GitCommit, GitHunk, GitStatus,
-  InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, ProfileResult, Project, RecentProject, SearchHit, SearchOptions, Settings, SizeReport, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState, UpdateState,
+  InstalledExtension, Issue, PackageDependency, PreviewServerInfo, ProcessStats, ProfileResult, Project, RecentProject, ScaffoldOptions, WindowRestore, SearchHit, SearchOptions, Settings, SizeReport, SwiftFormatter, TemplateId, TestCase, ToolchainInfo, ToolId, ToolState, UpdateState,
 } from './types';
 import type { ServerToIde, IdeToServer } from './previewProtocol';
 import type { FrameworkInfo, SdkInfo, SessionInfo, SessionStart } from './frameworks';
@@ -11,12 +11,19 @@ export interface Api {
   'window:minimize': () => void;
   'window:toggleMaximize': () => void;
   'window:close': () => void;
+  /** Opens another window, empty or with a project. A project open in a window already comes to the front there. */
+  'window:new': (project?: string) => void;
+  /** What this window reopens as it starts, once. */
+  'window:restore': () => WindowRestore | null;
+  /** The window's open tabs, for the next launch to reopen. */
+  'window:remember': (tabs: string[], active?: string) => void;
   'update:get': () => UpdateState;
   'update:check': () => UpdateState;
   'update:download': () => void;
   'update:install': () => void;
   'app:openExternal': (url: string) => void;
   'app:reveal': (path: string) => void;
+  'app:quit': () => void;
 
   'settings:get': () => Settings;
   'settings:set': (patch: Partial<Settings>) => Settings;
@@ -25,11 +32,17 @@ export interface Api {
   'project:recent': () => RecentProject[];
   'project:pick': () => string | null;
   'project:pickFolder': () => string | null;
-  'project:open': (path: string) => Project;
+  /** Null when the project is open in another window, which comes to the front instead. */
+  'project:open': (path: string) => Project | null;
+  'project:forget': (path: string) => void;
+  'project:revealRecent': (path: string) => void;
   'project:trust': () => Project;
   'project:refresh': () => Project;
   'project:close': () => void;
   'project:create': (template: TemplateId, name: string, parent: string, bundlePrefix: string) => string;
+  /** Creates a Flutter or React Native project with its own tools, and returns its folder. Progress comes as scaffold:output. */
+  'project:scaffold': (o: ScaffoldOptions) => string;
+  'project:cancelScaffold': () => void;
   'project:settings': () => Record<string, Record<string, string>>;
   'project:setSetting': (configuration: string, key: string, value: string | null) => void;
 
@@ -182,6 +195,7 @@ export interface Events {
   'session:output': { id: string; stream: 'stdout' | 'stderr'; lines: string[] };
   'session:issues': { id: string; issues: Issue[] };
   'viewport:event': ViewportEvent;
+  'scaffold:output': { line: string };
 }
 
 export type Channel = keyof Api;

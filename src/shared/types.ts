@@ -35,9 +35,27 @@ export interface RecentProject {
   path: string;
   name: string;
   openedAt: number;
+  /** What kind of project it is, for its icon on the welcome screen. */
+  kind?: ProjectKind;
 }
 
 export type TemplateId = 'ios-app' | 'showcase' | 'package' | 'cli';
+
+/** What a window reopens as it starts: the project it had open when WinCode last closed, and its tabs. */
+export interface WindowRestore { project: string; tabs?: string[]; active?: string }
+
+/** Flutter and React Native projects, which their own tools create. */
+export type ScaffoldTemplate = 'flutter-empty' | 'flutter-counter' | 'flutter-tabs' | 'expo-blank' | 'expo-tabs' | 'react-native';
+export interface ScaffoldOptions {
+  template: ScaffoldTemplate;
+  name: string;
+  /** Reverse domain such as com.example, which with the name makes the bundle ID and Android application ID. */
+  organization: string;
+  parent: string;
+  platforms: ('ios' | 'android')[];
+  /** For React Native: TypeScript or JavaScript. */
+  language?: 'typescript' | 'javascript';
+}
 
 export type Severity = 'error' | 'warning' | 'note';
 
